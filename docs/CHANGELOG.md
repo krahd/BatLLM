@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Modelito 1.4.9 dependency
+
+- updated the runtime and Homebrew dependency pins to Modelito 1.4.9, including
+  its stream and response contract repairs.
+
 ### Homebrew publishing repair — 10 November 2026
 
 - moved the tap publishing job to an Apple Silicon macOS runner, because the
