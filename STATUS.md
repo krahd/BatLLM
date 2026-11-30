@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-11-28 13:20
+Last updated: 2026-11-30 16:21
 
 ## Project and release phase
 
@@ -54,6 +54,16 @@ Shipped defaults in `src/configs/config.yaml` are read-only. Preferences and rel
 Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Ownership receipts are stored in the user directory, allowing a helper subprocess to start a service that the application can later stop safely.
 
 ## Validation evidence
+
+The 30 November Modelito 1.4.9 consumer audit passed the Python 3.12 core
+preflight (**4 passed**) and non-live suite (**349 passed, 2 skipped**) in a
+fresh environment installed from the pinned requirements. All 45 installed
+Modelito Python files matched the published-release source. Twelve new tests
+use real loopback HTTP through BatLLM's adapter and connector to cover
+reasoning/tool-call chunks, malformed answer fields, partial-stream failures,
+and failed-request history rollback followed by recovery. Dependency
+consistency, compilation and documentation checks passed. Native GUI and live
+Ollama acceptance were not repeated; A3/A4 remain open.
 
 Modelito 1.4.9 migration: a fresh public PyPI package installed into an isolated
 target passed the Python 3.12 core preflight (**4 passed**) and non-live suite
@@ -117,4 +127,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-11-28 13:20
+Last updated: 2026-11-30 16:21
