@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+### Modelito consumer audit — 30 November 2026
+
+- verified the published Modelito 1.4.9 dependency through BatLLM's strict
+  adapter and connector; no application regression was reproduced;
+- added twelve wire-level regressions covering reasoning/tool-call chunks,
+  malformed answer fields, partial-stream errors and truncation, and gameplay
+  history rollback and recovery; and
+- retained the current runtime and Homebrew pins and the outstanding native
+  UI/download acceptance gates.
+
+### Modelito 1.4.9 dependency
+
+- updated the runtime and Homebrew dependency pins to Modelito 1.4.9, including
+  its stream and response contract repairs.
+
 ### Homebrew publishing repair — 10 November 2026
 
 - moved the tap publishing job to an Apple Silicon macOS runner, because the

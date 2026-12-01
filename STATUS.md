@@ -1,16 +1,16 @@
 # BatLLM status
 
-Last updated: 2026-11-11 16:35
+Last updated: 2026-11-30 16:21
 
 ## Project and release phase
 
-BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. The published Modelito 1.4.8 migration is merged into `main`; the source baseline is tested, but native UI and download-deadline findings keep stable 1.0 gates unsigned.
+BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. Runtime and Homebrew requirements pin published Modelito 1.4.9; the non-live suite passes against it. Native UI and download-deadline findings keep stable 1.0 gates unsigned.
 
 ## Current capabilities
 
 - Two players, two bots, round prompts, shared or independent conversation histories, and optional game-state prompt augmentation.
 - Asynchronous gameplay requests, guarded inference callbacks and guarded scheduled turns; fresh histories for new games and conversation/state rollback for cancelled rounds.
-- Strict native Ollama inference through the shared published Modelito 1.4.8 adapter; structured roles, generation options, `stream: false`, explicit deadlines and propagated errors.
+- Strict native Ollama inference through the shared Modelito adapter; structured roles, generation options, `stream: false`, explicit deadlines and propagated errors.
 - Ollama status, start, warm-up, local inventory, downloads and deletion at BatLLM’s configured endpoint. Shutdown requires an ownership receipt matching endpoint, PID and process creation time; external services remain running.
 - Only the latest model selection persists after readiness succeeds; selection never automatically unloads other models. Both management interfaces confirm deletion, unload and download actions. Startup never pulls missing models.
 - Remote model-family catalogue discovery uses Modelito at the configured endpoint; failures remain explicit and both interfaces retain confirmed downloads by entered model name.
@@ -54,6 +54,21 @@ Shipped defaults in `src/configs/config.yaml` are read-only. Preferences and rel
 Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Ownership receipts are stored in the user directory, allowing a helper subprocess to start a service that the application can later stop safely.
 
 ## Validation evidence
+
+The 30 November Modelito 1.4.9 consumer audit passed the Python 3.12 core
+preflight (**4 passed**) and non-live suite (**349 passed, 2 skipped**) in a
+fresh environment installed from the pinned requirements. All 45 installed
+Modelito Python files matched the published-release source. Twelve new tests
+use real loopback HTTP through BatLLM's adapter and connector to cover
+reasoning/tool-call chunks, malformed answer fields, partial-stream failures,
+and failed-request history rollback followed by recovery. Dependency
+consistency, compilation and documentation checks passed. Native GUI and live
+Ollama acceptance were not repeated; A3/A4 remain open.
+
+Modelito 1.4.9 migration: a fresh public PyPI package installed into an isolated
+target passed the Python 3.12 core preflight (**4 passed**) and non-live suite
+(**337 passed, 2 skipped**); the import path and version were checked. No live
+Ollama, native GUI or install-level packaging validation was performed.
 
 Urgent audit repairs on 10 November 2026 fixed the prompt-history retrieve crash,
 the configurator's first-run placeholder configuration, unsubstituted rule
@@ -112,4 +127,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-11-11 16:35
+Last updated: 2026-11-30 16:21
