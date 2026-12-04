@@ -20,6 +20,13 @@ cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
 Lifecycle/ownership and installation extraction are the next runtime operations.
 
+The independent unit-4 consumer candidate presents Modelito's curated exact-tag
+size estimates in both management interfaces, with a separate local-host memory
+observation and unknown serving-store space. Guidance is read-only; the normal
+catalogue, manual entry, explicit download confirmation and gameplay selection
+remain separate. The guidance is unavailable on published 1.4.9. Candidate
+CI and native resource/store acceptance remain pending.
+
 The [readiness candidate](docs/MODELITO_READINESS_CANDIDATE.md) separately selects
 Modelito inspection, inventory and no-prompt preparation. Both interfaces retain
 their preference, consent and threading policy. Preparation captures the chosen

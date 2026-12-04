@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
+from llm import model_guidance
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -1057,6 +1058,29 @@ class OllamaConfigScreen(Screen):
             Clock.schedule_once(finish, 0)
 
         self._run_in_thread(work)
+
+    @staticmethod
+    def has_small_model_choices():
+        """Expose the separate guidance action only with the upstream capability."""
+        return model_guidance.has_model_guidance()
+
+    def open_small_model_selector(self):
+        """Offer exact tags without claiming live availability or changing gameplay."""
+        choices = model_guidance.small_model_choices()
+        if not choices:
+            self._set_status("Small model guidance unavailable; enter a model name instead.")
+            return
+        self._append_log(model_guidance.guidance_note(choices))
+        self._show_model_picker(
+            title="Small model options (estimates only)",
+            entries=[{"name": choice.name, "display": choice.display} for choice in choices],
+            selected_value=self.selected_remote_model,
+            on_select=self._select_small_model,
+        )
+
+    def _select_small_model(self, model_name):
+        self._select_remote_model(model_name)
+        self._set_status("Model tag selected for download. Download Selected asks for confirmation.")
 
     def enter_remote_model_name(self):
         """Make confirmed downloads available when catalogue discovery is unsupported."""
