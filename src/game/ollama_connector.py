@@ -11,11 +11,12 @@ from util.paths import resolve_repo_relative
 from configs.app_config import config
 from game.replay_engine import GameplaySettingsSnapshot
 from llm import service as ollama_service
-from llm.chat import Client
+from llm.chat import Client, completed_answer_text, ModelResponseNotExecutable
 
 import json
 
 from typing import Any, Dict, List, Optional
+from modelito import Response
 from modelito.exceptions import ModelitoTimeoutError
 from copy import deepcopy
 
@@ -82,7 +83,20 @@ class OllamaConnector:
     """
 
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, typed_inference: bool = False, capture_reasoning: bool = False,
+        capture_diagnostics: bool = False,
+    ) -> None:
+        for name, value in (
+            ("typed_inference", typed_inference),
+            ("capture_reasoning", capture_reasoning),
+            ("capture_diagnostics", capture_diagnostics),
+        ):
+            if type(value) is not bool:
+                raise ValueError(f"{name} must be a boolean")
+        self.typed_inference = typed_inference
+        self.capture_reasoning = capture_reasoning
+        self.capture_diagnostics = capture_diagnostics
         self.independent_contexts: bool = False
         self.augmenting_prompt: bool = False
 
@@ -286,7 +300,16 @@ class OllamaConnector:
         ):
             # Use the module-level `Client` symbol so tests can monkeypatch
             # `game.ollama_connector.Client` as the legacy code did.
-            self.client = Client(host=host, timeout=self.timeout)
+            if self.typed_inference:
+                self.client = Client(
+                    host=url, port=port, timeout=self.timeout, typed_inference=True,
+                    capture_reasoning=self.capture_reasoning,
+                    capture_diagnostics=self.capture_diagnostics,
+                )
+            else:
+                if self.capture_reasoning or self.capture_diagnostics:
+                    raise ValueError("Reasoning and diagnostic capture require typed inference")
+                self.client = Client(host=host, timeout=self.timeout)
             self._client_host = host
             self._client_timeout = self.timeout
 
@@ -441,22 +464,31 @@ class OllamaConnector:
 
         # ---- Extract assistant text ----
         content = ""
-        # Preferred path: ChatResponse object
-        try:
-            # res.message is a ChatMessage; .content is the text
-            content = (res.message.content or "").strip()  # type: ignore[attr-defined]
+        if isinstance(res, Response):
+            try:
+                # Preserve desktop history normalisation, while diagnostics
+                # retain Modelito's exact answer and separate reasoning.
+                content = completed_answer_text(res).strip()
+            except ModelResponseNotExecutable as exc:
+                self._remove_message_instance(history, user_message)
+                raise LLMRequestError(str(exc), exc) from exc
+        else:
+            # Compatibility with legacy SDK responses and injected test clients.
+            try:
+                # res.message is a ChatMessage; .content is the text
+                content = (res.message.content or "").strip()  # type: ignore[attr-defined]
 
-        except Exception:
-            # Fallback for environments that return a dict
+            except Exception:
+                # Fallback for environments that return a dict
 
-            if isinstance(res, dict):
-                msg = res.get("message")
+                if isinstance(res, dict):
+                    msg = res.get("message")
 
-                if isinstance(msg, dict):
-                    content = (msg.get("content") or "").strip()
+                    if isinstance(msg, dict):
+                        content = (msg.get("content") or "").strip()
 
-                elif isinstance(res.get("response"), str):
-                    content = (res["response"] or "").strip()
+                    elif isinstance(res.get("response"), str):
+                        content = (res["response"] or "").strip()
 
         if not content:
             # Helpful debug info without dumping the entire object

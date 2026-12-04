@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+### Typed Modelito inference candidate — 4 December 2026
+
+- added explicit typed inference selection for desktop and research consumers,
+  returning Modelito's exact Response and checking completion before parsing;
+- preserved both retry policies, histories, command grammar, experimental
+  modes, cancellation rollback and standard v2/v3 exports;
+- separated optional readable reasoning and latest-response diagnostics, with
+  capture rejected under redacted/hashed research profiles;
+- tested the actual native HTTP path against loopback fixtures and the published
+  1.4.9 baseline; added CI against an exact upstream candidate revision; and
+- retained current release pins and defaults pending native/release acceptance.
+
 ### Modelito consumer audit — 30 November 2026
 
 - verified the published Modelito 1.4.9 dependency through BatLLM's strict

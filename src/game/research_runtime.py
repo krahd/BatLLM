@@ -15,6 +15,9 @@ import json
 from time import perf_counter
 from typing import Any, Mapping, Protocol
 
+from modelito import Response
+from llm.chat import Client as InferenceClient, completed_answer_text
+
 from game.replay_engine import GameplaySettingsSnapshot, apply_play, normalize_state_map
 from game.session_v3 import build_session_v3
 from game.trace_contract import (
@@ -73,6 +76,8 @@ class InvocationOutcome:
 def extract_response_text(response: Any) -> str:
     """Extract text from strings, Modelito/Ollama objects, or dictionaries."""
 
+    if isinstance(response, Response):
+        return completed_answer_text(response)
     if isinstance(response, str):
         text = response
     else:
@@ -126,21 +131,54 @@ class ScriptedClient:
 class ModelitoChatClient:
     """Optional adapter for local Ollama models through Modelito."""
 
-    def __init__(self, *, host: str = "http://localhost", port: int = 11434):
-        from llm.chat import Client
-        self._client = Client(host=f"{host.rstrip('/')}:{port}")
+    def __init__(
+        self, *, host: str = "http://localhost", port: int = 11434,
+        typed_inference: bool = False, capture_reasoning: bool = False,
+        capture_diagnostics: bool = False,
+    ):
+        endpoint = (
+            {"host": host, "port": port}
+            if typed_inference else {"host": f"{host.rstrip('/')}:{port}"}
+        )
+        self._client = InferenceClient(
+            **endpoint, typed_inference=typed_inference,
+            capture_reasoning=capture_reasoning,
+            capture_diagnostics=capture_diagnostics,
+        )
+
+    @property
+    def capture_reasoning(self) -> bool:
+        """Whether direct typed results expose readable reasoning."""
+        return self._client.capture_reasoning
+
+    @property
+    def capture_diagnostics(self) -> bool:
+        """Whether the client retains its latest exact typed response."""
+        return self._client.capture_diagnostics
+
+    @property
+    def last_response(self) -> Response | None:
+        """Last opted-in diagnostic result; never part of a session export."""
+        return self._client.last_response
 
     def chat(
         self, *, model: str, messages: list[dict[str, str]],
         options: dict[str, Any], stream: bool = False,
-    ) -> str:
-        return self._client.chat(
+    ) -> str | Response:
+        response = self._client.chat(
             model=model, messages=messages, options=options, stream=stream,
-        )["message"]["content"]
+        )
+        if isinstance(response, Response):
+            return response
+        return response["message"]["content"]
 
 
 class MediatedGameRuntime:
-    """Record exact invocations and replayable transitions for BatLLM."""
+    """Record exact invocations and replayable transitions for BatLLM.
+
+    Redacted/hashed profiles reject readable reasoning or diagnostic capture;
+    full-profile diagnostics require an independent explicit client opt-in.
+    """
 
     def __init__(
         self,
@@ -165,6 +203,17 @@ class MediatedGameRuntime:
         self.prompt_augmentation = bool(prompt_augmentation)
         self.independent_contexts = bool(independent_contexts)
         self.privacy_mode = PrivacyMode(privacy_mode)
+        if (
+            self.privacy_mode is not PrivacyMode.FULL
+            and isinstance(client, (ModelitoChatClient, InferenceClient))
+            and (
+                client.capture_reasoning or client.capture_diagnostics
+                or client.last_response is not None
+            )
+        ):
+            raise ValueError(
+                "Readable reasoning and diagnostic capture require the full privacy profile"
+            )
         self.app_version = app_version
         self.git_commit = git_commit
         self.model_provenance = dict(model_provenance or {})

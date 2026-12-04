@@ -110,6 +110,11 @@ adding independent implementations to the workshop game. Defer the Modelito
 workshop fork until the local interfaces and BatLLM integration are stable.
 Normal workshop installations continue to use the verified published dependency.
 
+The [typed inference candidate](MODELITO_TYPED_CANDIDATE.md) is an explicit
+development opt-in. Its CI job installs the exact upstream source revision
+recorded in the workflow and runs the full non-live suite on all three
+platforms. The ordinary matrix continues to test the published dependency.
+
 Before the first session, run:
 
 ```bash
