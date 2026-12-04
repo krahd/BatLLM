@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### Modelito readiness candidate — 4 December 2026
+
+- added separate explicit inventory, protocol inspection and model preparation
+  selection through Modelito; existing dependency defaults remain unchanged;
+- preserved model/preference timing and standalone Set/Run behaviour, captured
+  endpoint/model/timeout before asynchronous work, and retired stale results;
+- cleared obsolete model choices after target changes or failed inventory;
+- verified the combined candidate and published dependency baseline, with
+  independent review and separate native/release/removal gates.
+
 ### Modelito download candidate — 4 December 2026
 
 - added explicit development selection of Modelito's native download runtime
