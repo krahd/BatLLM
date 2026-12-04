@@ -21,7 +21,7 @@ from game.session_v3 import validate_session_v3
 from game.trace_contract import PrivacyMode
 from game.trace_verifier import verify_payload
 from llm.chat import Client
-from modelito.exceptions import LLMProviderError
+from modelito.exceptions import LLMProviderError, ModelitoTimeoutError
 from tests.test_adversarial_audit import wire_server  # noqa: F401
 from tests.test_gameplay_deterministic import _build_board, _complete_scheduled_turn
 from tests.test_trace_contract import initial_state, rules
@@ -380,15 +380,40 @@ def test_desktop_timeout_retries_exactly_twice_and_rolls_back(
     typed_candidate, wire_server,
 ):
     port, requests, behaviour = wire_server
-    behaviour.update(body=_completed(), delay=0.15)
+    # The total deadline includes connect and scheduling, not just the read.
+    # Give the loopback server a realistic dispatch budget before stalling.
+    behaviour.update(body=_completed(), delay=3.0)
     _desktop_config(port)
-    config.set_temporary("llm", "timeout", 0.03)
+    config.set_temporary("llm", "timeout", 1.0)
     connector = OllamaConnector(typed_inference=True, capture_diagnostics=True)
     with pytest.raises(LLMTimeoutError) as error:
         connector.send_prompt_to_llm_sync(1, user_text="failed", game_state={})
     assert error.value.attempts == 2
     assert len(requests) == 2
     assert requests[0] == requests[1]
+    assert connector._get_history_ref(1) == []
+    assert connector.client.last_response is None
+
+
+def test_desktop_presend_timeout_counts_attempts_without_wire_delivery(
+    typed_candidate, wire_server, monkeypatch,
+):
+    port, requests, _behaviour = wire_server
+    _desktop_config(port)
+    connector = OllamaConnector(typed_inference=True, capture_diagnostics=True)
+    attempts = []
+
+    def fail_before_send(_self, **kwargs):
+        attempts.append(deepcopy(kwargs))
+        raise ModelitoTimeoutError("Connection deadline expired before sending.")
+
+    monkeypatch.setattr(Client, "chat", fail_before_send)
+    with pytest.raises(LLMTimeoutError) as error:
+        connector.send_prompt_to_llm_sync(1, user_text="failed", game_state={})
+    assert error.value.attempts == len(attempts) == 2
+    assert attempts[0] == attempts[1]
+    assert attempts[0]["messages"] == [{"role": "user", "content": "failed"}]
+    assert requests == []
     assert connector._get_history_ref(1) == []
     assert connector.client.last_response is None
 

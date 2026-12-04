@@ -52,12 +52,13 @@ def wire_server():
             if isinstance(body, dict):
                 body = json.dumps({"model": payload["model"], **body})
             data = body.encode("utf-8")
-            self.send_response(behaviour["status"])
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
             try:
+                self.send_response(behaviour["status"])
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                # A timed-out client can close while headers or body are sent.
                 pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

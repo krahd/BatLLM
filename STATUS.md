@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 22:34
+Last updated: 2026-12-03 23:15
 
 ## Project and release phase
 
@@ -77,6 +77,14 @@ Shipped defaults in `src/configs/config.yaml` are read-only. Preferences and rel
 Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Ownership receipts are stored in the user directory, allowing a helper subprocess to start a service that the application can later stop safely.
 
 ## Validation evidence
+
+The merged readiness revision `24ec31a8` had one Windows candidate CI failure:
+its 30 ms total deadline expired before the second request reached the test
+server, although the desktop connector reported two attempts. The retry
+regression now separates pre-send timeout accounting from loopback delivery
+and allows a one-second connection/dispatch budget against a three-second
+response delay. Production retry policy and transport deadlines are unchanged;
+this repair requires a fresh CI run. See the focused repair PR.
 
 Combined inference/download/streaming/readiness validation (4 December):
 **547 passed, 2 live skips**, plus **4 core-history checks**, against Modelito
@@ -179,4 +187,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 22:34
+Last updated: 2026-12-03 23:15
