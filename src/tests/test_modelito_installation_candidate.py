@@ -1,6 +1,7 @@
 """Installation candidate consumer boundaries without real installation or browsers."""
 
 from types import SimpleNamespace
+from importlib import import_module
 
 import pytest
 
@@ -11,7 +12,10 @@ from view.ollama_config_screen import OllamaConfigScreen
 
 @pytest.fixture
 def api(monkeypatch):
-    from modelito import runtime
+    try:
+        runtime = import_module("modelito.runtime")
+    except ImportError:
+        pytest.skip("requires Modelito installation candidate")
     if not hasattr(runtime.RuntimeManager, "inspect_installation"):
         pytest.skip("requires Modelito installation candidate")
     monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "modelito")
@@ -105,3 +109,29 @@ def test_cli_distinguishes_awaiting_user_and_verification(flow, monkeypatch):
     assert service.main(["verify-installation", "--installation-backend", "modelito"]) == 1
     assert service.main(["verify-installation", "--installation-backend", "modelito",
                          "--executable", "/fixture/ollama"]) == 0
+
+
+def test_missing_candidate_never_falls_back(monkeypatch):
+    monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "modelito")
+    def unavailable(_):
+        raise ImportError("not installed")
+    monkeypatch.setattr(installation.importlib, "import_module", unavailable)
+    with pytest.raises(installation.InstallationCandidateUnavailable, match="No legacy fallback"):
+        installation.inspect_installation(endpoint="http://127.0.0.1:11434")
+
+
+def test_standalone_routes_candidate_with_owner_guard(api, monkeypatch):
+    monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
+    mod = import_module("configs.configurator")
+    calls = []
+    monkeypatch.setattr(installation_dialog, "request_setup", lambda *a, **kw: calls.append((a, kw)))
+    client = SimpleNamespace(readiness_target=lambda: "endpoint")
+    owner = SimpleNamespace(ollama=client, _set_status=lambda _: None)
+    cls = next(c for c in vars(mod).values() if isinstance(c, type)
+               and c.__module__ == mod.__name__ and "request_install_ollama" in vars(c))
+    cls.request_install_ollama(owner)
+    assert calls[0][0] == (owner,)
+    assert calls[0][1]["get_endpoint"]() == "endpoint"
+    assert calls[0][1]["context_current"]()
+    owner.ollama = object()
+    assert not calls[0][1]["context_current"]()
