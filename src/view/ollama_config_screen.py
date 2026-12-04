@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
-from llm import model_guidance, installation
-from view import installation_dialog
+from llm import model_guidance, installation, model_operations
+from view import installation_dialog, model_mutation_dialog
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -113,6 +113,7 @@ class OllamaConfigScreen(Screen):
 
     def on_pre_leave(self, *_args):
         self._installation_generation = getattr(self, "_installation_generation", 0) + 1
+        self._model_mutation_generation = getattr(self, "_model_mutation_generation", 0) + 1
         Window.unbind(on_key_down=self.handle_window_key_down)
 
     def handle_window_key_down(self, _window, key, *_args):
@@ -445,6 +446,9 @@ class OllamaConfigScreen(Screen):
         return entries
 
     def _running_model_names_via_modelito(self) -> list[str]:
+        if model_operations.model_operations_backend() == "modelito":
+            return [entry.name for entry in model_operations.running_models(
+                endpoint=self._readiness_target(), backend="modelito")]
         base_url, port = self._llm_endpoint()
         host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
         return ollama_service.running_model_names(host)
@@ -1062,6 +1066,8 @@ class OllamaConfigScreen(Screen):
         self._run_in_thread(work)
 
     def _get_running_model_names(self) -> list[str]:
+        if model_operations.model_operations_backend() == "modelito":
+            return self._running_model_names_via_modelito()
         base_url, port = self._llm_endpoint()
         host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
         try:
@@ -1462,6 +1468,27 @@ class OllamaConfigScreen(Screen):
         if not model:
             show_fading_alert("Delete Model", "Select a local model first.",
                               duration=1.5, fade_duration=1.0)
+            return
+
+        try:
+            backend = model_operations.model_operations_backend()
+        except ValueError as exc:
+            self._set_status(str(exc))
+            return
+        if backend == "modelito":
+            def verified(result):
+                if model == self._managed_model_name:
+                    self._managed_model_name = None
+                if self._remove_model_timeout_override(model):
+                    self._append_log(f"Removed timeout override for deleted model: {model}")
+                self._set_status(f"Model tag absent: {result.model} at {result.endpoint}")
+                self.refresh_local_models()
+            model_mutation_dialog.request_mutation(
+                self, operation="delete", model=model, get_endpoint=self._readiness_target,
+                set_status=self._set_status, on_verified=verified,
+                context_current=lambda: self.selected_local_model.strip() == model,
+                run_worker=self._run_in_thread,
+            )
             return
 
         def on_confirm():

@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Modelito model operations candidate — 4 December 2026
+
+- delegated explicit model deletion and standalone unload to typed Modelito operations after target-bound confirmation;
+- retained published dependency defaults and separate native acceptance gates.
+
 ### Modelito installation candidate — 4 December 2026
 
 - delegated local installation discovery, user-mediated setup plans and explicit CLI version verification to Modelito #36;

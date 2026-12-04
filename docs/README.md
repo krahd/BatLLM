@@ -26,6 +26,7 @@ This directory contains the maintained documentation for BatLLM. Each page has o
 - [Contributing](CONTRIBUTING.md): development setup, architecture, configuration, tests, CI, packaging, release work, and troubleshooting.
 - [Typed Modelito candidate](MODELITO_TYPED_CANDIDATE.md): explicit development selection, response/diagnostic policy and paired upstream validation.
 - [Modelito download candidate](MODELITO_DOWNLOAD_CANDIDATE.md): explicit developer selection, verified progress/cancellation and the remaining release/removal gates.
+- [Modelito model operations candidate](MODELITO_MODEL_OPERATIONS_CANDIDATE.md): explicit shared-target confirmation and verified unload/deletion.
 - [Modelito readiness candidate](MODELITO_READINESS_CANDIDATE.md): explicit inventory/inspection/preparation selection, unchanged preference and lifecycle policies, and target-bound asynchronous work.
 - [Modelito lifecycle candidate](MODELITO_LIFECYCLE_CANDIDATE.md): independent local lifecycle selection, retained startup consent and warm-up policy, and truthful service-preservation outcomes.
 - [Modelito installation candidate](MODELITO_INSTALLATION_CANDIDATE.md): explicit discovery, setup guidance and CLI version evidence.
