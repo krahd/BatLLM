@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 23:23
+Last updated: 2026-12-03 23:30
 
 ## Project and release phase
 
@@ -25,7 +25,9 @@ size estimates in both management interfaces, with a separate local-host memory
 observation and unknown serving-store space. Guidance is read-only; the normal
 catalogue, manual entry, explicit download confirmation and gameplay selection
 remain separate. The guidance is unavailable on published 1.4.9. Candidate
-CI and native resource/store acceptance remain pending.
+CI passed all 19 applicable checks on `c322f83f` (Linux/macOS 558 passed,
+2 skipped; Windows 552 passed, 8 skipped, plus four core checks per platform).
+Merged via #81. Native resource/store acceptance remains pending.
 
 The [readiness candidate](docs/MODELITO_READINESS_CANDIDATE.md) separately selects
 Modelito inspection, inventory and no-prompt preparation. Both interfaces retain
@@ -196,4 +198,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 23:23
+Last updated: 2026-12-03 23:30

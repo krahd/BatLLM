@@ -210,8 +210,10 @@ def test_editor_reads_explicit_inventory_without_independent_discovery(editor, w
 
 def test_editor_uses_strict_transport_with_its_real_deadline(editor, wire_server):
     port, requests, behaviour = wire_server
-    client = editor.OllamaClient("http://127.0.0.1", port, timeout=0.03)
-    behaviour["delay"] = 0.2
+    # Leave ample connection/dispatch time on loaded Windows runners.
+    # The server deliberately withholds the response beyond the total deadline.
+    client = editor.OllamaClient("http://127.0.0.1", port, timeout=1.0)
+    behaviour["delay"] = 3.0
     with pytest.raises(ModelitoTimeoutError):
         client.run_once("test", "move")
     assert requests[0][1]["stream"] is False
