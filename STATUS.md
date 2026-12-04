@@ -1,10 +1,16 @@
 # BatLLM status
 
-Last updated: 2026-11-30 16:21
+Last updated: 2026-12-03 20:45
 
 ## Project and release phase
 
 BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. Runtime and Homebrew requirements pin published Modelito 1.4.9; the non-live suite passes against it. Native UI and download-deadline findings keep stable 1.0 gates unsigned.
+
+## Active consolidation plan
+
+The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Implementation is pending. First inventory the contracts and deliver typed native non-streaming Ollama inference through Modelito into desktop and research gameplay; hardware/catalogue work does not gate that first migration. Then replace model-management operations with verified Modelito capabilities, beginning with downloads and A4. See the [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
+
+BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
 ## Current capabilities
 
@@ -127,4 +133,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-11-30 16:21
+Last updated: 2026-12-03 20:45

@@ -103,6 +103,13 @@ both repositories' commit IDs in the pull request. Restore the published
 dependency with `python -m pip install --force-reinstall modelito==1.4.9` before
 checking the standard workshop baseline again.
 
+Modelito's [consolidation plan](https://github.com/krahd/modelito/pull/28) remains
+maintainer-led; [BatLLM #75](https://github.com/krahd/BatLLM/issues/75) tracks its
+consumer migration. Direct reusable provider/runtime work upstream rather than
+adding independent implementations to the workshop game. Defer the Modelito
+workshop fork until the local interfaces and BatLLM integration are stable.
+Normal workshop installations continue to use the verified published dependency.
+
 Before the first session, run:
 
 ```bash
