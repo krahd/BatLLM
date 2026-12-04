@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 23:47
+Last updated: 2026-12-03 23:55
 
 ## Project and release phase
 
@@ -106,6 +106,8 @@ The canonical [repair PR #80](https://github.com/krahd/BatLLM/pull/80) passed al
 20 checks and remains intact in this integration.
 Editor and runtime timeout fixtures separately verify observed request delivery
 and real total-deadline expiry; short budgets may expire before sending.
+The proxy-isolation regression controls refusal only for its reserved endpoint,
+retaining the real hostile proxy and explicit direct-connection assertion.
 
 The guidance integration at `c322f83f` passed all 19 CI checks, including
 **558 passed, 2 skipped** on Linux/macOS and **552 passed, 8 skipped** on Windows,
@@ -209,4 +211,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 23:47
+Last updated: 2026-12-03 23:55

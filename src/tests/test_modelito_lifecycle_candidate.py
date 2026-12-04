@@ -1,5 +1,6 @@
 """Candidate lifecycle at application boundaries, without a real Ollama daemon."""
 
+import errno
 import logging
 import os
 import socket
@@ -787,8 +788,19 @@ def test_startup_cannot_skip_local_start_because_an_ambient_proxy_reports_succes
     from tests.test_modelito_readiness_candidate import _wire
 
     with socket.socket() as unavailable, _wire() as proxy:
-        unavailable.bind(("127.0.0.1", 0))  # A bound, non-listening test socket refuses connections.
+        unavailable.bind(("127.0.0.1", 0))  # Reserve the target without relying on OS refusal timing.
         port = unavailable.getsockname()[1]
+        target = ("127.0.0.1", port)
+        connect_ex = socket.socket.connect_ex
+        attempts = []
+
+        def refuse_target(sock, address):
+            if address == target:
+                attempts.append(address)
+                return errno.ECONNREFUSED
+            return connect_ex(sock, address)
+
+        monkeypatch.setattr(socket.socket, "connect_ex", refuse_target)
         monkeypatch.setattr("modelito._http_deadline._PROXIES", {"http": f"http://127.0.0.1:{proxy.port}"})
         monkeypatch.setattr("urllib.request.proxy_bypass", lambda _host: False)
         _configure(url="http://127.0.0.1", port=port)
@@ -797,6 +809,7 @@ def test_startup_cannot_skip_local_start_because_an_ambient_proxy_reports_succes
         app._run_startup_ollama_flow()
         workers[0]()
         callbacks[0](0)
+        assert attempts == [target]
         assert proxy.requests == []
         assert alerts == [] and confirmations[0][0] == "Install Ollama"
 
