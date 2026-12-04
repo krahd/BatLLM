@@ -220,12 +220,35 @@ class MediatedGameRuntime:
         self.model_provenance.setdefault("provider", self.policy.provider)
         self.model_provenance.setdefault("requested_model", self.policy.model)
         self.model_provenance.setdefault("endpoint", self.policy.endpoint)
+        self._validate_hosted_policy()
         self._shared_history: list[dict[str, str]] = []
         self._history_by_bot: dict[int, list[dict[str, str]]] = {}
         self._previous_play_sha256: str | None = None
         self._sequence = 0
         self._rounds: list[dict[str, Any]] = []
         self._active_round: dict[str, Any] | None = None
+
+    def _validate_hosted_policy(self) -> None:
+        """Bind hosted consent, request metadata and retry policy before a play."""
+        hosted = (self.client.hosted_invocation
+                  if isinstance(self.client, InferenceClient) else None)
+        if hosted is None:
+            if self.policy.provider == "openai-responses":
+                raise ValueError("Hosted provenance requires the explicitly consented client")
+            return
+        policy = self.policy
+        expected = hosted["options"]
+        supplied = policy.options
+        if (policy.provider != hosted["provider"] or policy.model != hosted["model"]
+                or policy.endpoint != hosted["endpoint"] or type(policy.max_attempts) is not int
+                or policy.max_attempts != 1 or not isinstance(supplied, Mapping)
+                or supplied.keys() != expected.keys()
+                or any(type(supplied[k]) is not type(v) or supplied[k] != v
+                       for k, v in expected.items())
+                or self.model_provenance.get("provider") != hosted["provider"]
+                or self.model_provenance.get("requested_model") != hosted["model"]
+                or self.model_provenance.get("endpoint") != hosted["endpoint"]):
+            raise ValueError("Hosted research policy must match consent, provenance and one attempt")
 
     def _history(self, bot_id: int) -> list[dict[str, str]]:
         history = (
@@ -325,6 +348,7 @@ class MediatedGameRuntime:
         )
 
     def play(self, *, bot_id: int, human_prompt: str) -> dict[str, Any]:
+        self._validate_hosted_policy()
         if self._active_round is None:
             self.start_round({int(bot_id): human_prompt})
         self._sequence += 1
