@@ -40,6 +40,7 @@ from llm.readiness import (
     prepare_model as prepare_model,
     readiness_backend as readiness_backend,
 )
+from llm import installation
 from llm.lifecycle import (
     inspect_lifecycle as inspect_lifecycle,
     lifecycle_backend as lifecycle_backend,
@@ -838,7 +839,9 @@ def stop_service(config_path: Path | None = None, verbose: bool = False, *, url=
 def build_parser() -> 'argparse.ArgumentParser':
     import argparse
     parser = argparse.ArgumentParser(description="Centralized Ollama/modelito helper")
-    parser.add_argument("action", choices=("install", "start", "stop"))
+    parser.add_argument("action", choices=("install", "start", "stop", "inspect-installation", "verify-installation"))
+    parser.add_argument("--installation-backend", choices=("legacy", "modelito"))
+    parser.add_argument("--executable")
     parser.add_argument(
         "-c",
         "--config",
@@ -873,7 +876,32 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config_path = Path(args.config).resolve() if args.config else None
-    if args.action == "install":
+    if args.action in ("install", "inspect-installation", "verify-installation"):
+        try:
+            backend = installation.installation_backend(args.installation_backend)
+            if backend == "modelito":
+                endpoint = installation.installation_target(load_config_data(config_path).get("llm", {}))
+                if args.action == "install":
+                    plan = installation.plan_installation(endpoint=endpoint, action="update" if args.reinstall else "install", backend=backend)
+                    print(plan.instructions)
+                    if plan.instructions_url:
+                        print(plan.instructions_url)
+                    return 2 if plan.status == "awaiting_user" else 1
+                if args.action == "inspect-installation":
+                    evidence = installation.inspect_installation(endpoint=endpoint, backend=backend)
+                else:
+                    if not args.executable:
+                        print("--executable is required for explicit verification.", file=sys.stderr)
+                        return 1
+                    evidence = installation.verify_installation(endpoint=endpoint, executable=args.executable, backend=backend)
+                print(installation.installation_message(evidence))
+                return 0 if evidence.status == "verified" else 2 if evidence.status == "candidate_found" else 1
+            if args.action != "install":
+                print("This action requires the Modelito installation backend.", file=sys.stderr)
+                return 1
+        except (ValueError, TypeError, RuntimeError, OSError) as exc:
+            print(f"Installation operation failed: {exc}", file=sys.stderr)
+            return 1
         code, message = install_service(reinstall=args.reinstall)
         if message:
             stream = sys.stderr if code else sys.stdout

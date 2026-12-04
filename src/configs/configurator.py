@@ -25,6 +25,7 @@ import yaml
 from llm.chat import Client as ChatClient
 from llm import service as ollama_service
 from llm import model_guidance
+from view import installation_dialog
 from llm.downloads import PreparedDownload
 from llm.readiness import PreparedInventory
 from util.utils import show_confirmation_dialog
@@ -872,6 +873,10 @@ class BatLLMConfigApp(App):
         btn_test.bind(on_release=lambda *_: self.test_connection())
         path_row.add_widget(btn_load)
         path_row.add_widget(btn_test)
+        if os.environ.get("BATLLM_INSTALLATION_BACKEND", "legacy") != "legacy":
+            setup = Button(text="Ollama setup", size_hint_x=None, width=220, font_size=FONT_SMALL)
+            setup.bind(on_release=lambda *_: self.request_install_ollama())
+            path_row.add_widget(setup)
         root.add_widget(path_row)
         save_row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT - 4, spacing=1)
         for label, cb in [('Save LLM', self.save_llm), ('Save RAW', self.save_raw_yaml),
@@ -1018,6 +1023,12 @@ class BatLLMConfigApp(App):
             if panel is not None and getattr(panel, "_inventory_endpoint", None) is not None:
                 panel._inventory_generation = getattr(panel, "_inventory_generation", 0) + 1
                 panel._invalidate_inventory()
+    def request_install_ollama(self):
+        client = self.ollama
+        installation_dialog.request_setup(
+            self, get_endpoint=client.readiness_target, set_status=self._set_status,
+            context_current=lambda: self.ollama is client)
+
     def test_connection(self):
         self._inspection_generation = getattr(self, "_inspection_generation", 0) + 1
         try:

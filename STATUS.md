@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 23:55
+Last updated: 2026-12-04 00:22
 
 ## Project and release phase
 
@@ -18,7 +18,7 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
-Installation extraction and remaining consumer parity are the next runtime work.
+The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
 
 The independent unit-4 consumer candidate presents Modelito's curated exact-tag
 size estimates in both management interfaces, with a separate local-host memory
@@ -211,4 +211,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 23:55
+Last updated: 2026-12-04 00:22
