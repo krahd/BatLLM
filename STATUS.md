@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 22:13
+Last updated: 2026-12-03 22:26
 
 ## Project and release phase
 
@@ -79,7 +79,8 @@ download tests cover confirmed-target races, active cancellation, stalled reads,
 remote metadata and raw endpoint validation. No real model download or native
 GUI acceptance was performed; ordinary published defaults remain unchanged.
 The inference and download PRs passed their applicable remote CI. The candidate
-workflow pins the combined streaming source and requires its capabilities before
+workflow pins the combined streaming source, including the reviewed Windows
+cancellation repair, and requires its capabilities before
 running the full application suite on Linux, macOS and Windows.
 
 The 4 December typed candidate passed the Python 3.12 non-live suite against
@@ -166,4 +167,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 22:13
+Last updated: 2026-12-03 22:26

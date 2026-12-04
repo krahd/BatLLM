@@ -71,7 +71,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      MODELITO_CANDIDATE_REF: 0e36a2720e6fb169f8c9f7c904889fb8769ad575
+      MODELITO_CANDIDATE_REF: a9c5699df898d65b6e8798a15d759024b7eb65a9
       BATLLM_RUN_OLLAMA_SMOKE: "0"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
