@@ -164,6 +164,8 @@ def test_queued_worker_retires_when_target_changes(flow):
     flow.dialogs[0][2]()
     flow.owner.endpoint = "http://127.0.0.1:11435"
     flow.workers.pop(0)()
+    flow.callbacks.pop(0)(0)
+    assert not flow.owner._model_mutation_inflight
     assert [call[0] for call in flow.calls] == ["inspect"]
 
 
@@ -174,6 +176,7 @@ def test_stale_verified_callback_cannot_change_preferences(flow):
     flow.owner.model = "other"
     flow.callbacks.pop(0)(0)
     assert not flow.completed
+    assert not flow.owner._model_mutation_inflight
     assert [call[0] for call in flow.calls] == ["inspect", "delete"]
 
 
@@ -269,3 +272,18 @@ def test_actual_modelito_wire_target_and_verified_operation(api, operation, meth
         assert len(mutations) == 1 and mutations[0][:2] == (method, path)
         assert mutations[0][2]["model"] == "tiny:latest"
         assert requests[-1][1] == ("/prefix/api/ps" if operation == "unload" else "/prefix/api/tags")
+
+def test_inflight_mutation_refuses_overlapping_confirmation(flow):
+    flow.request()
+    flow.dialogs[0][2]()
+    assert flow.owner._model_mutation_inflight
+    dialog.request_mutation(
+        flow.owner, operation="unload", model="tiny", get_endpoint=lambda: flow.owner.endpoint,
+        set_status=flow.statuses.append, on_verified=flow.completed.append,
+        run_worker=flow.workers.append)
+    assert len(flow.workers) == 1 and len(flow.dialogs) == 1
+    assert "already awaiting verification" in flow.statuses[-1]
+    flow.workers.pop(0)()
+    flow.callbacks.pop(0)(0)
+    assert not flow.owner._model_mutation_inflight
+    assert [call[0] for call in flow.calls] == ["inspect", "delete"]

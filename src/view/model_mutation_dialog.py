@@ -13,6 +13,9 @@ from util.utils import show_confirmation_dialog
 def request_mutation(owner, *, operation, model, get_endpoint, set_status,
                      on_verified, context_current=lambda: True, run_worker=None):
     """Freeze a target before consent; retire stale dialogs and UI callbacks."""
+    if getattr(owner, "_model_mutation_inflight", False):
+        set_status("A model mutation is already awaiting verification.")
+        return
     generation = getattr(owner, "_model_mutation_generation", 0) + 1
     owner._model_mutation_generation = generation
     try:
@@ -53,25 +56,34 @@ def request_mutation(owner, *, operation, model, get_endpoint, set_status,
             if consumed or not current():
                 return
             consumed = True
+            owner._model_mutation_inflight = True
             set_status(f"{operation.capitalize()} requested for {target.model} at {target.endpoint}.")
+
+            def finish(result=None, error=None):
+                owner._model_mutation_inflight = False
+                if current():
+                    if error is not None:
+                        set_status(f"{operation.capitalize()} failed: {error}")
+                    elif result is not None:
+                        on_verified(result)
 
             def work():
                 # A queued request superseded before delivery must not mutate.
                 if not current():
+                    Clock.schedule_once(lambda *_: finish(), 0)
                     return
                 try:
                     result = model_operations.execute_mutation(
                         target, confirm_shared=True, backend="modelito")
                 except Exception as exc:
-                    publish(f"{operation.capitalize()} failed: {exc}")
+                    Clock.schedule_once(lambda *_, message=str(exc): finish(error=message), 0)
                     return
+                Clock.schedule_once(lambda *_: finish(result=result), 0)
 
-                def verified(*_):
-                    if current():
-                        on_verified(result)
-                Clock.schedule_once(verified, 0)
-
-            worker(work)
+            try:
+                worker(work)
+            except Exception as exc:
+                finish(error=str(exc))
 
         def cancel():
             nonlocal consumed

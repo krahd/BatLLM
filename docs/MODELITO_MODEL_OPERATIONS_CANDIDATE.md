@@ -11,7 +11,8 @@ Stop and Delete actions use one shared confirmation flow. A read-only
 inspection captures the installed tag, reported digest and configured endpoint
 before confirmation. The application displays that exact target and shared-use
 warning. Superseded selections, endpoint changes, or cancelled dialogs cannot
-send a mutation; confirmed workers never retarget to another endpoint. Stale
+send a mutation; overlapping confirmations on the same panel are refused while
+verification is pending; confirmed workers never retarget to another endpoint. Stale
 completion callbacks cannot write preferences or refresh a different selection.
 Main-screen timeout overrides are removed only after verified deletion.
 
