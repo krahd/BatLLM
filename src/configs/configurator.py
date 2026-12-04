@@ -203,10 +203,23 @@ class OllamaClient:
         return self.client.stream_text(model=model, messages=[{"role": "user", "content": prompt}],
                                        options=self._options(model, num_predict))
 
-    def stop(self, model=None):
+    def stop(self, model=None, *, backend=None, cancellation=None, runtime_factory=None):
         if model:
+            if backend is not None or cancellation is not None or runtime_factory is not None:
+                raise ValueError("Lifecycle selection and injection apply only to service shutdown.")
             ollama_service.stop_model(model, url=self.base_url, port=self.port)
             return {"ok": True}
+        selected = ollama_service.lifecycle_backend(backend)
+        if selected == "modelito":
+            current = (self.base_url, self.port)
+            raw = self._runtime_endpoint if current == self._runtime_endpoint_source else current
+            target = ollama_service.lifecycle_target(llm={}, url=raw[0], port=raw[1], backend=selected)
+            result = ollama_service.stop_candidate_service(
+                target, cancellation=cancellation, runtime_factory=runtime_factory)
+            return {"ok": result.disposition == "already_stopped", "disposition": result.disposition,
+                    "endpoint": result.endpoint, "message": ollama_service.lifecycle_stop_message(result)}
+        if cancellation is not None or runtime_factory is not None:
+            raise ValueError("Lifecycle cancellation and injection require the Modelito backend.")
         return {"ok": ollama_service.stop_service(url=self.base_url, port=self.port) == 0}
 
     def delete_model(self, name):

@@ -17,8 +17,11 @@ raises an explicit error, without falling back to legacy helpers.
 This selector applies to manual runtime status, model inventory and explicit
 model preparation. It is independent of `BATLLM_DOWNLOAD_BACKEND`, inference
 selection and service lifecycle. It is never saved in user preferences.
-Installation, startup, shutdown and their existing confirmation/ownership
-policies remain on the legacy path, including startup warm-up.
+Installation remains on its existing explicitly confirmed path. Startup and
+shutdown default to legacy; the separate [lifecycle candidate](MODELITO_LIFECYCLE_CANDIDATE.md)
+can select those operations independently. When lifecycle is explicitly selected,
+its application-requested startup warm-up follows this captured readiness
+selection. Selecting readiness alone does not change service lifecycle.
 
 ## Consumer behaviour
 

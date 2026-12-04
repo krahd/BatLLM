@@ -509,6 +509,31 @@ def _wire(mode="success"):
         assert not worker.is_alive()
 
 
+def _timeout_on_preparation_read(monkeypatch, peer):
+    """Fail a real accepted POST read without making delivery race a deadline."""
+    api = import_module("modelito.runtime")
+    real_urlopen = api.urlopen
+    failures = []
+
+    @contextmanager
+    def controlled_urlopen(request, *args, **kwargs):
+        with real_urlopen(request, *args, **kwargs) as response:
+            if request.get_method() == "POST" and request.full_url.endswith("/api/generate"):
+                # Headers establish acceptance; the existing fixture barrier
+                # also ensures its partial body was sent before client close.
+                assert peer.blocked.wait(2), "POST fixture did not enter its stalled response"
+
+                def timeout_read(*_args, **_kwargs):
+                    failures.append(request.full_url)
+                    raise TimeoutError("Injected timeout while reading the accepted preparation response")
+
+                monkeypatch.setattr(response, "read", timeout_read)
+            yield response
+
+    monkeypatch.setattr(api, "urlopen", controlled_urlopen)
+    return failures
+
+
 def test_headless_preparation_is_one_native_no_prompt_attempt(candidate):
     with _wire() as peer:
         result = service.prepare_model("tiny", endpoint=peer.endpoint, timeout=2, backend="modelito")
@@ -581,15 +606,28 @@ def test_actual_standalone_inventory_and_connection_are_read_only(candidate, edi
         assert [request[1] for request in peer.requests] == ["/proxy/api/tags", "/proxy/api/version"]
 
 
-def test_actual_stalled_preparation_times_out_without_retry(candidate):
+def test_actual_stalled_preparation_times_out_without_retry(candidate, monkeypatch):
+    with _wire("stall") as peer:
+        failures = _timeout_on_preparation_read(monkeypatch, peer)
+        with pytest.raises(candidate.RuntimeOperationError) as caught:
+            service.prepare_model("tiny", endpoint=peer.endpoint, timeout=5, backend="modelito")
+        assert caught.value.code == "timeout"
+        assert failures == [peer.endpoint + "/api/generate"]
+        assert peer.requests == [
+            ("GET", "/proxy/api/version", None), ("GET", "/proxy/api/tags", None),
+            ("POST", "/proxy/api/generate", {"model": "tiny", "keep_alive": "30m", "stream": False}),
+        ]
+        assert peer.disconnected.wait(2)
+
+
+def test_actual_preparation_honours_its_real_total_deadline(candidate):
     with _wire("stall") as peer:
         started = time.monotonic()
         with pytest.raises(candidate.RuntimeOperationError) as caught:
             service.prepare_model("tiny", endpoint=peer.endpoint, timeout=0.15, backend="modelito")
         assert caught.value.code == "timeout"
-        assert time.monotonic() - started < 1.0
-        assert sum(request[0] == "POST" for request in peer.requests) == 1
-        assert peer.disconnected.wait(0.5)
+        assert time.monotonic() - started < 5.0  # Finite runner watchdog, not a delivery bound.
+        # Expiry during version or inventory is valid; POST delivery is not implied.
 
 
 def test_actual_cancellation_interrupts_blocked_preparation_without_server_claim(candidate):

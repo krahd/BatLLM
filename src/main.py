@@ -11,6 +11,7 @@ from configs.app_config import config
 import os
 import sys
 import threading
+import logging
 
 from kivy.config import Config
 from kivy.clock import Clock
@@ -54,6 +55,10 @@ class BatLLM(MDApp):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._startup_ollama_flow_completed = False
+        self._lifecycle_generation = 0
+        self._lifecycle_cancellation = None
+        self._lifecycle_closing = False
+        self._lifecycle_workers = []
 
     def build(self):
         sm = ScreenManager(transition=SlideTransition(direction="left"))
@@ -96,10 +101,169 @@ class BatLLM(MDApp):
         if hasattr(screen, "refresh_local_models"):
             screen.refresh_local_models()
 
-    def _run_in_thread(self, fn) -> None:
-        threading.Thread(target=fn, daemon=True).start()
+    def _run_in_thread(self, fn):
+        worker = threading.Thread(target=fn, daemon=True)
+        worker.start()
+        return worker
+
+    def _queue_candidate_lifecycle(self, fn):
+        self._lifecycle_workers = [worker for worker in self._lifecycle_workers if worker.is_alive()]
+        worker = self._run_in_thread(fn)
+        if hasattr(worker, "join") and hasattr(worker, "is_alive"):
+            self._lifecycle_workers.append(worker)
+
+    def _cancel_candidate_lifecycle(self):
+        self._lifecycle_generation += 1
+        if self._lifecycle_cancellation is not None:
+            self._lifecycle_cancellation.cancel()
+        self._lifecycle_cancellation = None
+
+    def _begin_candidate_lifecycle(self):
+        self._cancel_candidate_lifecycle()
+        token = ollama_service.new_lifecycle_cancellation("modelito")
+        self._lifecycle_cancellation = token
+        return self._lifecycle_generation, token
+
+    def _candidate_start_request(self):
+        return ollama_service.lifecycle_start_request(
+            config._path, llm=config.as_dict().get("llm", {}), backend="modelito")
+
+    def _candidate_lifecycle_current(self, request, generation, token):
+        return (not self._lifecycle_closing and generation == self._lifecycle_generation
+                and not token.cancelled and ollama_service.lifecycle_request_current(
+                    request, llm=config.as_dict().get("llm", {}), config_path=config._path))
+
+    @staticmethod
+    def _lifecycle_alert(message, title="Ollama lifecycle"):
+        show_fading_alert(title, message, duration=3.0, fade_duration=1.0)
+
+    def _start_candidate_ollama_in_background(self, request=None):
+        try:
+            generation, token = self._begin_candidate_lifecycle()
+            request = request or self._candidate_start_request()
+        except Exception as exc:
+            self._lifecycle_alert(str(exc), "Start Ollama")
+            return
+
+        def work():
+            try:
+                outcome = ollama_service.start_candidate_service(request, cancellation=token)
+                logging.getLogger(__name__).log(
+                    logging.WARNING if outcome.runtime.cleanup == "unknown" else logging.INFO,
+                    "Lifecycle start at %s: %s", request.target.endpoint, outcome.message)
+                error = None
+            except Exception as exc:
+                outcome, error = None, str(exc)
+
+            def finish(*_args):
+                if not self._candidate_lifecycle_current(request, generation, token):
+                    return
+                if outcome is not None and outcome.ok and ollama_service.persist_lifecycle_start(
+                        request, outcome, preferences=config, cancellation=token):
+                    self._refresh_ollama_screen()
+                    return
+                message = outcome.message if outcome is not None else error or "Ollama startup failed."
+                self._lifecycle_alert(message, "Start Ollama")
+
+            Clock.schedule_once(finish, 0)
+
+        self._queue_candidate_lifecycle(work)
+
+    def _install_candidate_ollama_in_background(self, request):
+        """Keep installer consent separate from the selected lifecycle operation."""
+        try:
+            generation, token = self._begin_candidate_lifecycle()
+        except Exception as exc:
+            self._lifecycle_alert(str(exc), "Install Ollama")
+            return
+
+        def work():
+            try:
+                code, message = ollama_service.install_service()
+                state = ollama_service.inspect_lifecycle(request.target, cancellation=token) if code == 0 else None
+            except Exception as exc:
+                code, message, state = 1, str(exc), None
+
+            def finish(*_args):
+                if not self._candidate_lifecycle_current(request, generation, token):
+                    return
+                available = state is not None and state.inspection.verified_runtime is True
+                if code == 0 and state is not None and (state.installed is True or available):
+                    self._refresh_ollama_screen()
+                    self._handle_candidate_startup_state(request, state, generation, token)
+                    return
+                self._lifecycle_alert(message or "Complete the Ollama installer, then refresh BatLLM.",
+                                      "Install Ollama")
+
+            Clock.schedule_once(finish, 0)
+
+        self._queue_candidate_lifecycle(work)
+
+    def _handle_candidate_startup_state(self, request, state, generation, token):
+        if not self._candidate_lifecycle_current(request, generation, token):
+            return
+        if state.inspection.verified_runtime is True and state.inspection.failure is None:
+            return  # Existing startup policy: an already-running service is not warmed.
+        if state.ownership.failure is not None:
+            self._lifecycle_alert(ollama_service.lifecycle_failure_message(state.ownership.failure))
+            return
+        if state.inspection.reachable is not False or state.installed is None:
+            self._lifecycle_alert(ollama_service.lifecycle_failure_message(state.inspection.failure))
+            return
+
+        def current():
+            return self._candidate_lifecycle_current(request, generation, token)
+
+        if state.installed is False:
+            show_confirmation_dialog(
+                "Install Ollama", "Ollama is not installed. Launch the official Ollama installer now?",
+                lambda: self._install_candidate_ollama_in_background(request) if current() else None,
+            )
+            return
+        if config.get("ui", "auto_start_ollama"):
+            self._start_candidate_ollama_in_background(request)
+            return
+        suffix = f"\n\nBatLLM will warm: {request.model}" if request.model else ""
+        show_confirmation_dialog(
+            "Start Ollama", f"Ollama is unavailable at {request.target.endpoint}. Start it now?" + suffix,
+            lambda: self._start_candidate_ollama_in_background(request) if current() else None,
+        )
+
+    def _run_candidate_startup_flow(self):
+        try:
+            generation, token = self._begin_candidate_lifecycle()
+            request = self._candidate_start_request()
+        except Exception as exc:
+            self._lifecycle_alert(str(exc))
+            return
+
+        def work():
+            try:
+                state = ollama_service.inspect_lifecycle(request.target, cancellation=token)
+                error = None
+            except Exception as exc:
+                state, error = None, str(exc)
+
+            def finish(*_args):
+                if not self._candidate_lifecycle_current(request, generation, token):
+                    return
+                if error is not None:
+                    self._lifecycle_alert(error)
+                    return
+                self._handle_candidate_startup_state(request, state, generation, token)
+
+            Clock.schedule_once(finish, 0)
+
+        self._queue_candidate_lifecycle(work)
 
     def _start_ollama_in_background(self) -> None:
+        try:
+            if ollama_service.lifecycle_backend() == "modelito":
+                self._start_candidate_ollama_in_background()
+                return
+        except Exception as exc:
+            self._lifecycle_alert(str(exc), "Start Ollama")
+            return
         def work():
             try:
                 rc = ollama_service.start_service()
@@ -193,6 +357,13 @@ class BatLLM(MDApp):
         if self._startup_ollama_flow_completed:
             return
         self._startup_ollama_flow_completed = True
+        try:
+            if ollama_service.lifecycle_backend() == "modelito":
+                self._run_candidate_startup_flow()
+                return
+        except Exception as exc:
+            self._lifecycle_alert(str(exc))
+            return
         def inspect():
             try:
                 state = ollama_service.inspect_service_state()
@@ -207,6 +378,20 @@ class BatLLM(MDApp):
         Clock.schedule_once(self._run_startup_ollama_flow, 0)
 
     def on_stop(self):
+        self._lifecycle_closing = True
+        self._cancel_candidate_lifecycle()
+        pending = list(self._lifecycle_workers)
+        root = getattr(self, "root", None)
+        if root is not None:
+            try:
+                screen = root.get_screen("ollama_config")
+                screen.cancel_lifecycle_operation()
+                pending.extend(screen.pending_lifecycle_workers())
+            except (AttributeError, KeyError):
+                pass
+        if not ollama_service.wait_for_lifecycle_workers(pending):
+            logging.getLogger(__name__).warning(
+                "Lifecycle cleanup did not finish within the exit budget. Child and server state remain unverified.")
         should_stop = bool(
             config.get("ui", "stop_ollama_on_exit")
             or config.get("ui", "auto_stop_ollama")
@@ -214,8 +399,15 @@ class BatLLM(MDApp):
         if not should_stop:
             return
         try:
+            if ollama_service.lifecycle_backend() == "modelito":
+                target = ollama_service.lifecycle_target(
+                    config._path, llm=config.as_dict().get("llm", {}), backend="modelito")
+                result = ollama_service.stop_candidate_service(target)
+                logging.getLogger(__name__).info(ollama_service.lifecycle_stop_message(result))
+                return
             ollama_service.stop_service(verbose=False)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Ollama shutdown was not completed: %s", exc)
             return
 
     def load_theme_colors(self):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import math
+import logging
 import subprocess
 import sys
 import threading
@@ -98,6 +99,9 @@ class OllamaConfigScreen(Screen):
         self._runtime_inventory_endpoint = None
         self._download_generation = 0
         self._download_cancellation = None
+        self._lifecycle_generation = 0
+        self._lifecycle_cancellation = None
+        self._lifecycle_workers = []
 
     def on_pre_enter(self, *_args):
         Window.unbind(on_key_down=self.handle_window_key_down)
@@ -297,7 +301,9 @@ class OllamaConfigScreen(Screen):
             except Exception as exc:
                 self._set_status(f"Ollama operation failed: {exc}")
                 self._append_log(f"Ollama operation failed: {exc}")
-        threading.Thread(target=guarded_work, daemon=True).start()
+        worker = threading.Thread(target=guarded_work, daemon=True)
+        worker.start()
+        return worker
 
     def _schedule_ui_callback(self, callback):
         if callback is None:
@@ -690,7 +696,100 @@ class OllamaConfigScreen(Screen):
 
         self._run_in_thread(work)
 
+    def cancel_lifecycle_operation(self):
+        """Retire callbacks and request bounded cleanup of a pending new child."""
+        self._lifecycle_generation += 1
+        if self._lifecycle_cancellation is not None:
+            self._lifecycle_cancellation.cancel()
+        self._lifecycle_cancellation = None
+
+    def pending_lifecycle_workers(self):
+        self._lifecycle_workers = [worker for worker in self._lifecycle_workers if worker.is_alive()]
+        return tuple(self._lifecycle_workers)
+
+    def _run_candidate_lifecycle(self, action):
+        self.cancel_lifecycle_operation()
+        try:
+            settings = config.as_dict().get("llm", {})
+            request = (ollama_service.lifecycle_start_request(config._path, llm=settings, backend="modelito")
+                       if action == "start" else None)
+            target = request.target if request is not None else ollama_service.lifecycle_target(
+                config._path, llm=settings, backend="modelito")
+            token = ollama_service.new_lifecycle_cancellation("modelito")
+        except Exception as exc:
+            self._set_status(f"Unable to {action} Ollama: {exc}")
+            return
+        self._lifecycle_cancellation = token
+        generation = self._lifecycle_generation
+        self._set_status(f"{'Starting' if action == 'start' else 'Assessing shutdown of'} Ollama at {target.endpoint}...")
+
+        def current():
+            settings = config.as_dict().get("llm", {})
+            if request is not None:
+                return ollama_service.lifecycle_request_current(request, llm=settings, config_path=config._path)
+            return ollama_service.lifecycle_target_current(target, llm=settings, config_path=config._path)
+
+        def finish(result=None, error=None):
+            if generation != self._lifecycle_generation or token.cancelled:
+                return
+            if not current():
+                self._set_status(f"Lifecycle result belongs to {target.endpoint}; configuration changed. "
+                                 "The selection was not saved.")
+                return
+            if error is not None:
+                self._set_status(f"Unable to {action} Ollama: {error}")
+                show_fading_alert(f"{action.title()} Ollama", error, duration=3.0)
+                return
+            self._managed_model_name = None
+            if action == "stop":
+                message = ollama_service.lifecycle_stop_message(result)
+                self._set_status(message)
+                receipt = result.ownership.receipt_status if result.ownership is not None else "unknown"
+                self._set_status_details(f"Endpoint: {target.endpoint}\n{message}\nReceipt: {receipt}")
+                return
+            if result.ok:
+                if not ollama_service.persist_lifecycle_start(request, result, preferences=config, cancellation=token):
+                    self._set_status("Startup completed, but the selection was not saved because configuration changed.")
+                    return
+                self._set_status(result.message)
+                self.refresh_ollama_status()
+                self.refresh_local_models()
+                return
+            self._set_status(result.message)
+            show_fading_alert("Start Ollama", result.message, duration=3.0)
+            if result.runtime.failure is not None and result.runtime.failure.code == "not_installed":
+                self.request_install_ollama()
+
+        def work():
+            try:
+                if request is not None:
+                    result = ollama_service.start_candidate_service(request, cancellation=token)
+                    message = result.message
+                else:
+                    result = ollama_service.stop_candidate_service(target, cancellation=token)
+                    message = ollama_service.lifecycle_stop_message(result)
+                self._append_log(f"Lifecycle {action} at {target.endpoint}: {message}")
+                uncertain = request is not None and result.runtime.cleanup == "unknown"
+                logging.getLogger(__name__).log(logging.WARNING if uncertain else logging.INFO,
+                                               "Lifecycle %s at %s: %s", action, target.endpoint, message)
+            except Exception as exc:
+                Clock.schedule_once(lambda *_, message=str(exc): finish(error=message), 0)
+                return
+            Clock.schedule_once(lambda *_: finish(result=result), 0)
+
+        self.pending_lifecycle_workers()
+        worker = self._run_in_thread(work)
+        if hasattr(worker, "join") and hasattr(worker, "is_alive"):
+            self._lifecycle_workers.append(worker)
+
     def start_ollama(self):
+        try:
+            if ollama_service.lifecycle_backend() == "modelito":
+                self._run_candidate_lifecycle("start")
+                return
+        except Exception as exc:
+            self._set_status(f"Unable to start Ollama: {exc}")
+            return
         self._set_status("Starting Ollama...")
 
         def work():
@@ -734,6 +833,13 @@ class OllamaConfigScreen(Screen):
         self._run_in_thread(work)
 
     def stop_ollama(self):
+        try:
+            if ollama_service.lifecycle_backend() == "modelito":
+                self._run_candidate_lifecycle("stop")
+                return
+        except Exception as exc:
+            self._set_status(f"Unable to stop Ollama: {exc}")
+            return
         self._set_status("Stopping Ollama...")
 
         def work():

@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+### Modelito lifecycle candidate — 4 December 2026
+
+- added independent explicit lifecycle selection for application startup/quit,
+  the main configuration screen, helper CLI and standalone service adapter;
+- delegated direct local inspection, start/attach and provenance to Modelito,
+  preserving installation consent and the already-running no-warm-up branch;
+- captured endpoint, model, readiness backend, timeouts and preference destination
+  before work, and saved only a current successful preparation;
+- reported preserved services and unknown shutdown authority without claiming
+  termination; standalone confirmed model unload retains its separate meaning;
+- retained worker handles and bounded quit-time waits for cancelled startup
+  cleanup, with explicit uncertainty when cleanup remains incomplete; and
+- verified the combined candidate and published 1.4.9 baseline, preserving
+  default selections and the native, Windows ACL, release and removal gates.
+
 ### Modelito readiness candidate — 4 December 2026
 
 - added separate explicit inventory, protocol inspection and model preparation
