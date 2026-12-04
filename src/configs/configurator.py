@@ -19,10 +19,12 @@ import shutil
 import tempfile
 import threading
 from pathlib import Path
+from functools import partial
 from typing import Any, Dict, List, Optional
 import yaml
 from llm.chat import Client as ChatClient
 from llm import service as ollama_service
+from llm.downloads import PreparedDownload
 from util.utils import show_confirmation_dialog
 from kivy.app import App
 from kivy.clock import Clock
@@ -182,14 +184,33 @@ class OllamaClient:
     def delete_model(self, name):
         return {"ok": ollama_service.delete_model(name, url=self.base_url, port=self.port)}
 
-    def pull_model(self, name, stream_callback=None):
+    def pull_model(self, name, stream_callback=None, *, backend=None, cancellation=None,
+                   timeout=600.0, runtime_factory=None):
+        return self._pull_model_at_endpoint(
+            self.base_url, self.port, name, stream_callback=stream_callback,
+            backend=backend, cancellation=cancellation, timeout=timeout,
+            runtime_factory=runtime_factory,
+        )
+
+    def prepare_download(self):
+        return PreparedDownload(
+            ollama_service.candidate_download_endpoint(self.base_url, self.port),
+            partial(OllamaClient._pull_model_at_endpoint, self.base_url, self.port),
+        )
+
+    @staticmethod
+    def _pull_model_at_endpoint(base_url, port, name, stream_callback=None, *, backend=None,
+                                cancellation=None, timeout=600.0, runtime_factory=None):
+        selected = ollama_service.download_backend(backend)
         last = {}
         for state in ollama_service.download_model_progress(
-                name, timeout=600.0, url=self.base_url, port=self.port):
-            last = {"model": state.model, "phase": state.phase, "message": state.message,
-                    "progress": state.progress, "error": state.error}
+                name, timeout=timeout, url=base_url, port=port,
+                backend=selected, cancellation=cancellation, runtime_factory=runtime_factory):
+            last = ollama_service.download_state_event(state)
             if stream_callback:
                 stream_callback(last)
+        if selected == "modelito" and last.get("verified") is not True:
+            raise RuntimeError("Download ended without verified completion.")
         return last
 
     @staticmethod
@@ -480,17 +501,22 @@ class LocalModelsPanel(BoxLayout):
             info_popup('Error', str(e))
 
 class RemoteModelsPanel(BoxLayout):
-    def __init__(self, list_fn, pull_fn, **kw):
+    def __init__(self, list_fn, pull_fn, *, prepare_download_fn=None, **kw):
         super().__init__(**kw)
         self.orientation = 'vertical'
         self.list_fn = list_fn
         self.pull_fn = pull_fn
+        self.prepare_download_fn = prepare_download_fn
+        self._download_generation = 0
+        self._download_cancellation = None
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.55, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
         for label, cb in [('Refresh', self.refresh), ('Pull', self.pull)]:
             b = Button(text=label, size_hint_x=None, width=170, font_size=FONT_SMALL)
             b.bind(on_release=lambda *_, _cb=cb: _cb())
+            if label == 'Pull':
+                self.pull_button = b
             row.add_widget(b)
         self.add_widget(row)
         self.model_name = TextInput(hint_text='Model name from https://ollama.com/library',
@@ -519,22 +545,91 @@ class RemoteModelsPanel(BoxLayout):
         self.spinner.text = names[0] if names else '(refresh)'
         self.output.text = f'Found {len(names)} remote models.'
     def pull(self):
+        if getattr(self, '_download_cancellation', None) is not None:
+            self.cancel_active_download()
+            return
         raw = self.model_name.text.strip() or self.spinner.text
         try:
             name = ollama_service.validate_model_name(raw)
+            backend = ollama_service.download_backend()
+            prepared = None
+            if backend == 'modelito':
+                prepare = getattr(self, 'prepare_download_fn', None)
+                if prepare is None:
+                    raise ValueError('Candidate downloads require an explicitly bound endpoint.')
+                prepared = prepare()
         except ValueError as exc:
             return info_popup('Pull', str(exc))
         def confirmed():
+            if backend == 'modelito':
+                return self._pull_candidate(name, backend, prepared)
             self.output.text = f'Pulling {name}...\n'
             def work():
                 try:
-                    last = self.pull_fn(name, stream_callback=lambda obj: Clock.schedule_once(
-                        lambda *_, event=obj: self._append(json.dumps(event))))
+                    last = self.pull_fn(name, backend=backend,
+                                        stream_callback=lambda obj: Clock.schedule_once(
+                                            lambda *_, event=obj: self._append(json.dumps(event))))
                     Clock.schedule_once(lambda *_: self._append(f'Done: {last}'))
                 except Exception as exc:
                     Clock.schedule_once(lambda *_, message=str(exc): info_popup('Pull failed', message))
             threading.Thread(target=work, daemon=True).start()
-        show_confirmation_dialog('Download Model', f"Download model '{name}' now?", confirmed)
+        target = f" using Ollama at {prepared.endpoint}" if prepared is not None else ""
+        show_confirmation_dialog('Download Model', f"Download model '{name}'{target} now?", confirmed)
+
+    def _post_download_update(self, generation, action):
+        def update(*_):
+            if generation == self._download_generation:
+                action()
+        Clock.schedule_once(update)
+
+    def _finish_candidate_download(self):
+        self._download_cancellation = None
+        self.pull_button.text = 'Pull'
+
+    def cancel_active_download(self):
+        token = self._download_cancellation
+        if token is None:
+            return False
+        self._download_generation += 1
+        self._finish_candidate_download()
+        token.cancel()
+        self._append('Download cancelled. Server download status is unknown.')
+        return True
+
+    def _pull_candidate(self, name, backend, prepared):
+        if self._download_cancellation is not None:
+            return
+        try:
+            cancellation = ollama_service.new_download_cancellation(backend)
+        except Exception as exc:
+            return info_popup('Pull failed', str(exc))
+        self._download_generation += 1
+        generation = self._download_generation
+        self._download_cancellation = cancellation
+        self.pull_button.text = 'Cancel'
+        self.output.text = f'Pulling {name} at {prepared.endpoint}...\n'
+
+        def progress(event):
+            def update():
+                self._append(json.dumps(event))
+                if event.get('verified') is True:
+                    self._finish_candidate_download()
+            self._post_download_update(generation, update)
+
+        def work():
+            try:
+                last = prepared.pull(name, stream_callback=progress,
+                                     backend=backend, cancellation=cancellation)
+                if not isinstance(last, dict) or last.get('verified') is not True:
+                    raise RuntimeError('Download ended without verified completion.')
+                self._post_download_update(generation, lambda: self._append(f'Done: {last}'))
+            except ollama_service.DownloadCancelled as exc:
+                self._post_download_update(generation, lambda message=str(exc): self._append(message))
+            except Exception as exc:
+                self._post_download_update(generation, lambda message=str(exc): info_popup('Pull failed', message))
+            finally:
+                self._post_download_update(generation, self._finish_candidate_download)
+        threading.Thread(target=work, daemon=True).start()
 
     def _append(self, text): self.output.text += text + '\n'
 
@@ -665,7 +760,8 @@ class BatLLMConfigApp(App):
                                             self._stop_models, self._delete_model,
                                             self._set_llm_model, self._set_llm_model_and_snapshot)
         self._add_tab(self.tabs, 'Local Models', self.local_panel)
-        self.remote_panel = RemoteModelsPanel(self._remote_models, self._pull_model)
+        self.remote_panel = RemoteModelsPanel(
+            self._remote_models, self._pull_model, prepare_download_fn=self._prepare_download)
         self._add_tab(self.tabs, 'Remote Models', self.remote_panel)
         self.console_panel = ConsolePanel(self)
         self._add_tab(self.tabs, 'Console', self.console_panel)
@@ -837,8 +933,10 @@ class BatLLMConfigApp(App):
     def _remote_models(self):
         return OllamaClient.list_remote_models(
             url=self.ollama.base_url, port=self.ollama.port)
-    def _pull_model(self, name: str, stream_callback=None) -> Dict[str, Any]:
-        return self.ollama.pull_model(name, stream_callback=stream_callback)
+    def _pull_model(self, name: str, stream_callback=None, **kwargs) -> Dict[str, Any]:
+        return self.ollama.pull_model(name, stream_callback=stream_callback, **kwargs)
+    def _prepare_download(self):
+        return self.ollama.prepare_download()
 
 if __name__ == '__main__':
     BatLLMConfigApp().run()

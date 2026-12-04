@@ -16,7 +16,7 @@ from llm import service as ollama_service
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
-from kivy.properties import ListProperty, StringProperty
+from kivy.properties import BooleanProperty, ListProperty, StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.gridlayout import GridLayout
@@ -80,6 +80,8 @@ class OllamaConfigScreen(Screen):
     selected_remote_timeout_details = StringProperty(
         "Select a remote model to see its estimated timeout."
     )
+    download_in_progress = BooleanProperty(False)
+    download_cancellable = BooleanProperty(False)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -89,6 +91,8 @@ class OllamaConfigScreen(Screen):
         self._model_picker_popup = None
         self._managed_model_name: str | None = None
         self._selection_generation = 0
+        self._download_generation = 0
+        self._download_cancellation = None
 
     def on_pre_enter(self, *_args):
         Window.unbind(on_key_down=self.handle_window_key_down)
@@ -118,6 +122,18 @@ class OllamaConfigScreen(Screen):
         url = str(config.get("llm", "url") or "http://localhost").rstrip("/")
         port = int(config.get("llm", "port") or 11434)
         return url, port
+
+    def _download_target(self, backend):
+        if backend == "modelito":
+            url = config.get("llm", "url")
+            port = config.get("llm", "port")
+            endpoint = ("http://localhost" if url is None else url,
+                        11434 if port is None else port)
+            label = ollama_service.candidate_download_endpoint(*endpoint)
+        else:
+            endpoint = self._llm_endpoint()
+            label = ollama_service.endpoint_url(*endpoint, "")
+        return endpoint, label
 
     def _chat_path(self) -> str:
         return str(config.get("llm", "path") or "/api/chat")
@@ -431,14 +447,7 @@ class OllamaConfigScreen(Screen):
         return self._ensure_model_serving(model_name)
 
     def _pull_model_via_modelito(self, model_name: str):
-        for state in ollama_service.download_model_progress(
-            model_name, timeout=600.0
-        ):
-            status = state.message or state.phase or "working"
-            self._set_status(f"Pull {model_name}: {status}")
-            self._append_log(
-                f"modelito download_model_progress -> phase={state.phase} progress={state.progress} message={status}"
-            )
+        return self._pull_model(model_name)
 
     def _delete_model_via_modelito(self, model_name: str):
         ok = ollama_service.delete_model(model_name)
@@ -1004,18 +1013,61 @@ class OllamaConfigScreen(Screen):
             self._set_status(f"No saved timeout override for {model}.")
             self._append_log(f"No model timeout override to clear: {model}")
 
-    def _pull_model(self, model_name: str):
-        for state in ollama_service.download_model_progress(model_name, timeout=600.0):
+    def _post_download_update(self, generation, *, status=None, log=None, finished=False,
+                              completed=False, refresh=False, refresh_endpoint=None):
+        """Retire queued updates when cancellation supersedes their operation."""
+        def update(*_):
+            if generation != self._download_generation:
+                return
+            if status is not None:
+                self.status_text = status
+            if log:
+                entry = f"[{datetime.now().strftime('%H:%M:%S')}] {log.strip()}"
+                self.output_log = f"{self.output_log}\n\n{entry}" if self.output_log else entry
+            if completed or finished:
+                self.download_cancellable = False
+                self._download_cancellation = None
+            if finished:
+                self.download_in_progress = False
+            if refresh and (refresh_endpoint is None or self._llm_endpoint() == refresh_endpoint):
+                self.refresh_local_models()
+        Clock.schedule_once(update, 0)
+
+    def cancel_active_download(self):
+        """Stop the candidate client operation without claiming server cancellation."""
+        token = self._download_cancellation
+        if token is None:
+            return False
+        self._download_generation += 1
+        self._download_cancellation = None
+        self.download_in_progress = False
+        self.download_cancellable = False
+        token.cancel()
+        message = "Download cancelled. Server download status is unknown."
+        self.status_text = message
+        self._append_log(message)
+        return True
+
+    def _pull_model(self, model_name: str, *, backend=None, cancellation=None, generation=None,
+                    timeout=600.0, endpoint=None):
+        backend = ollama_service.download_backend(backend)
+        (base_url, port) = self._download_target(backend)[0] if endpoint is None else endpoint
+        last = {}
+        for state in ollama_service.download_model_progress(
+                model_name, timeout=timeout, url=base_url, port=port,
+                backend=backend, cancellation=cancellation):
             status = state.message or state.phase or state.error or "working"
-            self._set_status(f"Pull {model_name}: {status}")
-            event = {
-                "model": state.model,
-                "phase": state.phase,
-                "message": state.message,
-                "progress": state.progress,
-                "error": state.error,
-            }
-            self._append_log(f"modelito download_model_progress\n{json.dumps(event)}")
+            last = ollama_service.download_state_event(state)
+            log = f"download_model_progress\n{json.dumps(last)}"
+            if generation is None:
+                self._set_status(f"Pull {model_name}: {status}")
+                self._append_log(log)
+            else:
+                self._post_download_update(
+                    generation, status=f"Pull {model_name}: {status}", log=log,
+                    completed=last.get("verified") is True,
+                )
+        return last
 
     def request_pull_selected_model(self):
         model = self.selected_remote_model.strip()
@@ -1023,26 +1075,58 @@ class OllamaConfigScreen(Screen):
             show_fading_alert("Pull Model", "Select a remote model first.",
                               duration=1.5, fade_duration=1.0)
             return
+        try:
+            backend = ollama_service.download_backend()
+            endpoint, endpoint_label = self._download_target(backend)
+        except ValueError as exc:
+            self._set_status(f"Download failed: {exc}")
+            return
 
         def on_confirm():
-            self._set_status(f"Downloading model: {model}")
-            self._append_log(f"Confirmed download for model: {model}")
+            if self.download_in_progress:
+                return
+            try:
+                cancellation = ollama_service.new_download_cancellation(backend)
+            except Exception as exc:
+                self._set_status(f"Download failed: {exc}")
+                self._append_log(f"Download failed for {model}: {exc}")
+                return
+            self._download_generation += 1
+            generation = self._download_generation
+            self._download_cancellation = cancellation
+            self.download_in_progress = True
+            self.download_cancellable = cancellation is not None
+            self._post_download_update(
+                generation, status=f"Downloading model: {model}",
+                log=f"Confirmed download for model: {model} at {endpoint_label}",
+            )
 
             def work():
                 try:
-                    self._pull_model(model)
-                    self._set_status(f"Model downloaded: {model}")
-                    self._append_log(f"Model downloaded: {model}")
-                    self.refresh_local_models()
+                    result = self._pull_model(model, backend=backend,
+                                              cancellation=cancellation, generation=generation,
+                                              endpoint=endpoint)
+                    if backend == "modelito":
+                        if result.get("verified") is not True:
+                            raise RuntimeError("Download ended without verified completion.")
+                    message = f"Model downloaded: {model}"
+                    if backend == "modelito":
+                        message += f" at {endpoint_label}"
+                    self._post_download_update(generation, status=message, log=message,
+                                               finished=True, refresh=True, refresh_endpoint=endpoint)
+                except ollama_service.DownloadCancelled as exc:
+                    self._post_download_update(generation, status=str(exc), log=str(exc), finished=True)
                 except Exception as exc:
-                    self._set_status(f"Download failed: {exc}")
-                    self._append_log(f"Download failed for {model}: {exc}")
+                    self._post_download_update(
+                        generation, status=f"Download failed: {exc}",
+                        log=f"Download failed for {model}: {exc}", finished=True,
+                    )
 
             self._run_in_thread(work)
 
         show_confirmation_dialog(
             "Download Model",
-            f"Download model '{model}' now?",
+            f"Download model '{model}' using Ollama at {endpoint_label} now?",
             on_confirm=on_confirm,
             on_cancel=lambda: (self._set_status("Download canceled."),
                                self._append_log(f"Download canceled: {model}")),
