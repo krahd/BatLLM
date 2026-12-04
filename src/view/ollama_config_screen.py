@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
-from llm import model_guidance, installation
-from view import installation_dialog
+from llm import model_guidance, installation, model_operations
+from view import installation_dialog, model_mutation_dialog
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -113,6 +113,7 @@ class OllamaConfigScreen(Screen):
 
     def on_pre_leave(self, *_args):
         self._installation_generation = getattr(self, "_installation_generation", 0) + 1
+        self._model_mutation_generation = getattr(self, "_model_mutation_generation", 0) + 1
         Window.unbind(on_key_down=self.handle_window_key_down)
 
     def handle_window_key_down(self, _window, key, *_args):
@@ -573,14 +574,19 @@ class OllamaConfigScreen(Screen):
 
     def _refresh_runtime_status(self):
         endpoint = self._readiness_target()
+        operations_backend = model_operations.model_operations_backend()
         model = str(config.get("llm", "model") or "").strip() or None
         self._runtime_status_generation += 1
         generation = self._runtime_status_generation
         self._set_status("Inspecting Ollama protocol...")
 
-        def update(inspection=None, error=None):
+        def update(inspection=None, error=None, running=None, running_error=None):
+            try:
+                operations_current = model_operations.model_operations_backend() == operations_backend
+            except ValueError:
+                operations_current = False
             if (generation != self._runtime_status_generation
-                    or not self._readiness_target_current(endpoint)
+                    or not self._readiness_target_current(endpoint) or not operations_current
                     or (str(config.get("llm", "model") or "").strip() or None) != model):
                 return
             if error is not None:
@@ -593,6 +599,13 @@ class OllamaConfigScreen(Screen):
                      f"Server version: {inspection.version or 'unknown'}",
                      "Installation: not inspected", "Ownership: unknown",
                      "Model readiness: not tested"]
+            if operations_backend == "modelito":
+                if running is None:
+                    lines.append("Running models: unknown" + (f" ({running_error})" if running_error else ""))
+                elif running:
+                    lines.append("Running models: " + ", ".join(entry.name for entry in running))
+                else:
+                    lines.append("Running models: none reported")
             if model:
                 presence = {True: "present", False: "absent", None: "unknown"}[inspection.model_present]
                 lines.append(f"BatLLM model: {model} ({presence})")
@@ -612,7 +625,14 @@ class OllamaConfigScreen(Screen):
             except Exception as exc:
                 Clock.schedule_once(lambda *_, message=str(exc): update(error=message), 0)
                 return
-            Clock.schedule_once(lambda *_: update(inspection=result), 0)
+            running, running_error = None, None
+            if operations_backend == "modelito" and result.verified_runtime is True:
+                try:
+                    running = model_operations.running_models(endpoint=endpoint, backend="modelito")
+                except Exception as exc:
+                    running_error = str(exc)
+            Clock.schedule_once(
+                lambda *_: update(inspection=result, running=running, running_error=running_error), 0)
 
         self._run_in_thread(work)
 
@@ -1462,6 +1482,33 @@ class OllamaConfigScreen(Screen):
         if not model:
             show_fading_alert("Delete Model", "Select a local model first.",
                               duration=1.5, fade_duration=1.0)
+            return
+
+        try:
+            backend = model_operations.model_operations_backend()
+        except ValueError as exc:
+            self._set_status(str(exc))
+            return
+        if backend == "modelito":
+            def verified(result):
+                message = f"Model tag absent: {result.model} at {result.endpoint}"
+                try:
+                    if model == self._managed_model_name:
+                        self._managed_model_name = None
+                    if self._remove_model_timeout_override(model):
+                        self._append_log(f"Removed timeout override for deleted model: {model}")
+                except Exception as exc:
+                    self._append_log(f"{message}; preference cleanup failed: {exc}")
+                    self._set_status(f"{message}; preference cleanup failed.")
+                    return
+                self._set_status(message)
+                self.refresh_local_models()
+            model_mutation_dialog.request_mutation(
+                self, operation="delete", model=model, get_endpoint=self._readiness_target,
+                set_status=self._set_status, on_verified=verified,
+                context_current=lambda: self.selected_local_model.strip() == model,
+                run_worker=self._run_in_thread,
+            )
             return
 
         def on_confirm():

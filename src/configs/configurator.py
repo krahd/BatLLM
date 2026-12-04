@@ -24,8 +24,8 @@ from typing import Any, Dict, List, Optional
 import yaml
 from llm.chat import Client as ChatClient
 from llm import service as ollama_service
-from llm import model_guidance
-from view import installation_dialog
+from llm import model_guidance, model_operations
+from view import installation_dialog, model_mutation_dialog
 from llm.downloads import PreparedDownload
 from llm.readiness import PreparedInventory
 from util.utils import show_confirmation_dialog
@@ -449,7 +449,7 @@ class SnapshotPanel(BoxLayout):
 
 class LocalModelsPanel(BoxLayout):
     def __init__(self, list_fn, run_fn, stop_fn, delete_fn, set_model_fn, set_and_snapshot_fn,
-                 *, prepare_inventory_fn=None, **kw):
+                 *, prepare_inventory_fn=None, mutation_client_fn=None, **kw):
         super().__init__(**kw)
         self.orientation = 'vertical'
         self.list_fn = list_fn
@@ -459,6 +459,7 @@ class LocalModelsPanel(BoxLayout):
         self.set_model_fn = set_model_fn
         self.set_and_snapshot_fn = set_and_snapshot_fn
         self.prepare_inventory_fn = prepare_inventory_fn
+        self.mutation_client_fn = mutation_client_fn
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.35, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
@@ -528,10 +529,30 @@ class LocalModelsPanel(BoxLayout):
             except Exception as e:
                 Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Run failed: {message}'))
         threading.Thread(target=work, daemon=True).start()
+    def _request_candidate_mutation(self, operation, name):
+        client = self.mutation_client_fn()
+        def verified(result):
+            self.output.text = (
+                f"{operation.capitalize()} verified: {result.model} at {result.endpoint}")
+            if operation == "delete":
+                self.refresh()
+        model_mutation_dialog.request_mutation(
+            self, operation=operation, model=name, get_endpoint=client.readiness_target,
+            set_status=lambda message: setattr(self.output, "text", message),
+            on_verified=verified,
+            context_current=lambda: self.mutation_client_fn() is client and self.spinner.text == name,
+        )
+
     def stop(self):
         n = self.spinner.text
         if not n or n.startswith('('):
             return info_popup('Stop', 'Select a model to unload')
+        try:
+            if model_operations.model_operations_backend() == "modelito":
+                self._request_candidate_mutation("unload", n)
+                return
+        except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+            return info_popup('Error', str(exc))
         def confirmed():
             def work():
                 try:
@@ -546,6 +567,12 @@ class LocalModelsPanel(BoxLayout):
         n = self.spinner.text
         if not n or n.startswith('('):
             return info_popup('Delete', 'Select model')
+        try:
+            if model_operations.model_operations_backend() == "modelito":
+                self._request_candidate_mutation("delete", n)
+                return
+        except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+            return info_popup('Error', str(exc))
         def confirmed():
             def work():
                 try:
@@ -899,7 +926,8 @@ class BatLLMConfigApp(App):
         self.local_panel = LocalModelsPanel(self._local_models, self._run_model,
                                             self._stop_models, self._delete_model,
                                             self._set_llm_model, self._set_llm_model_and_snapshot,
-                                            prepare_inventory_fn=self._prepare_inventory)
+                                            prepare_inventory_fn=self._prepare_inventory,
+                                            mutation_client_fn=lambda: self.ollama)
         self._add_tab(self.tabs, 'Local Models', self.local_panel)
         self.remote_panel = RemoteModelsPanel(
             self._remote_models, self._pull_model, prepare_download_fn=self._prepare_download)
