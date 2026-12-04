@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 20:45
+Last updated: 2026-12-03 21:41
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Implementation is pending. First inventory the contracts and deliver typed native non-streaming Ollama inference through Modelito into desktop and research gameplay; hardware/catalogue work does not gate that first migration. Then replace model-management operations with verified Modelito capabilities, beginning with downloads and A4. See the [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
+The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented: desktop and research can explicitly select typed native non-streaming Ollama through [Modelito PR #29](https://github.com/krahd/modelito/pull/29). It preserves exact answer/metadata and separate capture while retaining application policy. Defaults and release pins remain on published 1.4.9; native/release acceptance remains open. Next replace management operations with verified Modelito capabilities, beginning with downloads and A4. See the [candidate contract](docs/MODELITO_TYPED_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
 BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
@@ -17,6 +17,7 @@ BatLLM retains prompts, histories, game rules, parsing, explicit retry policies,
 - Two players, two bots, round prompts, shared or independent conversation histories, and optional game-state prompt augmentation.
 - Asynchronous gameplay requests, guarded inference callbacks and guarded scheduled turns; fresh histories for new games and conversation/state rollback for cancelled rounds.
 - Strict native Ollama inference through the shared Modelito adapter; structured roles, generation options, `stream: false`, explicit deadlines and propagated errors.
+- Explicit candidate typed inference for desktop/research: only completed answer text reaches the parser; readable reasoning and latest-response diagnostics are independent opt-ins. Redacted/hashed research profiles reject those capture options. Console streaming retains its established route. Standard v2/v3 exports remain unchanged.
 - Ollama status, start, warm-up, local inventory, downloads and deletion at BatLLM’s configured endpoint. Shutdown requires an ownership receipt matching endpoint, PID and process creation time; external services remain running.
 - Only the latest model selection persists after readiness succeeds; selection never automatically unloads other models. Both management interfaces confirm deletion, unload and download actions. Startup never pulls missing models.
 - Remote model-family catalogue discovery uses Modelito at the configured endpoint; failures remain explicit and both interfaces retain confirmed downloads by entered model name.
@@ -60,6 +61,18 @@ Shipped defaults in `src/configs/config.yaml` are read-only. Preferences and rel
 Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Ownership receipts are stored in the user directory, allowing a helper subprocess to start a service that the application can later stop safely.
 
 ## Validation evidence
+
+The 4 December typed candidate passed the Python 3.12 non-live suite against
+candidate Modelito (**443 passed, 2 live skips**) and the actual published
+1.4.9 wheel (**361 passed, 84 skipped**, including 82 candidate capability
+checks). Both runs also passed the four preliminary core-history checks.
+Documentation checks and full Pylint passed. The candidate suite exercises
+same-response native HTTP fixtures through actual desktop and
+research gameplay, all four modes, all privacy profiles, both retry policies,
+cancellation rollback and unchanged v2/v3 verification. Separate CI jobs test
+an exact upstream candidate revision, while the ordinary matrix retains the
+published requirement. A local Ollama executable/server was unavailable, so
+live inference and native GUI acceptance were not performed; A3/A4 remain open.
 
 The 30 November Modelito 1.4.9 consumer audit passed the Python 3.12 core
 preflight (**4 passed**) and non-live suite (**349 passed, 2 skipped**) in a
@@ -133,4 +146,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 20:45
+Last updated: 2026-12-03 21:41
