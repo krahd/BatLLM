@@ -6,6 +6,7 @@ published. The legacy path preserves the ordinary 1.4.9 installation contract.
 from __future__ import annotations
 
 import math
+import threading
 from urllib.parse import urlsplit
 
 from modelito import Client as ModelitoClient, Message, OllamaProvider, Response
@@ -59,6 +60,9 @@ class Client:
         self._capture_diagnostics = capture_diagnostics
         self._last_response: Response | None = None
         self._chat_options = None
+        self._hosted_client = None
+        self._hosted_model = None
+        self._hosted_budget = None
         if not typed_inference and (capture_reasoning or capture_diagnostics):
             raise ValueError("Reasoning and diagnostic capture require typed inference")
         if typed_inference:
@@ -70,6 +74,72 @@ class Client:
                     "no legacy fallback is used."
                 ) from exc
             self._chat_options = ChatOptions(capture_reasoning=capture_reasoning)
+
+    @classmethod
+    def for_openai_responses(
+        cls, *, model: str, api_key: str, timeout: float,
+        max_output_tokens: int, consent: bool,
+        capture_reasoning: bool = False, capture_diagnostics: bool = False,
+    ) -> Client:
+        """Explicit headless hosted candidate; consent is never read from preferences.
+
+        Consent covers sending the supplied conversation/game state to OpenAI,
+        potential input/output charges, and provider retention despite store=False.
+        """
+        if consent is not True:
+            raise ValueError("Explicit hosted transmission and cost consent is required")
+        if not isinstance(model, str) or not model or model != model.strip():
+            raise ValueError("An explicit hosted model is required")
+        if (not isinstance(api_key, str) or not api_key
+                or any(not 33 <= ord(c) <= 126 for c in api_key)):
+            raise ValueError("An explicit valid hosted API key is required")
+        if (type(timeout) not in (int, float)
+                or not 0 < timeout <= threading.TIMEOUT_MAX):
+            raise ValueError("Hosted timeout must be finite and positive")
+        if type(max_output_tokens) is not int or max_output_tokens <= 0:
+            raise ValueError("An explicit positive output-token budget is required")
+        try:
+            from modelito import get_provider_capabilities
+            if "typed_chat" not in get_provider_capabilities("openai-responses"):
+                raise RuntimeError("Hosted typed Modelito capability unavailable")
+        except (ImportError, KeyError, ValueError) as exc:
+            raise RuntimeError("Hosted typed Modelito capability unavailable; no fallback") from exc
+        client = cls(
+            "https://api.openai.com", timeout=timeout, typed_inference=True,
+            capture_reasoning=capture_reasoning, capture_diagnostics=capture_diagnostics,
+        )
+        client._hosted_client = ModelitoClient(
+            "openai-responses", model=model, api_key=api_key, timeout=timeout,
+        )
+        client._hosted_model = model
+        client._hosted_budget = max_output_tokens
+        return client
+
+    @property
+    def hosted_invocation(self):
+        """Fresh public provenance for the explicitly selected hosted route."""
+        if self._hosted_client is None:
+            return None
+        return {
+            "provider": "openai-responses",
+            "endpoint": "https://api.openai.com/v1/responses",
+            "model": self._hosted_model,
+            "options": {"max_output_tokens": self._hosted_budget, "store": False,
+                        "timeout": self.timeout},
+            "max_attempts": 1,
+        }
+
+    def _hosted_chat(self, model, messages, options):
+        expected = self.hosted_invocation["options"]
+        if (model != self._hosted_model or not isinstance(options, dict)
+                or options.keys() != expected.keys()
+                or any(type(options[k]) is not type(v) or options[k] != v
+                       for k, v in expected.items())):
+            raise ValueError("Hosted invocation must match the explicitly consented model and settings")
+        return self._hosted_client.chat(
+            messages, settings={"max_output_tokens": self._hosted_budget, "store": False},
+            options=self._chat_options,
+        )
 
     @property
     def typed_inference(self) -> bool:
@@ -149,10 +219,13 @@ class Client:
         if self.typed_inference:
             if stream:
                 raise NotImplementedError("Typed streaming is not enabled in this integration")
-            provider, converted, settings = self._prepare(model, messages, options)
-            response = ModelitoClient(provider=provider).chat(
-                converted, settings=settings, options=self._chat_options,
-            )
+            if self._hosted_client is not None:
+                response = self._hosted_chat(model, messages, options)
+            else:
+                provider, converted, settings = self._prepare(model, messages, options)
+                response = ModelitoClient(provider=provider).chat(
+                    converted, settings=settings, options=self._chat_options,
+                )
             if not isinstance(response, Response):
                 raise TypeError("Typed Modelito inference did not return a Response")
             if self.capture_diagnostics:

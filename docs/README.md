@@ -24,6 +24,7 @@ This directory contains the maintained documentation for BatLLM. Each page has o
 ## Contributor documentation
 
 - [Contributing](CONTRIBUTING.md): development setup, architecture, configuration, tests, CI, packaging, release work, and troubleshooting.
+- [Hosted Modelito research candidate](MODELITO_HOSTED_CANDIDATE.md): explicit programmatic selection, consent and bounded headless invocation.
 - [Typed Modelito candidate](MODELITO_TYPED_CANDIDATE.md): explicit development selection, response/diagnostic policy and paired upstream validation.
 - [Modelito download candidate](MODELITO_DOWNLOAD_CANDIDATE.md): explicit developer selection, verified progress/cancellation and the remaining release/removal gates.
 - [Modelito model operations candidate](MODELITO_MODEL_OPERATIONS_CANDIDATE.md): explicit shared-target confirmation and verified unload/deletion.

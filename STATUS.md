@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-04 02:55
+Last updated: 2026-12-04 03:19
 
 ## Project and release phase
 
@@ -48,6 +48,15 @@ Quit cancels pending main/screen operations and waits under one bounded cleanup
 budget. Windows private-state support remains unavailable pending an ACL
 capability and native validation; the application reports external management
 without falling back to legacy.
+
+The explicit headless hosted research candidate uses the existing inference
+Client and upstream OpenAI Responses typed capability. It requires affirmative
+transmission/cost/retention consent, an injected credential, exact model, timeout,
+output budget and matching one-attempt research policy. Storage is explicitly
+disabled, but this is not a provider retention guarantee. Local defaults,
+ordinary dependency pins and session schemas are unchanged. Desktop cloud
+selection, live acceptance and exact-head candidate CI remain pending. See
+[hosted candidate](docs/MODELITO_HOSTED_CANDIDATE.md).
 
 ## Current capabilities
 
@@ -213,4 +222,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-04 02:55
+Last updated: 2026-12-04 03:19
