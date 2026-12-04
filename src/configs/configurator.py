@@ -25,6 +25,7 @@ import yaml
 from llm.chat import Client as ChatClient
 from llm import service as ollama_service
 from llm.downloads import PreparedDownload
+from llm.readiness import PreparedInventory
 from util.utils import show_confirmation_dialog
 from kivy.app import App
 from kivy.clock import Clock
@@ -144,11 +145,22 @@ class ConfigManager:
         self.backup()
         self.save(data)
 
+def _readiness_target_current(app, client, endpoint):
+    try:
+        return (app.ollama is client and ollama_service.readiness_backend() == "modelito"
+                and client.readiness_target() == endpoint)
+    except (TypeError, ValueError):
+        return False
+
+
 class OllamaClient:
     """Standalone-editor adapter using the application's endpoint and transport policy."""
-    def __init__(self, base_url='http://localhost', port=11434, timeout=None, model_timeouts=None):
+    def __init__(self, base_url='http://localhost', port=11434, timeout=None, model_timeouts=None,
+                 *, runtime_endpoint=None):
+        self._runtime_endpoint = (base_url, port) if runtime_endpoint is None else runtime_endpoint
         self.base_url = base_url.rstrip('/')
         self.port = port
+        self._runtime_endpoint_source = (self.base_url, self.port)
         self.timeout = timeout
         self.model_timeouts = model_timeouts or {}
         self.client = ChatClient(ollama_service.endpoint_url(self.base_url, port, ""))
@@ -163,7 +175,22 @@ class OllamaClient:
     def _u(self, path):
         return ollama_service.endpoint_url(self.base_url, self.port, path)
 
-    def list_local_models(self):
+    def readiness_target(self):
+        current = (self.base_url, self.port)
+        raw = self._runtime_endpoint if current == self._runtime_endpoint_source else current
+        return ollama_service.candidate_readiness_endpoint(*raw)
+
+    def list_local_models(self, *, backend=None, endpoint=None, timeout=5.0,
+                          cancellation=None, runtime_factory=None):
+        selected = ollama_service.readiness_backend(backend)
+        if selected == "modelito":
+            target = self.readiness_target() if endpoint is None else endpoint
+            inventory = ollama_service.inspect_inventory(
+                endpoint=target, timeout=timeout, backend=selected,
+                cancellation=cancellation, runtime_factory=runtime_factory)
+            return [{"name": name} for name in inventory.models]
+        if cancellation is not None or runtime_factory is not None or endpoint is not None:
+            raise ValueError("Runtime injection and cancellation require the Modelito readiness backend.")
         return [{"name": name} for name in ollama_service.list_local_models(
             url=self.base_url, port=self.port)]
 
@@ -406,7 +433,8 @@ class SnapshotPanel(BoxLayout):
             info_popup('Error', str(e))
 
 class LocalModelsPanel(BoxLayout):
-    def __init__(self, list_fn, run_fn, stop_fn, delete_fn, set_model_fn, set_and_snapshot_fn, **kw):
+    def __init__(self, list_fn, run_fn, stop_fn, delete_fn, set_model_fn, set_and_snapshot_fn,
+                 *, prepare_inventory_fn=None, **kw):
         super().__init__(**kw)
         self.orientation = 'vertical'
         self.list_fn = list_fn
@@ -415,6 +443,7 @@ class LocalModelsPanel(BoxLayout):
         self.delete_fn = delete_fn
         self.set_model_fn = set_model_fn
         self.set_and_snapshot_fn = set_and_snapshot_fn
+        self.prepare_inventory_fn = prepare_inventory_fn
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.35, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
@@ -429,14 +458,46 @@ class LocalModelsPanel(BoxLayout):
         out_wrap.add_widget(self.output)
         self.add_widget(out_wrap)
     def refresh(self):
+        self._inventory_generation = getattr(self, "_inventory_generation", 0) + 1
+        generation = self._inventory_generation
+        try:
+            prepare = getattr(self, "prepare_inventory_fn", None)
+            prepared = prepare() if prepare is not None else None
+        except Exception as exc:
+            self._invalidate_inventory()
+            info_popup('Error', f'List failed: {exc}')
+            return
+        if prepared is not None and getattr(self, "_inventory_endpoint", None) != prepared.endpoint:
+            self._invalidate_inventory()
+            self._inventory_endpoint = prepared.endpoint
+
+        def current():
+            if generation != self._inventory_generation:
+                return False
+            if prepared is not None and not prepared.is_current():
+                self._invalidate_inventory()
+                return False
+            return True
+
+        def failed(message):
+            if current():
+                if prepared is not None:
+                    self._invalidate_inventory()
+                info_popup('Error', f'List failed: {message}')
+
         def work():
             try:
-                models = self.list_fn()
+                models = prepared.list_models() if prepared is not None else self.list_fn()
                 names = [m.get('name', '') for m in models if m.get('name')]
-                Clock.schedule_once(lambda *_: self._update(names))
+                Clock.schedule_once(lambda *_: self._update(names) if current() else None)
             except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'List failed: {message}'))
+                Clock.schedule_once(lambda *_, message=str(e): failed(message))
         threading.Thread(target=work, daemon=True).start()
+    def _invalidate_inventory(self):
+        self._inventory_endpoint = None
+        self.spinner.values = []
+        self.spinner.text = '(refresh)'
+        self.output.text = 'Model inventory unavailable. Refresh to inspect the endpoint.'
     def _update(self, names):
         self.spinner.values = names
         self.spinner.text = names[0] if names else '(refresh)'
@@ -661,14 +722,45 @@ class ConsolePanel(BoxLayout):
         self._gen_thread = None
         self._stop_flag = False
     def refresh_models(self):
+        self._inventory_generation = getattr(self, "_inventory_generation", 0) + 1
+        generation = self._inventory_generation
+        try:
+            prepared = (self.app_ref._prepare_inventory()
+                        if ollama_service.readiness_backend() == "modelito" else None)
+        except Exception as exc:
+            self._invalidate_inventory()
+            info_popup('Error', f'Model list failed: {exc}')
+            return
+        if prepared is not None and getattr(self, "_inventory_endpoint", None) != prepared.endpoint:
+            self._invalidate_inventory()
+            self._inventory_endpoint = prepared.endpoint
+
+        def current():
+            if generation != self._inventory_generation:
+                return False
+            if prepared is not None and not prepared.is_current():
+                self._invalidate_inventory()
+                return False
+            return True
+
+        def failed(message):
+            if current():
+                if prepared is not None:
+                    self._invalidate_inventory()
+                info_popup('Error', f'Model list failed: {message}')
+
         def work():
             try:
-                models = self.app_ref._local_models()
+                models = prepared.list_models() if prepared is not None else self.app_ref._local_models()
                 names = [m.get('name', '') for m in models if m.get('name')]
-                Clock.schedule_once(lambda *_: self._set_models(names))
+                Clock.schedule_once(lambda *_: self._set_models(names) if current() else None)
             except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Model list failed: {message}'))
+                Clock.schedule_once(lambda *_, message=str(e): failed(message))
         threading.Thread(target=work, daemon=True).start()
+    def _invalidate_inventory(self):
+        self._inventory_endpoint = None
+        self.model_spinner.values = []
+        self.model_spinner.text = '(models)'
     def _set_models(self, names: List[str]):
         self.model_spinner.values = names
         self.model_spinner.text = names[0] if names else '(models)'
@@ -758,7 +850,8 @@ class BatLLMConfigApp(App):
         self._add_tab(self.tabs, 'Other', self.other_panel)
         self.local_panel = LocalModelsPanel(self._local_models, self._run_model,
                                             self._stop_models, self._delete_model,
-                                            self._set_llm_model, self._set_llm_model_and_snapshot)
+                                            self._set_llm_model, self._set_llm_model_and_snapshot,
+                                            prepare_inventory_fn=self._prepare_inventory)
         self._add_tab(self.tabs, 'Local Models', self.local_panel)
         self.remote_panel = RemoteModelsPanel(
             self._remote_models, self._pull_model, prepare_download_fn=self._prepare_download)
@@ -872,8 +965,26 @@ class BatLLMConfigApp(App):
         llm = cfg.get('llm', {}) if isinstance(cfg.get('llm'), dict) else {}
         url = (llm.get('url') or 'http://localhost').rstrip('/')
         port = int(llm.get('port') or 11434)
-        self.ollama = OllamaClient(url, port, llm.get('timeout'), llm.get('model_timeouts'))
+        raw_url, raw_port = llm.get('url'), llm.get('port')
+        self.ollama = OllamaClient(
+            url, port, llm.get('timeout'), llm.get('model_timeouts'),
+            runtime_endpoint=("http://localhost" if raw_url is None else raw_url,
+                              11434 if raw_port is None else raw_port))
+        for name in ("local_panel", "console_panel"):
+            panel = getattr(self, name, None)
+            if panel is not None and getattr(panel, "_inventory_endpoint", None) is not None:
+                panel._inventory_generation = getattr(panel, "_inventory_generation", 0) + 1
+                panel._invalidate_inventory()
     def test_connection(self):
+        self._inspection_generation = getattr(self, "_inspection_generation", 0) + 1
+        try:
+            if ollama_service.readiness_backend() == "modelito":
+                self._test_runtime_connection()
+                return
+        except Exception as exc:
+            self._set_status('Ollama unavailable')
+            info_popup('Ollama', f'Unavailable: {exc}')
+            return
         def work():
             try:
                 self.ollama.list_local_models()
@@ -883,6 +994,44 @@ class BatLLMConfigApp(App):
                 Clock.schedule_once(lambda *_: (self._set_status('Ollama unavailable'),
                                                 info_popup('Ollama', f'Unavailable: {msg}')))
         threading.Thread(target=work, daemon=True).start()
+
+    def _test_runtime_connection(self):
+        self._inspection_generation = getattr(self, "_inspection_generation", 0) + 1
+        generation = self._inspection_generation
+        client = self.ollama
+        endpoint = client.readiness_target()
+
+        def update(inspection=None, error=None):
+            if (generation != self._inspection_generation
+                    or not _readiness_target_current(self, client, endpoint)):
+                return
+            if inspection is not None and inspection.failure is None and inspection.verified_runtime is True:
+                self._set_status(f'Ollama protocol verified at {endpoint}; model readiness not tested')
+                return
+            self._set_status('Ollama unavailable')
+            if inspection is not None and inspection.failure is not None:
+                error = f'{inspection.failure.message} {inspection.failure.action}'
+            info_popup('Ollama', f'Unavailable: {error or "Protocol not verified"}')
+
+        def work():
+            try:
+                inspection = ollama_service.inspect_runtime(endpoint=endpoint, backend="modelito")
+            except Exception as exc:
+                Clock.schedule_once(lambda *_, message=str(exc): update(error=message))
+                return
+            Clock.schedule_once(lambda *_: update(inspection=inspection))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _prepare_inventory(self):
+        if ollama_service.readiness_backend() == "legacy":
+            return None
+        client = self.ollama
+        endpoint = client.readiness_target()
+        return PreparedInventory(
+            endpoint, partial(client.list_local_models, backend="modelito", endpoint=endpoint),
+            lambda: _readiness_target_current(self, client, endpoint),
+        )
     def _set_status(self, msg: str): self.status.text = msg
     def _snap_list(self) -> List[str]: return self._mgr().list_snapshots(self._snapshot_dir())
     def _snap_activate(self, path: str):

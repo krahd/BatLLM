@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 22:26
+Last updated: 2026-12-03 22:34
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented: desktop and research can explicitly select typed native non-streaming Ollama through [Modelito PR #29](https://github.com/krahd/modelito/pull/29). It preserves exact answer/metadata and separate capture while retaining application policy. Defaults and release pins remain on published 1.4.9; native/release acceptance remains open. The paired download candidate has passed its local and remote gates; inventory/readiness extraction follows. Default A4 remains open until verified public release activation. See the [candidate contract](docs/MODELITO_TYPED_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
+The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented: desktop and research can explicitly select typed native non-streaming Ollama through [Modelito PR #29](https://github.com/krahd/modelito/pull/29). It preserves exact answer/metadata and separate capture while retaining application policy. Defaults and release pins remain on published 1.4.9; native/release acceptance remains open. The paired download candidate has passed its local and remote gates; the paired inventory/readiness candidate is now implemented and tested. Default A4 remains open until verified public release activation. See the [candidate contract](docs/MODELITO_TYPED_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
 BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
@@ -18,7 +18,15 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
-Inventory/readiness and lifecycle extraction are the next runtime operations.
+Lifecycle/ownership and installation extraction are the next runtime operations.
+
+The [readiness candidate](docs/MODELITO_READINESS_CANDIDATE.md) separately selects
+Modelito inspection, inventory and no-prompt preparation. Both interfaces retain
+their preference, consent and threading policy. Preparation captures the chosen
+endpoint/model/timeout; failed or superseded work cannot save a selection.
+Changed endpoints and failed refreshes clear stale model choices. Inspection
+reports installation/ownership/readiness as unknown, and never launches a
+service. Lifecycle and startup warm-up remain on the legacy path.
 
 ## Current capabilities
 
@@ -70,18 +78,22 @@ Both management interfaces use explicit BatLLM endpoints and the guarded service
 
 ## Validation evidence
 
-Combined inference/download/streaming candidate validation (4 December): **493 passed,
-2 live skips**, plus **4 core-history checks**, against the matching Modelito
-runtime source, including [typed streaming PR #31](https://github.com/krahd/modelito/pull/31). The actual published 1.4.9 wheel passed **385 tests, 110 skipped**
-(108 candidate capability checks and 2 live gates), plus **4 core-history
-checks**. Full Pylint passed at **8.75/10**. Independent review and **50** focused
-download tests cover confirmed-target races, active cancellation, stalled reads,
-remote metadata and raw endpoint validation. No real model download or native
-GUI acceptance was performed; ordinary published defaults remain unchanged.
-The inference and download PRs passed their applicable remote CI. The candidate
-workflow pins the combined streaming source, including the reviewed Windows
-cancellation repair, and requires its capabilities before
-running the full application suite on Linux, macOS and Windows.
+Combined inference/download/streaming/readiness validation (4 December):
+**547 passed, 2 live skips**, plus **4 core-history checks**, against Modelito
+[readiness PR #32](https://github.com/krahd/modelito/pull/32). The actual published
+1.4.9 wheel passed **401 tests, 148 skipped** (146 candidate capability checks
+and 2 live gates), plus **4 core-history checks**. Full Pylint passed at
+**8.68/10**; documentation, new-module Ruff and diff checks passed.
+
+Independent review and **54** focused readiness tests cover no-prompt warm-up,
+fresh presence checks, frozen selection targets, remote/ambiguous models,
+active cancellation, stale callbacks and failure without preference changes.
+The earlier inference/download/streaming candidate passed **493/2**, and its
+matching PRs passed all applicable remote checks, including the repaired
+Modelito Windows transport. Candidate CI now pins the exact readiness source
+and requires its APIs before full Linux/macOS/Windows consumer tests.
+No native model preparation, real download or native GUI acceptance was
+performed; public pins/defaults and actual legacy-removal gates remain open.
 
 The 4 December typed candidate passed the Python 3.12 non-live suite against
 candidate Modelito (**443 passed, 2 live skips**) and the actual published
@@ -167,4 +179,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 22:26
+Last updated: 2026-12-03 22:34
