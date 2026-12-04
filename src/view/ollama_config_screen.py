@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
-from llm import model_guidance
+from llm import model_guidance, installation
+from view import installation_dialog
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -111,6 +112,7 @@ class OllamaConfigScreen(Screen):
         self.refresh_local_models()
 
     def on_pre_leave(self, *_args):
+        self._installation_generation = getattr(self, "_installation_generation", 0) + 1
         Window.unbind(on_key_down=self.handle_window_key_down)
 
     def handle_window_key_down(self, _window, key, *_args):
@@ -615,6 +617,16 @@ class OllamaConfigScreen(Screen):
         self._run_in_thread(work)
 
     def request_install_ollama(self):
+        try:
+            if installation.installation_backend() == "modelito":
+                installation_dialog.request_setup(
+                    self, get_endpoint=self._readiness_target,
+                    set_status=lambda message: setattr(self, "status_text", message),
+                    run_worker=self._run_in_thread)
+                return
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._set_status(str(exc))
+            return
         self._set_status("Checking Ollama installation...")
 
         def work():

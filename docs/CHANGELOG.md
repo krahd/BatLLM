@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Modelito installation candidate — 4 December 2026
+
+- delegated local installation discovery, user-mediated setup plans and explicit CLI version verification to Modelito #36;
+- shared the guarded setup interaction across management interfaces and exposed distinct headless outcomes;
+- retained published defaults and separate native installation, signature and readiness gates.
+
 ### Modelito lifecycle candidate — 4 December 2026
 
 - added independent explicit lifecycle selection for application startup/quit,

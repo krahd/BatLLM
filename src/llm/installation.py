@@ -1,0 +1,84 @@
+"""Application mapping for explicitly selected Modelito installation evidence."""
+from __future__ import annotations
+
+import importlib
+import os
+
+from llm.downloads import candidate_download_endpoint
+
+
+class InstallationCandidateUnavailable(RuntimeError):
+    """The selected upstream API is unavailable."""
+
+
+def installation_backend(backend=None):
+    selected = os.environ.get("BATLLM_INSTALLATION_BACKEND", "legacy") if backend is None else backend
+    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
+        raise ValueError("BATLLM_INSTALLATION_BACKEND must be 'legacy' or 'modelito'.")
+    return selected
+
+
+def installation_target(settings):
+    """Validate raw endpoint preferences."""
+    url, port = settings.get("url"), settings.get("port")
+    return candidate_download_endpoint(
+        "http://localhost" if url is None else url, 11434 if port is None else port)
+
+
+def _runtime(endpoint, backend, runtime_factory):
+    if installation_backend(backend) != "modelito":
+        raise ValueError("Installation evidence requires the explicit Modelito backend.")
+    try:
+        api = importlib.import_module("modelito.runtime")
+    except ImportError:
+        raise InstallationCandidateUnavailable(
+            "The selected installation API is unavailable. No legacy fallback was used.") from None
+    if not all(hasattr(api, n) for n in ("RuntimeManager", "RuntimeInstallation", "RuntimeInstallPlan")) or not all(
+            callable(getattr(api.RuntimeManager, n, None))
+            for n in ("inspect_installation", "plan_installation", "verify_installation")):
+        raise InstallationCandidateUnavailable("The selected Modelito installation API is incompatible.")
+    return api, (runtime_factory or api.RuntimeManager)(
+        provider="ollama", endpoint=endpoint, application_id="batllm")
+
+
+def _checked(result, expected, runtime):
+    if (not isinstance(result, expected) or result.provider != "ollama"
+            or result.application_id != "batllm" or result.endpoint != runtime.endpoint):
+        raise RuntimeError("Modelito returned incompatible installation evidence.")
+    return result
+
+
+def inspect_installation(*, endpoint, backend=None, runtime_factory=None):
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    return _checked(runtime.inspect_installation(), api.RuntimeInstallation, runtime)
+
+
+def plan_installation(*, endpoint, action="install", backend=None, runtime_factory=None):
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    plan = _checked(runtime.plan_installation(action=action), api.RuntimeInstallPlan, runtime)
+    if plan.action != action:
+        raise RuntimeError("Modelito returned an installation plan for a different action.")
+    return plan
+
+
+def verify_installation(*, endpoint, executable, timeout=5.0, backend=None, runtime_factory=None):
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    result = _checked(runtime.verify_installation(expected_executable=executable, timeout=timeout),
+                      api.RuntimeInstallation, runtime)
+    if result.status == "verified" and (result.executable != executable or not result.client_version
+                                        or result.failure is not None):
+        raise RuntimeError("Modelito returned incompatible verified CLI evidence.")
+    return result
+
+
+def installation_message(result):
+    """Keep CLI evidence separate from server readiness."""
+    if result.status == "verified":
+        return f"CLI client version verified: {result.client_version}. Server readiness not tested."
+    if result.status == "candidate_found":
+        return f"CLI candidate found (not verified): {result.executable}"
+    if result.failure is not None:
+        return f"{result.failure.message} {result.failure.action}"
+    if result.status == "not_found":
+        return "No CLI candidate found in the checked locations."
+    return "Local installation state is unverified."
