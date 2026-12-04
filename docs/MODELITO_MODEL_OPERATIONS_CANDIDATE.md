@@ -24,7 +24,9 @@ is a separate explicit operation. These observations neither establish exclusive
 use, atomicity nor reclaimed disk bytes. Client errors or timeouts do not prove
 that a delivered mutation was cancelled.
 
-The main status collector can select typed running-model inventory without
-discarding configured endpoint prefixes. Existing ordinary dependency pins
+The typed main readiness status can additionally select running-model inventory
+when both readiness and model operations use their explicit Modelito selectors.
+It preserves endpoint prefixes and reports unavailable inventory as unknown,
+not an empty running list. The ordinary status path remains unchanged. Existing ordinary dependency pins
 and legacy code are unchanged. Candidate fixtures and CI are separate from
 native Ollama/GUI acceptance and actual legacy removal.

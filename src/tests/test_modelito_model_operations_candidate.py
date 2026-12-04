@@ -1,5 +1,9 @@
 """Confirmed model-operation candidate, with no live daemon or destructive tests."""
 from importlib import import_module
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
 from types import SimpleNamespace, MethodType
 
 import pytest
@@ -200,3 +204,68 @@ def test_standalone_routes_candidate_and_guards_client(api, monkeypatch, operati
     assert calls[0]["context_current"]()
     owner.client = object()
     assert not calls[0]["context_current"]()
+
+@contextmanager
+def _peer(operation):
+    requests = []
+    state = {"installed": True, "running": operation == "unload"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def reply(self, data):
+            body = json.dumps(data).encode() if data is not None else b""
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            requests.append(("GET", self.path, None))
+            if self.path == "/prefix/api/version":
+                self.reply({"version": "fixture"})
+            elif self.path in ("/prefix/api/tags", "/prefix/api/ps"):
+                present = state["installed"] if self.path.endswith("tags") else state["running"]
+                self.reply({"models": [{"name": "tiny:latest", "digest": "digest"}] if present else []})
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(("POST", self.path, payload))
+            state["running"] = False
+            self.reply({"model": "tiny:latest", "done": True, "done_reason": "unload", "response": ""})
+
+        def do_DELETE(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(("DELETE", self.path, payload))
+            state["installed"] = False
+            self.reply(None)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/prefix", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("operation,method,path", [
+    ("unload", "POST", "/prefix/api/generate"),
+    ("delete", "DELETE", "/prefix/api/delete"),
+])
+def test_actual_modelito_wire_target_and_verified_operation(api, operation, method, path, monkeypatch):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    with _peer(operation) as (endpoint, requests):
+        target = operations.prepare_mutation("tiny", endpoint=endpoint, operation=operation)
+        assert all(row[0] == "GET" for row in requests)
+        result = operations.execute_mutation(target, confirm_shared=True)
+        assert result.endpoint == endpoint and result.model == "tiny:latest"
+        mutations = [row for row in requests if row[0] != "GET"]
+        assert len(mutations) == 1 and mutations[0][:2] == (method, path)
+        assert mutations[0][2]["model"] == "tiny:latest"
+        assert requests[-1][1] == ("/prefix/api/ps" if operation == "unload" else "/prefix/api/tags")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import textwrap
 
 from kivy.clock import Clock
 
@@ -86,10 +87,12 @@ def request_mutation(owner, *, operation, model, get_endpoint, set_status,
             "Unload this model from the shared Ollama runtime?\n"
             "Other clients may be affected; model files are retained."
         )
+        details = f"{warning}\nModel: {target.model}\nEndpoint: {target.endpoint}\nDigest: {target.digest}"
+        # The existing dialog sizes itself from the longest line. Wrap long
+        # names/digests rather than creating an off-screen confirmation.
+        message = "\n".join(textwrap.fill(line, width=32) for line in details.splitlines())
         show_confirmation_dialog(
-            f"{operation.capitalize()} Model",
-            f"{warning}\nModel: {target.model}\nEndpoint: {target.endpoint}\nDigest: {target.digest}",
-            confirm, cancel,
+            f"{operation.capitalize()} Model", message, confirm, cancel,
         )
 
     def inspect():
