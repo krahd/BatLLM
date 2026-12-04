@@ -76,5 +76,5 @@ def guidance_note(choices: tuple[ModelChoice, ...]) -> str:
         *(choice.evidence for choice in choices),
         host_resource_note(),
         "Artefact size is not a RAM requirement or a model-quality ranking.",
-        "No model has been downloaded, prepared or selected for gameplay.",
+        "This action does not download, prepare or change the gameplay model.",
     ])

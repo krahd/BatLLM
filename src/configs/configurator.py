@@ -594,6 +594,12 @@ class RemoteModelsPanel(BoxLayout):
         out_wrap.add_widget(self.output)
         self.add_widget(out_wrap)
     def refresh(self):
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
+        generation = self._remote_catalogue_generation
+
+        def current():
+            return generation == self._remote_catalogue_generation
+
         def work():
             try:
                 models = self.list_fn()
@@ -602,9 +608,12 @@ class RemoteModelsPanel(BoxLayout):
                     nm = m.get('name') or m.get('id') or ''
                     if nm:
                         names.append(nm)
-                Clock.schedule_once(lambda *_: self._update(names))
-            except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Remote list failed: {message}'))
+                Clock.schedule_once(lambda *_: self._update(names) if current() else None)
+            except Exception as exc:
+                def failed(*_, message=str(exc)):
+                    if current():
+                        info_popup('Error', f'Remote list failed: {message}')
+                Clock.schedule_once(failed)
         threading.Thread(target=work, daemon=True).start()
     def _update(self, names):
         self.spinner.values = names
@@ -612,10 +621,13 @@ class RemoteModelsPanel(BoxLayout):
         self.output.text = f'Found {len(names)} remote models.'
     def show_small_models(self):
         """Display static exact-tag options without selecting or downloading one."""
+        if getattr(self, '_download_cancellation', None) is not None:
+            return
         choices = model_guidance.small_model_choices()
         if not choices:
             self.output.text = 'Small model guidance unavailable; enter a model name instead.'
             return
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
         self.spinner.values = [choice.name for choice in choices]
         self.spinner.text = '(select small model)'
         self.output.text = (
