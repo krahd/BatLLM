@@ -40,6 +40,21 @@ from llm.readiness import (
     prepare_model as prepare_model,
     readiness_backend as readiness_backend,
 )
+from llm.lifecycle import (
+    inspect_lifecycle as inspect_lifecycle,
+    lifecycle_backend as lifecycle_backend,
+    lifecycle_failure_message as lifecycle_failure_message,
+    lifecycle_request_current as lifecycle_request_current,
+    lifecycle_start_request as lifecycle_start_request,
+    lifecycle_stop_code as lifecycle_stop_code,
+    lifecycle_stop_message as lifecycle_stop_message,
+    lifecycle_target as lifecycle_target,
+    lifecycle_target_current as lifecycle_target_current,
+    new_lifecycle_cancellation as new_lifecycle_cancellation,
+    start_candidate_service as start_candidate_service,
+    stop_candidate_service as stop_candidate_service,
+    wait_for_lifecycle_workers as wait_for_lifecycle_workers,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -495,7 +510,40 @@ def preload_model(url: str, port: int, model: str, timeout: float = 120.0) -> No
     raise RuntimeError("modelito.preload_model is unavailable")
 
 
-def start_service(config_path: Path | None = None, warmup_timeout: float | None = None) -> int:
+def persist_lifecycle_start(request, outcome, *, preferences=None, cancellation=None, backend=None) -> bool:
+    """Save only a successful, still-current candidate startup selection."""
+    if not outcome.ok or (cancellation is not None and cancellation.cancelled):
+        return False
+    settings = preferences.as_dict().get("llm", {}) if preferences is not None else None
+    path = preferences._path if preferences is not None else request.target.config_path  # pylint: disable=protected-access
+    if not lifecycle_request_current(request, llm=settings, config_path=path, backend=backend):
+        return False
+    if request.model:
+        if preferences is None:
+            save_last_served_model(request.model, path)
+        else:
+            preferences.set("llm", "last_served_model", request.model)
+            preferences.save()
+    return True
+
+
+def start_service(config_path: Path | None = None, warmup_timeout: float | None = None,
+                  *, backend=None, cancellation=None, runtime_factory=None) -> int:
+    selected = lifecycle_backend(backend)
+    if selected == "modelito":
+        request = lifecycle_start_request(config_path, warmup_timeout=warmup_timeout, backend=selected)
+        outcome = start_candidate_service(request, cancellation=cancellation, runtime_factory=runtime_factory)
+        if outcome.ok:
+            if not persist_lifecycle_start(request, outcome, cancellation=cancellation, backend=selected):
+                print("Startup completed for the captured target, but preferences changed or the operation "
+                      "was cancelled. The selection was not saved.", file=sys.stderr)
+                return 1
+            print(outcome.message)
+            return 0
+        print(outcome.message, file=sys.stderr)
+        return 130 if outcome.preparation == "cancelled" or outcome.runtime.disposition == "cancelled" else 1
+    if cancellation is not None or runtime_factory is not None:
+        raise ValueError("Lifecycle cancellation and injection require the Modelito backend.")
     # Lifecycle decisions use only the resolved BatLLM configuration.
     llm = load_llm_config(config_path)
     resolved_warmup_timeout = resolve_warmup_timeout(
@@ -744,8 +792,18 @@ def _record_owned_server(host: str, pid: int) -> None:
             os.unlink(temporary)
 
 
-def stop_service(config_path: Path | None = None, verbose: bool = False, *, url=None, port=None) -> int:
+def stop_service(config_path: Path | None = None, verbose: bool = False, *, url=None, port=None,
+                 backend=None, cancellation=None, runtime_factory=None) -> int:
     """Stop only a server launched by BatLLM, verified against its birth time."""
+    selected = lifecycle_backend(backend)
+    if selected == "modelito":
+        target = lifecycle_target(config_path, url=url, port=port, backend=selected)
+        result = stop_candidate_service(target, cancellation=cancellation, runtime_factory=runtime_factory)
+        code = lifecycle_stop_code(result)
+        print(lifecycle_stop_message(result), file=sys.stderr if code else sys.stdout)
+        return code
+    if cancellation is not None or runtime_factory is not None:
+        raise ValueError("Lifecycle cancellation and injection require the Modelito backend.")
     llm = (_endpoint_config(url, port) if url is not None or port is not None
            else load_llm_config(config_path))
     host = f"{str(llm['url']).removeprefix('http://').removeprefix('https://')}:{llm['port']}"
@@ -804,6 +862,10 @@ def build_parser() -> 'argparse.ArgumentParser':
         default=None,
         help="Override the Ollama service warmup timeout in seconds for this start operation.",
     )
+    parser.add_argument(
+        "--lifecycle-backend", choices=("legacy", "modelito"), default=None,
+        help="Select only start/stop operations; defaults to BATLLM_LIFECYCLE_BACKEND or legacy.",
+    )
     return parser
 
 
@@ -817,9 +879,14 @@ def main(argv: list[str] | None = None) -> int:
             stream = sys.stderr if code else sys.stdout
             print(message, file=stream)
         return code
-    if args.action == "start":
-        return start_service(config_path, warmup_timeout=args.warmup_timeout)
-    return stop_service(config_path, verbose=args.verbose)
+    selected = {} if args.lifecycle_backend is None else {"backend": args.lifecycle_backend}
+    try:
+        if args.action == "start":
+            return start_service(config_path, warmup_timeout=args.warmup_timeout, **selected)
+        return stop_service(config_path, verbose=args.verbose, **selected)
+    except (ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

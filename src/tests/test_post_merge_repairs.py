@@ -208,14 +208,23 @@ def test_editor_reads_explicit_inventory_without_independent_discovery(editor, w
     assert requests == [("/api/tags", {})]
 
 
-def test_editor_uses_strict_transport_with_its_real_deadline(editor, wire_server):
-    port, requests, behaviour = wire_server
+def test_editor_uses_strict_native_transport(editor, wire_server):
+    port, requests, _behaviour = wire_server
+    client = editor.OllamaClient("http://127.0.0.1", port, timeout=5)
+    assert client.run_once("test", "move") == "M"
+    assert requests == [("/api/chat", {
+        "model": "test", "messages": [{"role": "user", "content": "move"}],
+        "stream": False, "options": {"num_predict": 8},
+    })]
+
+
+def test_editor_uses_its_real_deadline(editor, wire_server):
+    port, _requests, behaviour = wire_server
     client = editor.OllamaClient("http://127.0.0.1", port, timeout=0.03)
     behaviour["delay"] = 0.2
+    # The end-to-end deadline may expire before the server receives a request.
     with pytest.raises(ModelitoTimeoutError):
         client.run_once("test", "move")
-    assert requests[0][1]["stream"] is False
-    assert requests[0][1]["options"] == {"num_predict": 8}
 
 
 def test_editor_management_keeps_explicit_endpoint_and_owned_shutdown(editor, monkeypatch, tmp_path):

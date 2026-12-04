@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 23:23
+Last updated: 2026-12-03 23:47
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented: desktop and research can explicitly select typed native non-streaming Ollama through [Modelito PR #29](https://github.com/krahd/modelito/pull/29). It preserves exact answer/metadata and separate capture while retaining application policy. Defaults and release pins remain on published 1.4.9; native/release acceptance remains open. The paired download candidate has passed its local and remote gates; the paired inventory/readiness candidate is now implemented and tested. Default A4 remains open until verified public release activation. See the [candidate contract](docs/MODELITO_TYPED_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
+The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Typed inference, downloads and inventory/readiness are integrated as explicit candidates; the paired local lifecycle candidate is now implemented and tested. Defaults and release pins remain on published 1.4.9. Native acceptance, public release activation and actual legacy removal remain open, including default A4. See the [inference contract](docs/MODELITO_TYPED_CANDIDATE.md), [lifecycle contract](docs/MODELITO_LIFECYCLE_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
 BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
@@ -18,14 +18,15 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
-Lifecycle/ownership and installation extraction are the next runtime operations.
+Installation extraction and remaining consumer parity are the next runtime work.
 
 The independent unit-4 consumer candidate presents Modelito's curated exact-tag
 size estimates in both management interfaces, with a separate local-host memory
 observation and unknown serving-store space. Guidance is read-only; the normal
 catalogue, manual entry, explicit download confirmation and gameplay selection
-remain separate. The guidance is unavailable on published 1.4.9. Candidate
-CI and native resource/store acceptance remain pending.
+remain separate. The guidance was integrated through [PR #81](https://github.com/krahd/BatLLM/pull/81)
+and is unavailable on published 1.4.9. Native resource/store acceptance remains
+pending.
 
 The [readiness candidate](docs/MODELITO_READINESS_CANDIDATE.md) separately selects
 Modelito inspection, inventory and no-prompt preparation. Both interfaces retain
@@ -33,7 +34,18 @@ their preference, consent and threading policy. Preparation captures the chosen
 endpoint/model/timeout; failed or superseded work cannot save a selection.
 Changed endpoints and failed refreshes clear stale model choices. Inspection
 reports installation/ownership/readiness as unknown, and never launches a
-service. Lifecycle and startup warm-up remain on the legacy path.
+service. Readiness selection alone does not change lifecycle or startup policy.
+
+The [lifecycle candidate](docs/MODELITO_LIFECYCLE_CANDIDATE.md) has its own explicit
+selector. It uses direct local protocol evidence, preserves startup consent and
+the already-running no-warm-up branch, and applies the independently selected
+preparation policy after start/attach. Frozen targets and current-operation
+guards protect preference writes. Shutdown reports preserved or unknown service
+state truthfully; launch provenance never grants exclusive shutdown authority.
+Quit cancels pending main/screen operations and waits under one bounded cleanup
+budget. Windows private-state support remains unavailable pending an ACL
+capability and native validation; the application reports external management
+without falling back to legacy.
 
 ## Current capabilities
 
@@ -41,7 +53,7 @@ service. Lifecycle and startup warm-up remain on the legacy path.
 - Asynchronous gameplay requests, guarded inference callbacks and guarded scheduled turns; fresh histories for new games and conversation/state rollback for cancelled rounds.
 - Strict native Ollama inference through the shared Modelito adapter; structured roles, generation options, `stream: false`, explicit deadlines and propagated errors.
 - Explicit candidate typed inference for desktop/research: only completed answer text reaches the parser; readable reasoning and latest-response diagnostics are independent opt-ins. Redacted/hashed research profiles reject those capture options. Console streaming retains its established route. Standard v2/v3 exports remain unchanged.
-- Ollama status, start, warm-up, local inventory, downloads and deletion at BatLLM’s configured endpoint. Shutdown requires an ownership receipt matching endpoint, PID and process creation time; external services remain running.
+- Ollama status, start, warm-up, local inventory, downloads and deletion at BatLLM’s configured endpoint. Default shutdown retains its legacy receipt checks; the explicit lifecycle candidate preserves established services and distinguishes already-stopped, external and unknown-authority outcomes.
 - Only the latest model selection persists after readiness succeeds; selection never automatically unloads other models. Both management interfaces confirm deletion, unload and download actions. Startup never pulls missing models.
 - Remote model-family catalogue discovery uses Modelito at the configured endpoint; failures remain explicit and both interfaces retain confirmed downloads by entered model name.
 - Atomic configuration and session persistence. Session-v2 exports contain completed turns, frozen rules and a configuration metadata snapshot, without live metadata queries during saving.
@@ -67,7 +79,8 @@ Headless validation uses `KIVY_WINDOW=mock`, `KIVY_NO_ARGS=1` and `KIVY_NO_CONSO
 
 - `src/game/`: Kivy coordination, pure replay semantics, histories, v2 sessions and v3 research traces.
 - `src/llm/chat.py`: shared strict inference adapter for desktop and research.
-- `src/llm/service.py`: BatLLM configuration, explicit-endpoint management operations and owned-process lifecycle.
+- `src/llm/service.py`: BatLLM configuration, explicit-endpoint management facade and legacy lifecycle compatibility.
+- `src/llm/downloads.py`, `readiness.py` and `lifecycle.py`: independent candidate selectors and typed application mapping; selected runtime mechanisms belong to Modelito.
 - `src/configs/app_config.py`: section-validated loading, execution-only setting overrides and atomic preference writes.
 - `src/configs/configurator.py`: standalone editor using the same strict transport and explicit-endpoint management operations.
 - `src/util/paths.py`: resources, user state and legacy-session copying.
@@ -81,48 +94,47 @@ Headless validation uses `KIVY_WINDOW=mock`, `KIVY_NO_ARGS=1` and `KIVY_NO_CONSO
 
 Shipped defaults in `src/configs/config.yaml` are read-only. Preferences and relative session directories use `BATLLM_HOME` when set, otherwise the platform user data directory. Legacy checkout JSON sessions are copied on default-directory access without moving originals or overwriting existing files. Absolute session paths retain their meaning. See [state and installation](docs/STATE_AND_INSTALLATION.md).
 
-Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Ownership receipts are stored in the user directory, allowing a helper subprocess to start a service that the application can later stop safely.
+Both management interfaces use explicit BatLLM endpoints and the guarded service facade. Temporary game/UI settings are excluded from incidental preference saves. Legacy receipts remain in the user directory. Candidate lifecycle state uses a distinct private `modelito-runtime` child directory; receipts record provenance without establishing exclusive use. No legacy receipt is adopted or migrated.
 
 ## Validation evidence
 
-The merged readiness revision `24ec31a8` had one Windows candidate CI failure:
-its 30 ms total deadline expired before the second request reached the test
-server, although the desktop connector reported two attempts. The retry
-regression now separates pre-send timeout accounting from loopback delivery
-and allows a one-second connection/dispatch budget against a three-second
-response delay. Production retry policy and transport deadlines are unchanged;
-the [repair PR #80](https://github.com/krahd/BatLLM/pull/80) passed all 20 checks
-at `8c4a826c` and merged normally. The Windows candidate passed 542 tests
-with 8 skips, plus four core-history checks.
+The Windows timeout regressions preserve distinct pre-send attempt accounting
+and real loopback delivery, using a one-second dispatch budget against a
+three-second response delay. Expected aborted connections are handled by the
+fixture; production retry policy and transport deadlines are unchanged.
+The canonical [repair PR #80](https://github.com/krahd/BatLLM/pull/80) passed all
+20 checks and remains intact in this integration.
+Editor and runtime timeout fixtures separately verify observed request delivery
+and real total-deadline expiry; short budgets may expire before sending.
 
-Combined inference/download/streaming/readiness validation (4 December):
-**547 passed, 2 live skips**, plus **4 core-history checks**, against Modelito
-[readiness PR #32](https://github.com/krahd/modelito/pull/32). The actual published
-1.4.9 wheel passed **401 tests, 148 skipped** (146 candidate capability checks
-and 2 live gates), plus **4 core-history checks**. Full Pylint passed at
-**8.68/10**; documentation, new-module Ruff and diff checks passed.
+The guidance integration at `c322f83f` passed all 19 CI checks, including
+**558 passed, 2 skipped** on Linux/macOS and **552 passed, 8 skipped** on Windows,
+each with **4 core-history checks**. Native resource/store acceptance remains open.
 
-Independent review and **54** focused readiness tests cover no-prompt warm-up,
-fresh presence checks, frozen selection targets, remote/ambiguous models,
-active cancellation, stale callbacks and failure without preference changes.
-The earlier inference/download/streaming candidate passed **493/2**, and its
-matching PRs passed all applicable remote checks, including the repaired
-Modelito Windows transport. Candidate CI now pins the exact readiness source
-and requires its APIs before full Linux/macOS/Windows consumer tests.
-No native model preparation, real download or native GUI acceptance was
-performed; public pins/defaults and actual legacy-removal gates remain open.
+Combined inference/download/streaming/readiness/lifecycle/guidance validation
+(4 December): **640 passed, 2 live skips**, plus **4 core-history checks**,
+against [Modelito lifecycle PR #35](https://github.com/krahd/modelito/pull/35)
+at `fe59e59c25ee5ca0f2915e4c7ad3a7852032adad`. The actual published 1.4.9 wheel
+passed **422 tests, 220 skipped** (218 candidate capability checks and 2 live
+gates), plus **4 core-history checks**; its import path and version were verified.
+Full Pylint passed at **8.60/10**; documentation, new-module Ruff and diff checks
+passed.
 
-The 4 December typed candidate passed the Python 3.12 non-live suite against
-candidate Modelito (**443 passed, 2 live skips**) and the actual published
-1.4.9 wheel (**361 passed, 84 skipped**, including 82 candidate capability
-checks). Both runs also passed the four preliminary core-history checks.
-Documentation checks and full Pylint passed. The candidate suite exercises
-same-response native HTTP fixtures through actual desktop and
-research gameplay, all four modes, all privacy profiles, both retry policies,
-cancellation rollback and unchanged v2/v3 verification. Separate CI jobs test
-an exact upstream candidate revision, while the ordinary matrix retains the
-published requirement. A local Ollama executable/server was unavailable, so
-live inference and native GUI acceptance were not performed; A3/A4 remain open.
+Independent review and **184** focused lifecycle, readiness and editor tests
+cover direct local inspection, hostile ambient proxies, startup consent,
+captured targets,
+separate preparation policy, truthful stop/CLI outcomes and bounded quit waits
+for actual worker threads. Loopback fixtures verify attachment, no-prompt
+preparation, stalls, cancellation and preservation of the external fixture
+server. Existing tests retain desktop/research modes, privacy/retry policies,
+rollback and unchanged v2/v3 verification. Candidate CI requires the exact
+runtime and resource APIs before full Linux/macOS/Windows consumer tests; ordinary CI keeps
+the published dependency baseline.
+
+No real Ollama executable launch, native model preparation, download, installer
+or native GUI acceptance was performed. POSIX fixtures do not establish Windows
+ACL support. Public pins/defaults, native acceptance and actual legacy removal
+remain open; earlier candidate evidence belongs in the changelog and PRs.
 
 The 30 November Modelito 1.4.9 consumer audit passed the Python 3.12 core
 preflight (**4 passed**) and non-live suite (**349 passed, 2 skipped**) in a
@@ -192,8 +204,9 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - The non-augmented system-instruction files are empty, so non-augmented games send no command grammar to the model. Whether this is intended remains to confirm.
 - Saved v2 sessions do not preserve context/augmentation modes per round or authenticate per-request model identity. v2 analysis is weaker than the v3 research contract; neither authenticates a serving binary or model weights.
 - Ownership receipts identify BatLLM-launched processes, not per-client model ownership within a shared server. Explicit model deletion/download controls still affect real shared resources.
+- Candidate lifecycle is limited to checked HTTP loopback origins and supported private-state permissions. Windows ACL capability, native child launch/cleanup, installation extraction and remaining consumer parity are pending. Established-service shutdown remains deliberately unavailable where exclusive authority cannot be established.
 - Console cancellation retires UI output immediately and closes its iterator when a fragment or configured read deadline returns; it does not abort a blocked provider read instantly.
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 23:23
+Last updated: 2026-12-03 23:47

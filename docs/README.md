@@ -27,6 +27,7 @@ This directory contains the maintained documentation for BatLLM. Each page has o
 - [Typed Modelito candidate](MODELITO_TYPED_CANDIDATE.md): explicit development selection, response/diagnostic policy and paired upstream validation.
 - [Modelito download candidate](MODELITO_DOWNLOAD_CANDIDATE.md): explicit developer selection, verified progress/cancellation and the remaining release/removal gates.
 - [Modelito readiness candidate](MODELITO_READINESS_CANDIDATE.md): explicit inventory/inspection/preparation selection, unchanged preference and lifecycle policies, and target-bound asynchronous work.
+- [Modelito lifecycle candidate](MODELITO_LIFECYCLE_CANDIDATE.md): independent local lifecycle selection, retained startup consent and warm-up policy, and truthful service-preservation outcomes.
 - [Installation channels and mutable state](STATE_AND_INSTALLATION.md): where configuration and sessions are written in source, packaged, Homebrew, and test environments.
 - [Merged-main audit — 30 October 2026](MAIN_AUDIT_2026_10_30.md): Modelito 1.4.8 integration, full/live tests, native gameplay and replay, installation findings and targeted repairs.
 - [Post-merge adversarial audit](ADVERSARIAL_AUDIT_2026_10_26.md): remaining findings against merged main, with isolated reproductions and an upstream Modelito handoff.
