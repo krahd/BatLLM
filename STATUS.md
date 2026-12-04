@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-04 03:19
+Last updated: 2026-12-04 06:23
 
 ## Project and release phase
 
@@ -222,4 +222,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-04 03:19
+Last updated: 2026-12-04 06:23

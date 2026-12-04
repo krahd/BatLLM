@@ -174,3 +174,12 @@ def test_mutated_policy_fails_before_play(hosted):
     with pytest.raises(ValueError, match="Hosted research policy"):
         game.play(bot_id=1, human_prompt="act")
     assert game._sequence == 0
+
+
+def test_hosted_timeout_provenance_is_frozen(hosted):
+    selected = client()
+    selected.timeout = 99
+    assert selected.hosted_invocation["options"]["timeout"] == 3
+    with pytest.raises(ValueError, match="explicitly consented"):
+        selected.chat(model=MODEL, messages=[{"role": "user", "content": "M"}],
+                      options={"max_output_tokens": 100, "store": False, "timeout": 99})

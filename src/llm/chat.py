@@ -63,6 +63,7 @@ class Client:
         self._hosted_client = None
         self._hosted_model = None
         self._hosted_budget = None
+        self._hosted_timeout = None
         if not typed_inference and (capture_reasoning or capture_diagnostics):
             raise ValueError("Reasoning and diagnostic capture require typed inference")
         if typed_inference:
@@ -113,6 +114,7 @@ class Client:
         )
         client._hosted_model = model
         client._hosted_budget = max_output_tokens
+        client._hosted_timeout = timeout
         return client
 
     @property
@@ -125,7 +127,7 @@ class Client:
             "endpoint": "https://api.openai.com/v1/responses",
             "model": self._hosted_model,
             "options": {"max_output_tokens": self._hosted_budget, "store": False,
-                        "timeout": self.timeout},
+                        "timeout": self._hosted_timeout},
             "max_attempts": 1,
         }
 
