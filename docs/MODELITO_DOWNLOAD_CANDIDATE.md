@@ -69,7 +69,7 @@ inventory verification.
 servers through both management paths. It covers verified completion, missing
 inventory, stalled reads, active cancellation, remote aliases, endpoint changes
 before workers start, malformed raw configuration and stale callbacks. The
-full combined inference/download suite and the actual published dependency
+full combined inference/download/streaming suite and the actual published dependency
 baseline are recorded in [STATUS.md](../STATUS.md).
 
 CI installs an exact upstream candidate on Linux/macOS/Windows and asserts the
