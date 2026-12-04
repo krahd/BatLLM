@@ -299,12 +299,13 @@
                         on_press: root.open_remote_model_selector()
 
                     Button:
-                        text: "Download Selected"
+                        text: "Cancel Download" if root.download_cancellable else "Download Selected"
+                        disabled: root.download_in_progress and not root.download_cancellable
                         font_size: sp(18)
                         size_hint_x: 0.28
                         background_color: .6, .8, .9, .8
                         color: 1, 1, 1, 1
-                        on_press: root.request_pull_selected_model()
+                        on_press: root.cancel_active_download() if root.download_cancellable else root.request_pull_selected_model()
 
                 Label:
                     text: root.selected_remote_timeout_details

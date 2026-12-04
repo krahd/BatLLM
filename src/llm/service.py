@@ -24,6 +24,14 @@ from pathlib import Path
 import argparse
 
 from util.paths import resolve_config_path, configured_batllm_home, default_batllm_home
+from llm.downloads import (
+    DownloadCancelled as DownloadCancelled,
+    candidate_download_endpoint as candidate_download_endpoint,
+    candidate_download_progress,
+    download_backend,
+    download_state_event as download_state_event,
+    new_download_cancellation as new_download_cancellation,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -588,8 +596,39 @@ def list_remote_model_catalog(*, url=None, port=None, timeout=30.0):
         ) from exc
 
 
-def download_model_progress(model_name: str, timeout: float = 600.0, *, url=None, port=None):
-    """Pull through the configured endpoint, with an overall deadline."""
+def download_model_progress(
+    model_name: str, timeout: float = 600.0, *, url=None, port=None,
+    backend=None, cancellation=None, runtime_factory=None,
+):
+    """Use the explicitly selected download backend, without fallback.
+
+    The default published-dependency path retains the known SDK stall limitation.
+    The Modelito candidate provides a total deadline and verified completion.
+    """
+    selected = download_backend(backend)
+    model_name = validate_model_name(model_name)
+    if selected == "legacy":
+        if cancellation is not None or runtime_factory is not None:
+            raise ValueError("Cancellation/runtime injection requires the Modelito download backend.")
+        yield from _legacy_download_model_progress(model_name, timeout, url=url, port=port)
+        return
+    llm = load_config_data().get("llm", {}) if url is None or port is None else {}
+    if not isinstance(llm, Mapping):
+        raise ValueError("Download endpoint preferences must be a mapping.")
+    resolved_url = llm.get("url", "http://localhost") if url is None else url
+    resolved_port = llm.get("port", 11434) if port is None else port
+    yield from candidate_download_progress(
+        model_name, endpoint=candidate_download_endpoint(resolved_url, resolved_port),
+        timeout=timeout, cancellation=cancellation, runtime_factory=runtime_factory,
+    )
+
+
+def _legacy_download_model_progress(model_name: str, timeout: float = 600.0, *, url=None, port=None):
+    """Published 1.4.9 compatibility path; a stalled SDK read can exceed timeout.
+
+    Remove this implementation and the temporary backend selector only after the
+    native Modelito replacement and its published dependency are verified.
+    """
     from types import SimpleNamespace
     started = time.monotonic()
     for event in _management_client(timeout=timeout, url=url, port=port).pull(

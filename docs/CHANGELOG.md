@@ -4,6 +4,19 @@
 
 ## Unreleased
 
+### Modelito download candidate — 4 December 2026
+
+- added explicit development selection of Modelito's native download runtime
+  through the shared service and both management interfaces;
+- preserved per-layer/unknown progress and required verified endpoint inventory
+  before success, with active cancellation and stale callback retirement;
+- bound model, backend and endpoint before confirmation so later configuration
+  changes cannot redirect an accepted operation;
+- rejected malformed endpoint inputs before normalisation and remote/cloud
+  aliases before claiming local download success; and
+- retained the named legacy path and published default pending release activation
+  and its explicit removal. Default A4 remains open.
+
 ### Typed Modelito inference candidate — 4 December 2026
 
 - added explicit typed inference selection for desktop and research consumers,

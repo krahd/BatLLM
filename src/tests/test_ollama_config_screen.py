@@ -424,7 +424,7 @@ def test_pull_requires_confirmation(monkeypatch) -> None:
     screen = OllamaConfigScreen()
     called = {"pull": False}
 
-    def fake_pull(_name: str):
+    def fake_pull(_name: str, **_kwargs):
         called["pull"] = True
 
     def fake_confirm(_title: str, _msg: str, _on_confirm: Callable | None = None, on_cancel=None, **_kwargs):
@@ -465,7 +465,7 @@ def test_pull_runs_when_confirmed(monkeypatch) -> None:
     _run_sync(screen)
     called = {"pull": False}
 
-    def fake_pull(_name: str):
+    def fake_pull(_name: str, **_kwargs):
         called["pull"] = True
 
     def fake_confirm(_title: str, _msg: str, on_confirm: Callable | None = None, _on_cancel=None, **_kwargs):
