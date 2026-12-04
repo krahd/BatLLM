@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 from llm.chat import Client as ChatClient
 from llm import service as ollama_service
+from llm import model_guidance
 from llm.downloads import PreparedDownload
 from llm.readiness import PreparedInventory
 from util.utils import show_confirmation_dialog
@@ -573,8 +574,12 @@ class RemoteModelsPanel(BoxLayout):
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.55, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
-        for label, cb in [('Refresh', self.refresh), ('Pull', self.pull)]:
-            b = Button(text=label, size_hint_x=None, width=170, font_size=FONT_SMALL)
+        actions = [('Refresh', self.refresh), ('Pull', self.pull)]
+        if model_guidance.has_model_guidance():
+            actions.insert(1, ('Small models', self.show_small_models))
+        for label, cb in actions:
+            b = Button(text=label, size_hint_x=None, width=230 if label == 'Small models' else 170,
+                       font_size=FONT_SMALL)
             b.bind(on_release=lambda *_, _cb=cb: _cb())
             if label == 'Pull':
                 self.pull_button = b
@@ -589,6 +594,12 @@ class RemoteModelsPanel(BoxLayout):
         out_wrap.add_widget(self.output)
         self.add_widget(out_wrap)
     def refresh(self):
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
+        generation = self._remote_catalogue_generation
+
+        def current():
+            return generation == self._remote_catalogue_generation
+
         def work():
             try:
                 models = self.list_fn()
@@ -597,14 +608,33 @@ class RemoteModelsPanel(BoxLayout):
                     nm = m.get('name') or m.get('id') or ''
                     if nm:
                         names.append(nm)
-                Clock.schedule_once(lambda *_: self._update(names))
-            except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Remote list failed: {message}'))
+                Clock.schedule_once(lambda *_: self._update(names) if current() else None)
+            except Exception as exc:
+                def failed(*_, message=str(exc)):
+                    if current():
+                        info_popup('Error', f'Remote list failed: {message}')
+                Clock.schedule_once(failed)
         threading.Thread(target=work, daemon=True).start()
     def _update(self, names):
         self.spinner.values = names
         self.spinner.text = names[0] if names else '(refresh)'
         self.output.text = f'Found {len(names)} remote models.'
+    def show_small_models(self):
+        """Display static exact-tag options without selecting or downloading one."""
+        if getattr(self, '_download_cancellation', None) is not None:
+            return
+        choices = model_guidance.small_model_choices()
+        if not choices:
+            self.output.text = 'Small model guidance unavailable; enter a model name instead.'
+            return
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
+        self.spinner.values = [choice.name for choice in choices]
+        self.spinner.text = '(select small model)'
+        self.output.text = (
+            model_guidance.guidance_note(choices)
+            + '\nSelect a tag or enter a model name. Manual entry takes precedence.'
+        )
+
     def pull(self):
         if getattr(self, '_download_cancellation', None) is not None:
             self.cancel_active_download()

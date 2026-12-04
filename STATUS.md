@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-03 23:15
+Last updated: 2026-12-03 23:23
 
 ## Project and release phase
 
@@ -19,6 +19,13 @@ progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
 Lifecycle/ownership and installation extraction are the next runtime operations.
+
+The independent unit-4 consumer candidate presents Modelito's curated exact-tag
+size estimates in both management interfaces, with a separate local-host memory
+observation and unknown serving-store space. Guidance is read-only; the normal
+catalogue, manual entry, explicit download confirmation and gameplay selection
+remain separate. The guidance is unavailable on published 1.4.9. Candidate
+CI and native resource/store acceptance remain pending.
 
 The [readiness candidate](docs/MODELITO_READINESS_CANDIDATE.md) separately selects
 Modelito inspection, inventory and no-prompt preparation. Both interfaces retain
@@ -84,7 +91,9 @@ server, although the desktop connector reported two attempts. The retry
 regression now separates pre-send timeout accounting from loopback delivery
 and allows a one-second connection/dispatch budget against a three-second
 response delay. Production retry policy and transport deadlines are unchanged;
-this repair requires a fresh CI run. See the focused repair PR.
+the [repair PR #80](https://github.com/krahd/BatLLM/pull/80) passed all 20 checks
+at `8c4a826c` and merged normally. The Windows candidate passed 542 tests
+with 8 skips, plus four core-history checks.
 
 Combined inference/download/streaming/readiness validation (4 December):
 **547 passed, 2 live skips**, plus **4 core-history checks**, against Modelito
@@ -187,4 +196,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-03 23:15
+Last updated: 2026-12-03 23:23

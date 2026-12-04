@@ -71,7 +71,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      MODELITO_CANDIDATE_REF: 4024a08a084eee990314ac52a21a99e513b9d430
+      MODELITO_CANDIDATE_REF: 004829785932ab7a06097c44017bd22d8ccc8375
       BATLLM_RUN_OLLAMA_SMOKE: "0"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
@@ -105,6 +105,7 @@ jobs:
           "$VENV_PYTHON" -c "from modelito import ChatOptions, get_provider_capabilities; assert {'typed_chat', 'typed_stream'} <= get_provider_capabilities('ollama'); assert not ChatOptions().capture_reasoning"
           "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, InstalledModel; assert 'remote_model' in InstalledModel.__dataclass_fields__; assert 'remote_host' in InstalledModel.__dataclass_fields__"
           "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInspection, PreparedModel; assert callable(RuntimeManager.inspect) and callable(RuntimeManager.prepare); assert 'model_ready' in RuntimeInspection.__dataclass_fields__"
+          "$VENV_PYTHON" -c "from modelito.resources import portable_model_variants, probe_local_resources; assert portable_model_variants(); assert callable(probe_local_resources)"
       - name: Run full candidate consumer tests
         run: |
           "$VENV_PYTHON" run_tests.py non-live

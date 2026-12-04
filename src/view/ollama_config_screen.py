@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
+from llm import model_guidance
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -883,7 +884,16 @@ class OllamaConfigScreen(Screen):
         self._run_in_thread(work)
 
     def refresh_remote_models(self, on_complete=None):
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        generation = self._remote_catalogue_generation
         self._set_status("Refreshing remote model list...")
+
+        def current():
+            return generation == self._remote_catalogue_generation
+
+        def complete():
+            if current() and on_complete is not None:
+                on_complete()
 
         def work():
             try:
@@ -905,6 +915,8 @@ class OllamaConfigScreen(Screen):
                 names = [entry["name"] for entry in entries]
 
                 def update(*_):
+                    if not current():
+                        return
                     self._remote_model_entries = entries
                     self._remote_model_display_map = {
                         entry["name"]: entry["display"] for entry in entries
@@ -918,13 +930,16 @@ class OllamaConfigScreen(Screen):
                     self._append_log(
                         f"modelito list_remote_model_catalog\nLoaded {len(names)} remote models"
                     )
-                    self._schedule_ui_callback(on_complete)
+                    self._schedule_ui_callback(complete)
 
                 Clock.schedule_once(update, 0)
             except Exception as exc:
-                self._set_status(f"Unable to load remote models: {exc}")
-                self._append_log(f"Remote model refresh failed\n{exc}")
-                self._schedule_ui_callback(on_complete)
+                def failed(*_, message=str(exc)):
+                    if current():
+                        self._set_status(f"Unable to load remote models: {message}")
+                        self._append_log(f"Remote model refresh failed\n{message}")
+                        self._schedule_ui_callback(complete)
+                Clock.schedule_once(failed, 0)
 
         self._run_in_thread(work)
 
@@ -1058,6 +1073,32 @@ class OllamaConfigScreen(Screen):
 
         self._run_in_thread(work)
 
+    @staticmethod
+    def has_small_model_choices():
+        """Expose the separate guidance action only with the upstream capability."""
+        return model_guidance.has_model_guidance()
+
+    def open_small_model_selector(self):
+        """Offer exact tags without claiming live availability or changing gameplay."""
+        choices = model_guidance.small_model_choices()
+        if not choices:
+            self._set_status("Small model guidance unavailable; enter a model name instead.")
+            return
+        # A previously queued discovery must not reopen a different picker.
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        self._append_log(model_guidance.guidance_note(choices))
+        self._show_model_picker(
+            title="Small model options (estimates only)",
+            entries=[{"name": choice.name, "display": choice.display} for choice in choices],
+            selected_value=self.selected_remote_model,
+            on_select=self._select_small_model,
+        )
+
+    def _select_small_model(self, model_name):
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        self._select_remote_model(model_name)
+        self._set_status("Model tag selected for download. Download Selected asks for confirmation.")
+
     def enter_remote_model_name(self):
         """Make confirmed downloads available when catalogue discovery is unsupported."""
         def choose(value):
@@ -1066,6 +1107,7 @@ class OllamaConfigScreen(Screen):
             except ValueError as exc:
                 show_fading_alert("Model name", str(exc), duration=2.0)
                 return
+            self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
             self._set_remote_selection(model)
             self._set_status("Model name entered. Download Selected asks for confirmation.")
         show_text_input_dialog(on_confirm=choose, title="Download model by name",
