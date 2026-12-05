@@ -51,8 +51,12 @@ def _wire(mode="success"):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             peer.requests.append(("POST", self.path, data))
             self.send_response(200)
+            progress = b'{"status":"pulling layer","digest":"layer-a","completed":4}\n'
+            terminal = b'{"status":"success"}\n'
+            if mode == "short":
+                self.send_header("Content-Length", str(len(progress) + len(terminal) + 100))
             self.end_headers()
-            self.wfile.write(b'{"status":"pulling layer","digest":"layer-a","completed":4}\n')
+            self.wfile.write(progress)
             self.wfile.flush()
             if mode == "stall":
                 self.wfile.write(b'{"status":"pull')
@@ -67,7 +71,9 @@ def _wire(mode="success"):
                 except TimeoutError:
                     pass
             else:
-                self.wfile.write(b'{"status":"success"}\n')
+                self.wfile.write(terminal)
+                if mode == "trailing-error":
+                    self.wfile.write(b'{"error":"private-framing-sentinel"}\n')
 
         def do_GET(self):
             peer.requests.append(("GET", self.path, None))
@@ -331,7 +337,7 @@ def test_both_management_consumers_use_native_verified_bounded_downloads(candida
 
 
 @pytest.mark.parametrize("consumer", ["screen", "editor"])
-@pytest.mark.parametrize("mode", ["success", "unverified", "remote"])
+@pytest.mark.parametrize("mode", ["success", "unverified", "remote", "short", "trailing-error"])
 def test_both_confirmation_workers_report_only_verified_success(candidate, editor, monkeypatch, consumer, mode):
     _clock_now(monkeypatch, editor)
     _confirm_now(monkeypatch, editor)
@@ -362,6 +368,12 @@ def test_both_confirmation_workers_report_only_verified_success(candidate, edito
             assert panel._download_cancellation is None and panel.pull_button.text == "Pull"
         if mode == "remote":
             assert [request[1] for request in peer.requests] == ["/api/pull", "/api/tags"]
+        elif mode in {"short", "trailing-error"}:
+            assert peer.requests == [("POST", "/api/pull", {"model": "tiny", "stream": True})]
+            report = screen.output_log if consumer == "screen" else panel.output.text
+            assert '"verified": true' not in report
+            assert "private-framing-sentinel" not in report
+            assert all("private-framing-sentinel" not in str(item) for item in failures)
 
 
 def test_remote_alias_never_becomes_candidate_success(candidate):
