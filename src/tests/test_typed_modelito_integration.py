@@ -83,6 +83,93 @@ def test_typed_selection_requires_explicit_modelito_capability(monkeypatch):
     assert Client("http://localhost").typed_inference is False
 
 
+def test_desktop_startup_refuses_missing_selected_candidate(monkeypatch):
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
+    monkeypatch.delattr(modelito, "ChatOptions", raising=False)
+    with pytest.raises(RuntimeError, match="no legacy fallback"):
+        _build_board(monkeypatch)
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_desktop_opt_in_survives_new_game_without_fallback(
+    typed_candidate, wire_server, monkeypatch, completed,
+):
+    port, requests, behaviour = wire_server
+    _desktop_config(port)
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
+    board, _callbacks, _log = _build_board(monkeypatch)
+    retired = board.ollama_connector
+    assert retired.typed_inference is True
+    assert not retired.capture_reasoning and not retired.capture_diagnostics
+    behaviour["body"] = _completed("M", done_reason="length")
+    with pytest.raises(LLMRequestError, match="status=incomplete"):
+        retired.send_prompt_to_llm_sync(1, user_text="old", game_state={})
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "legacy")
+    if completed:
+        board.end_game()
+    board.start_new_game()
+    current = board.ollama_connector
+    assert current is not retired and current.typed_inference is True
+    with pytest.raises(LLMRequestError, match="status=incomplete"):
+        current.send_prompt_to_llm_sync(1, user_text="new", game_state={})
+    assert len(requests) == 2 and current._get_history_ref(1) == []
+
+
+@pytest.mark.parametrize("capture_reasoning", [False, True])
+@pytest.mark.parametrize("capture_diagnostics", [False, True])
+def test_new_game_preserves_explicit_capture_policy_not_retained_data(
+    typed_candidate, wire_server, monkeypatch, capture_reasoning, capture_diagnostics,
+):
+    port, requests, behaviour = wire_server
+    _desktop_config(port)
+    monkeypatch.delenv("BATLLM_INFERENCE_BACKEND", raising=False)
+    board, _callbacks, _log = _build_board(monkeypatch)
+    retired = OllamaConnector(
+        typed_inference=True, capture_reasoning=capture_reasoning,
+        capture_diagnostics=capture_diagnostics,
+    )
+    board.ollama_connector = retired
+    behaviour["body"] = _completed("M", "provider reasoning")
+    assert retired.send_prompt_to_llm_sync(1, user_text="old", game_state={}) == "M"
+    assert (retired.client.last_response is not None) == capture_diagnostics
+    board.start_new_game()
+    current = board.ollama_connector
+    assert current is not retired and current.client is not retired.client
+    assert current.typed_inference is True
+    assert current.capture_reasoning is capture_reasoning
+    assert current.capture_diagnostics is capture_diagnostics
+    assert current.client.last_response is None
+    assert current.snapshot_histories() == ({}, [])
+    retired._get_history_ref(1).append({"role": "assistant", "content": "late"})
+    assert current.snapshot_histories() == ({}, [])
+    assert current.send_prompt_to_llm_sync(1, user_text="new", game_state={}) == "M"
+    assert len(requests) == 2
+    assert requests[1][1]["messages"] == [{"role": "user", "content": "new"}]
+    if capture_diagnostics:
+        assert current.client.last_response.reasoning_text == (
+            "provider reasoning" if capture_reasoning else None
+        )
+
+
+def test_failed_new_game_preflight_preserves_active_game(
+    typed_candidate, wire_server, monkeypatch,
+):
+    port, requests, _behaviour = wire_server
+    _desktop_config(port)
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
+    board, _callbacks, _log = _build_board(monkeypatch)
+    active = board.history_manager.current_game
+    connector, bots = board.ollama_connector, board.bots
+    token = board.current_callback_token()
+    config.set_temporary("llm", "port", False)
+    with pytest.raises(ValueError, match="endpoint port"):
+        board.start_new_game()
+    assert board.history_manager.current_game is active
+    assert board.ollama_connector is connector and board.bots is bots
+    assert board.current_callback_token() == token
+    assert board.games_started == 1 and requests == []
+
+
 @pytest.mark.parametrize("options", [
     {"capture_reasoning": True}, {"capture_diagnostics": True},
 ])
