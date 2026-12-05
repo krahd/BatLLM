@@ -169,19 +169,25 @@ def test_run_homebrew_install_smoke_reports_missing_brew(monkeypatch, tmp_path: 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX installer execution")
 @pytest.mark.parametrize("supported_available", [True, False])
-def test_bundle_installer_skips_unsupported_default(tmp_path, supported_available):
-    from create_release_bundles import macos_wrapper_contents
+@pytest.mark.parametrize("channel", ["macos", "linux"])
+def test_bundle_installer_skips_unsupported_default(tmp_path, supported_available, channel):
+    from create_release_bundles import linux_wrapper_contents, macos_wrapper_contents
 
     bundle = tmp_path / "Bundle with spaces"
     bundle.mkdir()
-    script = bundle / "install-batllm.command"
-    script.write_text(macos_wrapper_contents("0.3.6")[script.name])
+    generator, filename = {
+        "macos": (macos_wrapper_contents, "install-batllm.command"),
+        "linux": (linux_wrapper_contents, "install-batllm.sh"),
+    }[channel]
+    script = bundle / filename
+    script.write_text(generator("0.3.6")[script.name])
     commands = tmp_path / "commands"
     commands.mkdir()
     (commands / "dirname").symlink_to(shutil.which("dirname"))
     log = tmp_path / "commands.log"
 
-    # Test interpreter discovery without creating environments or using pip.
+    # Test interpreter discovery without creating real environments or using pip.
+    # Reject unexpected invocations rather than letting a stale fixture pass.
     for name, supported in (("python3", False), ("python3.12", supported_available)):
         candidate = commands / name
         candidate.write_text(
@@ -189,12 +195,19 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
             "import sys\nfrom pathlib import Path\n"
             f"with Path({str(log)!r}).open('a') as log:\n"
             f"    log.write({name!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            "args = sys.argv[1:]\n"
             f"if not {supported!r}: sys.exit(1)\n"
-            "if sys.argv[1:3] == ['-m', 'venv']:\n"
-            "    target = Path(sys.argv[3]) / 'bin' / 'python'\n"
+            "if args == ['-I', 'src/util/compat.py']: sys.exit(0)\n"
+            "if args == ['-I', '-m', 'venv', '.venv_BatLLM']:\n"
+            "    target = Path(args[3]) / 'bin' / 'python'\n"
             "    target.parent.mkdir(parents=True)\n"
             "    target.write_text(Path(__file__).read_text())\n"
             "    target.chmod(0o755)\n"
+            "elif args not in (\n"
+            "    ['-I', 'src/util/compat.py', '--bundle-venv'],\n"
+            "    ['-I', '-m', 'pip', 'install', '--upgrade', 'pip'],\n"
+            "    ['-I', '-m', 'pip', 'install', '-r', 'requirements.txt'],\n"
+            "): sys.exit(2)\n"
         )
         candidate.chmod(0o755)
 
@@ -202,16 +215,21 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
         [shutil.which("bash"), str(script)], cwd=tmp_path,
         env={**os.environ, "PATH": str(commands)}, capture_output=True, text=True, check=False,
     )
-    calls = log.read_text()
-    assert "python3 -m" not in calls
+    calls = log.read_text().splitlines()
+    discovery = ["python3 -I src/util/compat.py", "python3.12 -I src/util/compat.py"]
     if supported_available:
         assert result.returncode == 0, result.stderr
-        assert "python3.12 -m venv .venv_BatLLM" in calls
+        assert calls == discovery + [
+            "python3.12 -I -m venv .venv_BatLLM",
+            "python3.12 -I src/util/compat.py --bundle-venv",
+            "python3.12 -I -m pip install --upgrade pip",
+            "python3.12 -I -m pip install -r requirements.txt",
+        ]
         assert (bundle / ".venv_BatLLM/bin/python").exists()
     else:
         assert result.returncode != 0
         assert "Install Python 3.10, 3.11, or 3.12" in result.stderr
-        assert "-m venv" not in calls and "-m pip" not in calls
+        assert calls == discovery
         assert not (bundle / ".venv_BatLLM").exists()
 
 
