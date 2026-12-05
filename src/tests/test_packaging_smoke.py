@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import io
+import stat
 import tarfile
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
@@ -398,3 +400,72 @@ def test_installer_dependency_probe_in_real_isolated_venv(
     if package_state == "shadowed":
         assert "would not resolve" in result.stderr
         assert "foreign import" not in result.stderr
+
+
+@pytest.mark.parametrize("suffix", [".zip", ".tar.gz"])
+@pytest.mark.parametrize("case", [
+    "valid", "traversal", "absolute", "other_root", "backslash", "drive",
+    "duplicate", "link", "device", "trailing_dot",
+])
+def test_installer_archive_containment(tmp_path, suffix, case):
+    archive_path = tmp_path / ("bundle" + suffix)
+    destination = tmp_path / "stage"
+    destination.mkdir()
+    names = {
+        "traversal": "bundle/../../outside", "absolute": "/outside",
+        "other_root": "outside/file", "backslash": r"bundle/..\outside",
+        "drive": "bundle/C:outside", "duplicate": "bundle/INSTALL",
+        "link": "bundle/link", "device": "bundle/NUL",
+        "trailing_dot": "bundle/install.",
+    }
+    name = names.get(case)
+    if suffix == ".zip":
+        with ZipFile(archive_path, "w") as archive:
+            archive.writestr("bundle/install", "ok")
+            if case == "link":
+                member = ZipInfo(name)
+                member.create_system = 3
+                member.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(member, "../outside")
+            elif name:
+                archive.writestr(name, "bad")
+    else:
+        with tarfile.open(archive_path, "w:gz") as archive:
+            info = tarfile.TarInfo("bundle/install")
+            info.size = 2
+            archive.addfile(info, io.BytesIO(b"ok"))
+            if name:
+                info = tarfile.TarInfo(name)
+                if case == "link":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "../outside"
+                    archive.addfile(info)
+                else:
+                    info.size = 3
+                    archive.addfile(info, io.BytesIO(b"bad"))
+    if case == "valid":
+        packaging_smoke._extract_archive(archive_path, destination)
+        assert (destination / "bundle/install").read_text() == "ok"
+    else:
+        with pytest.raises(ValueError):
+            packaging_smoke._extract_archive(archive_path, destination)
+        assert not list(destination.iterdir())
+    assert not (tmp_path / "outside").exists()
+
+
+def test_invalid_installer_archive_never_runs_wrapper(tmp_path, monkeypatch):
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", "exit 0\n")
+        bundle.writestr("BatLLM-v0.3.6-macos/../../outside", "bad")
+
+    def unexpected(*_args):
+        pytest.fail("unsafe archive reached installer")
+
+    monkeypatch.setattr(packaging_smoke, "_run_installer_script", unexpected)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=10, artifact_key="macos_zip"
+    )
+    assert errors and "invalid release archive" in errors[0]
