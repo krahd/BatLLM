@@ -218,6 +218,7 @@ def run_release_installer_smoke(
 # Check the public exact pin from the bundle rather than duplicating a version.
 _INSTALL_DEPENDENCY_PROBE = """
 import importlib.metadata as metadata
+import importlib.util
 from pathlib import Path
 import sys
 
@@ -240,11 +241,20 @@ if not Path(distribution.locate_file("")).resolve().is_relative_to(expected_pref
     raise SystemExit("Modelito distribution is not installed in the bundle environment")
 if distribution.version != pins[0]:
     raise SystemExit(f"installed Modelito {distribution.version} does not match {pins[0]}")
+expected_module = Path(distribution.locate_file("modelito/__init__.py")).resolve()
+if not expected_module.is_relative_to(expected_prefix.resolve()) or not expected_module.is_file():
+    raise SystemExit("installed Modelito package source is missing or outside the environment")
+spec = importlib.util.find_spec("modelito")
+if spec is None or spec.origin is None or Path(spec.origin).resolve() != expected_module:
+    raise SystemExit("Modelito import would not resolve to the installed package")
+import modelito
+if Path(modelito.__file__).resolve() != expected_module or not callable(getattr(modelito, "Client", None)):
+    raise SystemExit("installed Modelito import or Client API is invalid")
 """
 
 
 def _verify_installed_dependencies(stage_root: Path, python: Path, timeout_seconds: float) -> list[str]:
-    """Check installed dependency metadata without network access or launching a GUI."""
+    """Check installed dependency metadata and import without launching a GUI."""
     for args, description in (
         (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root)], "isolated Modelito pin"),
         (["-I", "-m", "pip", "check"], "installed dependency consistency"),

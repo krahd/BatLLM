@@ -343,8 +343,18 @@ def test_installer_dependency_checks_fail_closed(monkeypatch, tmp_path, failure)
         assert calls[1] == ["-I", "-m", "pip", "check"]
 
 
-@pytest.mark.parametrize("installed_version,expected_success", [("1.4.9", True), ("1.4.8", False), (None, False)])
-def test_installer_dependency_probe_in_real_isolated_venv(tmp_path, installed_version, expected_success):
+@pytest.mark.parametrize("installed_version,package_state,expected_success", [
+    ("1.4.9", "valid", True),
+    ("1.4.8", "valid", False),
+    (None, "valid", False),
+    ("1.4.9", "missing", False),
+    ("1.4.9", "broken", False),
+    ("1.4.9", "no_client", False),
+    ("1.4.9", "shadowed", False),
+])
+def test_installer_dependency_probe_in_real_isolated_venv(
+    tmp_path, installed_version, package_state, expected_success
+):
     import venv
 
     stage = tmp_path / "bundle with spaces"
@@ -354,7 +364,7 @@ def test_installer_dependency_probe_in_real_isolated_venv(tmp_path, installed_ve
     venv.EnvBuilder(with_pip=False).create(environment)
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if installed_version is not None:
-        # Supply only metadata, without network, dependency installation or model access.
+        # Supply disposable package metadata and source; no network or model access.
         site = subprocess.check_output(
             [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
             text=True,
@@ -365,8 +375,26 @@ def test_installer_dependency_probe_in_real_isolated_venv(tmp_path, installed_ve
             f"Metadata-Version: 2.1\nName: modelito\nVersion: {installed_version}\n",
             encoding="utf-8",
         )
+        if package_state != "missing":
+            package = Path(site) / "modelito"
+            package.mkdir()
+            source = {
+                "broken": "raise ImportError(\"broken fixture\")\n",
+                "no_client": "pass\n",
+            }.get(package_state, "class Client: pass\n")
+            (package / "__init__.py").write_text(source, encoding="utf-8")
+        if package_state == "shadowed":
+            foreign = tmp_path / "foreign"
+            foreign.mkdir()
+            (foreign / "modelito.py").write_text("raise RuntimeError(\"foreign import\")\n", encoding="utf-8")
+            (Path(site) / "shadow.pth").write_text(
+                f"import sys; sys.path.insert(0, {str(foreign)!r})\n", encoding="utf-8"
+            )
     result = subprocess.run(
         [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE, str(stage)],
         capture_output=True, text=True, check=False,
     )
     assert (result.returncode == 0) == expected_success, result.stderr
+    if package_state == "shadowed":
+        assert "would not resolve" in result.stderr
+        assert "foreign import" not in result.stderr
