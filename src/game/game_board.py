@@ -75,6 +75,11 @@ class GameBoard(Widget):
         Constructor. Initializes the GameBoard instance and schedules the
         render loop to update the UI at the configured frame rate.
         """
+        # Development-only process selection, like the management candidates.
+        # Read once for the board lifetime; do not persist it or affect research.
+        backend = os.environ.get("BATLLM_INFERENCE_BACKEND", "legacy")
+        if backend not in {"legacy", "modelito"}:
+            raise ValueError("BATLLM_INFERENCE_BACKEND must be 'legacy' or 'modelito'.")
         super().__init__(**kwargs)
 
         # Instance state (avoid class-level mutable defaults)
@@ -98,7 +103,7 @@ class GameBoard(Widget):
 
         # History + LLM connector
         self.history_manager = HistoryManager()
-        self.ollama_connector = OllamaConnector()
+        self.ollama_connector = OllamaConnector(typed_inference=backend == "modelito")
 
         # Keyboard handling
         self._keyboard = Window.request_keyboard(self._keyboard_closed, self, "text")
@@ -137,17 +142,26 @@ class GameBoard(Widget):
         Starts a new game by resetting game state and initializing bots.
         Notifies the history manager to start tracking the new game.
         """
+        # Prepare the next connector before changing the active game: a
+        # strict configuration or missing capability can reject construction.
+        # Copy only the explicitly selected policy, never history, client or
+        # retained diagnostics. The environment is not re-read on New Game.
+        next_connector = self.ollama_connector
+        if self.games_started > 0:
+            next_connector = OllamaConnector(
+                typed_inference=self.ollama_connector.typed_inference,
+                capture_reasoning=self.ollama_connector.capture_reasoning,
+                capture_diagnostics=self.ollama_connector.capture_diagnostics,
+            )
+
         replacing_game = self.history_manager.current_game is not None
         if replacing_game:
             self.history_manager.end_game(self)
 
         self._game_generation += 1
         reset_executor()
-        # A running request can outlive its retired executor. Every transition
-        # after the initial game gets a distinct connector so obsolete work can
-        # mutate only retired history, including normal completed-game restarts.
-        if self.games_started > 0:
-            self.ollama_connector = OllamaConnector()
+        # Obsolete work can mutate only the retired connector and history.
+        self.ollama_connector = next_connector
         self.current_turn = 0
         self.current_round = 0
         self.shuffled_bots = None

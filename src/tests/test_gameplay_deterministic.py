@@ -725,18 +725,29 @@ def test_manual_new_game_finalises_old_bots_before_replacement(monkeypatch) -> N
 
 
 def test_new_game_replaces_connector_history_generation(monkeypatch) -> None:
+    monkeypatch.delenv("BATLLM_INFERENCE_BACKEND", raising=False)
     board, _scheduled_once, _history_log = _build_board(monkeypatch)
+    assert board.ollama_connector.typed_inference is False
+    # Changing the process environment does not alter the running board.
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
     retired_connector = board.ollama_connector
     retired_connector._history_shared = [{"role": "user", "content": "old game"}]
 
     board.start_new_game()
 
     assert board.ollama_connector is not retired_connector
+    assert board.ollama_connector.typed_inference is False
     assert board.ollama_connector._history_shared == []
     retired_connector._history_shared.append(
         {"role": "assistant", "content": "late"}
     )
     assert board.ollama_connector._history_shared == []
+
+
+def test_desktop_inference_rejects_unknown_backend(monkeypatch) -> None:
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "unknown")
+    with pytest.raises(ValueError, match="BATLLM_INFERENCE_BACKEND"):
+        _build_board(monkeypatch)
 
 
 def test_active_round_rejects_new_prompt_submissions(monkeypatch) -> None:

@@ -24,10 +24,20 @@ desktop = OllamaConnector(typed_inference=True)
 research_client = ModelitoChatClient(typed_inference=True)
 ```
 
-Both flags default to false. Explicit typed selection without the candidate
-API fails rather than reverting to legacy inference. No configuration file,
-provider choice, prompt or game mode is changed by these constructors. Console
-streaming retains its established route; the candidate refuses typed streaming.
+Both flags default to false. For a development desktop launch, set
+`BATLLM_INFERENCE_BACKEND=modelito` in the process environment. The default is
+`legacy`; unknown values and an unavailable candidate API fail explicitly.
+This is independent of the management selectors, is not persisted in user
+preferences and does not enable diagnostic capture. The board retains its
+selected inference and capture policy across manual and completed-game
+restarts, with a fresh connector, client and histories. A failed replacement
+preflight does not retire the active game. Explicitly injected connectors
+retain their selected flags as well.
+
+No configuration file, provider choice, prompt or game mode is changed by
+these constructors. Console streaming retains its established route; the
+candidate refuses typed streaming. Ordinary desktop activation remains gated
+on native acceptance and a verified release.
 
 Modelito owns native protocol validation, settings, transport, completion
 metadata and one generation attempt. BatLLM owns prompt/history construction,
