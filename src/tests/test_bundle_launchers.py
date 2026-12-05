@@ -27,6 +27,9 @@ def test_bundle_launcher_requires_installed_environment(tmp_path, channel, launc
     }[channel]
     bundle = tmp_path / "bundle with spaces"
     bundle.mkdir()
+    compat = bundle / "src" / "util" / "compat.py"
+    compat.parent.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "util" / "compat.py", compat)
     wrapper = bundle / (launcher + suffix)
     wrapper.write_text(generator("0.3.6")[wrapper.name], encoding="utf-8", newline="")
     (bundle / entrypoint).write_text(
@@ -67,7 +70,12 @@ def test_bundle_launcher_requires_installed_environment(tmp_path, channel, launc
     assert not marker.exists()
 
     environment = bundle / ".venv_BatLLM"
-    venv.EnvBuilder(with_pip=False).create(environment)
+    venv.EnvBuilder(with_pip=False, system_site_packages=True).create(environment)
+    shared = launch()
+    assert shared.returncode == 1, shared.stderr
+    assert "requires its isolated bundle environment" in shared.stderr
+    assert not marker.exists()
+    venv.EnvBuilder(with_pip=False, system_site_packages=False).create(environment)
     # A broken ambient PYTHONHOME must not override the bundled interpreter.
     env["PYTHONHOME"] = str(tmp_path / "unusable Python home")
     installed = launch()
