@@ -228,6 +228,8 @@ def test_desktop_route_preserves_separate_port_and_endpoint_prefix(
     "http://127.0.0.1/local-models#private",
     "http://127.0.0.1:0/local-models",
     "http://127.0.0.1:1/local-models",
+    "http://127.0.0.1:/local-models",
+    "http://127.0.0.1/local-\nmodels",
 ])
 def test_research_endpoint_validation_sees_original_components(
     typed_candidate, wire_server, host,
@@ -262,6 +264,37 @@ def test_typed_endpoint_never_discards_significant_components(
         client.chat(model="test", messages=[{"role": "user", "content": "M"}])
     assert "private" not in str(error.value)
     assert requests == []
+
+
+@pytest.mark.parametrize("raw_url", [
+    "http://127.0.0.1:/proxy",
+    "http://127.0.0.1/pro\nxy",
+])
+def test_desktop_rejects_original_endpoint_rejected_by_modelito(
+    typed_candidate, wire_server, raw_url,
+):
+    port, requests, behaviour = wire_server
+    behaviour["body"] = _completed("M")
+    direct = modelito.Client(provider=modelito.OllamaProvider(
+        host=raw_url, port=port, model="test"))
+    with pytest.raises(ValueError, match="endpoint"):
+        direct.chat([modelito.Message(role="user", content="act")],
+                    options=modelito.ChatOptions())
+    _desktop_config(port)
+    config.set_temporary("llm", "url", raw_url)
+    connector = OllamaConnector(typed_inference=True)
+    with pytest.raises(LLMRequestError, match="endpoint"):
+        connector.send_prompt_to_llm_sync(1, user_text="act", game_state={})
+    assert requests == []
+
+
+def test_typed_ipv6_and_proxy_prefix_preserve_separate_port(typed_candidate, monkeypatch):
+    captured = {}
+    monkeypatch.setattr("llm.chat.OllamaProvider", lambda **kwargs: captured.update(kwargs))
+    client = Client("http://[::1]/proxy/", port=11434, typed_inference=True)
+    client._prepare("test", [], None)
+    assert captured["host"] == "http://[::1]/proxy"
+    assert captured["port"] == 11434
 
 
 def test_typed_streaming_is_explicitly_deferred(typed_candidate, wire_server):
