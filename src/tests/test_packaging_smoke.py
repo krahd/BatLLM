@@ -229,8 +229,12 @@ def test_installer_smoke_checks_created_python(monkeypatch, tmp_path, returncode
 
     def check_python(command, cwd, **_kwargs):
         assert Path(command[0]).is_relative_to(cwd / ".venv_BatLLM")
-        assert command[1:] == ["src/util/compat.py"]
-        return returncode, "", "Detected Python 3.15.2." if returncode else ""
+        assert "bundle with spaces" in str(cwd)
+        if command[1:] == ["-I", "src/util/compat.py"]:
+            return returncode, "", "Detected Python 3.15.2." if returncode else ""
+        assert not returncode
+        assert command[1:3] == ["-I", "-c"] or command[1:] == ["-I", "-m", "pip", "check"]
+        return 0, "", ""
 
     monkeypatch.setattr(packaging_smoke, "_run_installer_script", installed)
     monkeypatch.setattr(packaging_smoke, "run_command", check_python)
@@ -311,3 +315,58 @@ def test_homebrew_smoke_only_cleans_its_own_install(monkeypatch, tmp_path, insta
         assert any("inspect temporary tap" in error for error in errors)
     else:
         assert calls[-2:] == [["uninstall", qualified], ["untap", tap]]
+
+@pytest.mark.parametrize("failure", ["pin", "pip", "timeout", None])
+def test_installer_dependency_checks_fail_closed(monkeypatch, tmp_path, failure):
+    calls = []
+    python = tmp_path / "python"
+
+    def check(command, cwd, timeout):
+        assert cwd == tmp_path and timeout == 10
+        assert command[0] == str(python)
+        calls.append(command[1:])
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(command, timeout)
+        if failure == "pin" and command[2] == "-c":
+            return 1, "", "wrong Modelito"
+        if failure == "pip" and command[2] == "-m":
+            return 1, "broken dependency", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(packaging_smoke, "run_command", check)
+    errors = packaging_smoke._verify_installed_dependencies(tmp_path, python, 10)
+    assert bool(errors) == (failure is not None)
+    assert calls[0][:2] == ["-I", "-c"]
+    if failure in {"pin", "timeout"}:
+        assert len(calls) == 1
+    else:
+        assert calls[1] == ["-I", "-m", "pip", "check"]
+
+
+@pytest.mark.parametrize("installed_version,expected_success", [("1.4.9", True), ("1.4.8", False), (None, False)])
+def test_installer_dependency_probe_in_real_isolated_venv(tmp_path, installed_version, expected_success):
+    import venv
+
+    stage = tmp_path / "bundle with spaces"
+    stage.mkdir()
+    (stage / "requirements.txt").write_text("modelito==1.4.9\n", encoding="utf-8")
+    environment = stage / ".venv_BatLLM"
+    venv.EnvBuilder(with_pip=False).create(environment)
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if installed_version is not None:
+        # Supply only metadata, without network, dependency installation or model access.
+        site = subprocess.check_output(
+            [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
+        info = Path(site) / f"modelito-{installed_version}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: modelito\nVersion: {installed_version}\n",
+            encoding="utf-8",
+        )
+    result = subprocess.run(
+        [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE, str(stage)],
+        capture_output=True, text=True, check=False,
+    )
+    assert (result.returncode == 0) == expected_success, result.stderr
