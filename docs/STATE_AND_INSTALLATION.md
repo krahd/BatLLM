@@ -16,7 +16,7 @@ The directory is created on save. Loading does not create a file. Values are loa
 
 Homebrew wrappers already set the macOS `BATLLM_HOME` default. Release-bundle launchers need no environment override to save preferences outside the extracted bundle.
 
-Newly generated platform-bundle launchers require the bundle's `.venv_BatLLM` interpreter and ignore ambient Python environment variables. If the environment is absent, run the corresponding included installer; launchers do not fall back to system Python. Source-checkout and Homebrew invocation are unchanged. This does not remove the existing Python prerequisite or establish native first-run acceptance.
+Newly generated platform-bundle launchers require the bundle's `.venv_BatLLM` interpreter and ignore ambient Python environment variables. If the environment is absent, run the corresponding included installer; launchers do not fall back to system Python. Source-checkout and Homebrew invocation are unchanged. Installers invoke Python in isolated mode during discovery, environment creation and pip invocation. Both launchers and installers verify the intended virtual-environment prefix and refuse system-site-enabled environments before application startup or dependency installation. This does not remove the existing Python prerequisite or establish native first-run acceptance.
 
 ## Temporary settings
 
