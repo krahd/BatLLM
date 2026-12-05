@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-05 01:54
+Last updated: 2026-12-05 02:54
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-Homebrew install-smoke candidate now refuses an existing BatLLM installation or temporary tap rather than removing it, and scopes cleanup to the successful temporary installation. A failed installation preserves uncertain state for inspection. This is a safety repair for the opt-in native packaging gate, not install-level acceptance; exact-head CI pending.
+Homebrew install-smoke safety repair #88 merged at `b906fef540c8ed668bbd365af55e7c104f789ae5`; all 19 PR checks passed and all three changed blobs match. It refuses existing installations/taps and preserves uncertain partial installs. The release-installer smoke candidate now stages under a path containing spaces, checks the isolated interpreter, verifies the installed exact bundled Modelito pin and virtual-environment isolation, and runs offline `pip check`. Exact-head CI and native install/GUI acceptance remain pending.
 
 The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Typed inference, downloads and inventory/readiness are integrated as explicit candidates; the paired local lifecycle candidate is now implemented and tested. Defaults and release pins remain on published 1.4.9. Native acceptance, public release activation and actual legacy removal remain open, including default A4. See the [inference contract](docs/MODELITO_TYPED_CANDIDATE.md), [lifecycle contract](docs/MODELITO_LIFECYCLE_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
@@ -226,4 +226,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-05 01:54
+Last updated: 2026-12-05 02:54
