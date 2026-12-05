@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-from tarfile import TarFile, open as tar_open
-from zipfile import ZipFile
+from pathlib import Path, PureWindowsPath
+from tarfile import TarError, TarFile, open as tar_open
+from zipfile import BadZipFile, ZipFile
 
 
 def read_version(root: Path) -> str:
@@ -104,16 +106,67 @@ def installer_script_name_for_artifact(filename: str) -> str:
     return ""
 
 
+def _archive_target(destination: Path, name: str, root_name: str) -> Path:
+    """Require a literal member of the expected bundle, not an OS path alias."""
+    parts = name.removesuffix("/").split("/")
+    if parts[0] != root_name or any(
+        not part or part in {".", ".."} or part.endswith((" ", "."))
+        or any(char in part for char in '\\:<>\"|?*\x00')
+        or PureWindowsPath(part).is_reserved()
+        for part in parts
+    ):
+        raise ValueError(f"unsafe archive member: {name!r}")
+    return destination.joinpath(*parts)
+
+
 def _extract_archive(artifact_path: Path, destination: Path) -> None:
+    """Extract only ordinary bundle files into a fresh private staging directory."""
     name = artifact_path.name
+    root_name = name.removesuffix(".zip").removesuffix(".tar.gz")
+    seen: set[str] = set()
+
+    def target(member_name: str) -> Path:
+        path = _archive_target(destination, member_name, root_name)
+        key = path.relative_to(destination).as_posix().casefold()
+        if key in seen:
+            raise ValueError(f"duplicate archive member: {member_name!r}")
+        seen.add(key)
+        return path
+
     if name.endswith(".zip"):
         with ZipFile(artifact_path, "r") as archive:
-            archive.extractall(destination)
+            zip_entries = []
+            for member in archive.infolist():
+                kind = stat.S_IFMT(member.external_attr >> 16)
+                if kind not in (0, stat.S_IFDIR if member.is_dir() else stat.S_IFREG):
+                    raise ValueError(f"unsupported archive member: {member.filename!r}")
+                zip_entries.append((member, target(member.orig_filename)))
+            for zip_member, path in zip_entries:
+                if zip_member.is_dir():
+                    path.mkdir(parents=True, exist_ok=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(zip_member) as source, path.open("xb") as output:
+                        shutil.copyfileobj(source, output)
         return
     if name.endswith(".tar.gz"):
         with tar_open(artifact_path, "r:gz") as archive:
             assert isinstance(archive, TarFile)
-            archive.extractall(destination)
+            tar_entries = []
+            for tar_member in archive.getmembers():
+                if not (tar_member.isdir() or tar_member.isreg()):
+                    raise ValueError(f"unsupported archive member: {tar_member.name!r}")
+                tar_entries.append((tar_member, target(tar_member.name)))
+            for tar_member, path in tar_entries:
+                if tar_member.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    source = archive.extractfile(tar_member)
+                    if source is None:
+                        raise ValueError(f"missing archive member data: {tar_member.name!r}")
+                    with source, path.open("xb") as output:
+                        shutil.copyfileobj(source, output)
         return
     raise ValueError(f"Unsupported archive type: {artifact_path}")
 
@@ -160,7 +213,10 @@ def run_release_installer_smoke(
     with tempfile.TemporaryDirectory(prefix="batllm-installer-smoke-") as tmp_raw:
         tmp = Path(tmp_raw) / "bundle with spaces"
         tmp.mkdir()
-        _extract_archive(artifact_path, tmp)
+        try:
+            _extract_archive(artifact_path, tmp)
+        except (OSError, ValueError, TarError, BadZipFile) as exc:
+            return [f"installer smoke failed: invalid release archive: {exc}"]
         stage_root = tmp / artifact_path.name.removesuffix(".zip").removesuffix(".tar.gz")
         if not stage_root.exists():
             return [f"installer smoke failed: extracted stage not found: {stage_root}"]
