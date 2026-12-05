@@ -254,3 +254,60 @@ def test_installer_python_probe_uses_launcher_version_bounds(version, returncode
     assert result.returncode == returncode
     if returncode:
         assert "requires Python 3.10 through 3.12" in result.stderr
+
+
+@pytest.mark.parametrize("existing", ["batllm", "other/tap/batllm", "unknown", "tap"])
+def test_homebrew_smoke_preserves_existing_state(monkeypatch, tmp_path, existing):
+    formula = tmp_path / "batllm.rb"
+    formula.write_text("formula")
+    calls = []
+
+    def fake(command, **_kwargs):
+        args = command[1:]
+        calls.append(args)
+        if args == ["--repository"]:
+            return 0, str(tmp_path), ""
+        if args == ["list", "--formula", "--full-name"]:
+            if existing == "unknown":
+                return 1, "", "inspection failed"
+            return 0, existing if existing != "tap" else "", ""
+        if args == ["tap"]:
+            return 0, f"local/batllm-smoke-{os.getpid()}", ""
+        pytest.fail(f"Unexpected mutation: {args}")
+
+    monkeypatch.setattr(packaging_smoke, "run_command", fake)
+    assert packaging_smoke.run_homebrew_install_smoke(
+        tmp_path, formula_path=formula, install_timeout_seconds=10
+    )
+    assert all(args[0] in {"--repository", "list", "tap"} for args in calls)
+
+
+@pytest.mark.parametrize("install_code,test_code", [(0, 0), (0, 1), (1, 0)])
+def test_homebrew_smoke_only_cleans_its_own_install(monkeypatch, tmp_path, install_code, test_code):
+    formula = tmp_path / "batllm.rb"
+    formula.write_text("formula")
+    calls = []
+    tap = f"local/batllm-smoke-{os.getpid()}"
+    qualified = f"{tap}/batllm"
+
+    def fake(command, **_kwargs):
+        args = command[1:]
+        calls.append(args)
+        if args == ["--repository"]:
+            return 0, str(tmp_path), ""
+        if args == ["install", qualified]:
+            return install_code, "", ""
+        if args == ["test", qualified]:
+            return test_code, "", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(packaging_smoke, "run_command", fake)
+    errors = packaging_smoke.run_homebrew_install_smoke(
+        tmp_path, formula_path=formula, install_timeout_seconds=10
+    )
+    assert bool(errors) == bool(install_code or test_code)
+    if install_code:
+        assert not any(args[0] in {"uninstall", "untap"} for args in calls)
+        assert any("inspect temporary tap" in error for error in errors)
+    else:
+        assert calls[-2:] == [["uninstall", qualified], ["untap", tap]]
