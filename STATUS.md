@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-05 04:14
+Last updated: 2026-12-05 09:32
 
 ## Project and release phase
 
@@ -60,7 +60,7 @@ ordinary dependency pins and session schemas are unchanged. Desktop cloud
 selection, live acceptance and exact-head candidate CI remain pending. See
 [hosted candidate](docs/MODELITO_HOSTED_CANDIDATE.md).
 
-Development-only candidate CI targets Modelito `aea074dbefefaaa9d16ede78f03715b067ab265e` (PR #63), including the strict executable-discovery repair and upstream isolated package verifier. The new consumer candidate builds the wheel from the sdist, installs it over the published baseline, checks dependency consistency and runs the upstream exact-source verifier with the isolated installed interpreter before the existing capability and non-live checks. Exact-head cross-platform CI is pending; public pins and platform activation gates are unchanged.
+Development-only candidate CI targets Modelito `aea074dbefefaaa9d16ede78f03715b067ab265e` (PR #63), including the strict executable-discovery repair and upstream isolated package verifier. The new consumer candidate builds the wheel from the sdist, installs it over the published baseline, checks dependency consistency and runs the upstream exact-source verifier with the isolated installed interpreter before the existing capability and non-live checks. PR #90 merged at `a18d583b23bd1067c55d92232a2ec6344d478758`; all 19 PR checks and 18 subsequent main-push jobs passed. The installer-smoke follow-up requires the actual installed Modelito import and callable Client, rejecting missing source, import errors and shadowed modules even when distribution metadata matches. Exact-head follow-up CI is pending; public pins and platform activation gates are unchanged.
 
 ## Current capabilities
 
@@ -226,4 +226,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-05 04:14
+Last updated: 2026-12-05 09:32
