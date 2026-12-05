@@ -71,7 +71,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      MODELITO_CANDIDATE_REF: 94f1003aae781ae47e2168dd27811df24e63b336
+      MODELITO_CANDIDATE_REF: aea074dbefefaaa9d16ede78f03715b067ab265e
       BATLLM_RUN_OLLAMA_SMOKE: "0"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
@@ -93,12 +93,19 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
-      - name: Install candidate over the published baseline
+      - name: Build exact candidate sdist and wheel
+        run: |
+          test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
+          python -m pip install build
+          python -m build --outdir _modelito_candidate/dist _modelito_candidate
+      - name: Install candidate wheel over the published baseline
         run: |
           python -m venv .venv_BatLLM
           "$VENV_PYTHON" -m pip install --upgrade pip
           "$VENV_PYTHON" -m pip install -r requirements.txt
-          "$VENV_PYTHON" -m pip install --no-deps --force-reinstall ./_modelito_candidate
+          "$VENV_PYTHON" -m pip install --no-deps --force-reinstall _modelito_candidate/dist/*.whl
+          "$VENV_PYTHON" -I -m pip check
+          "$VENV_PYTHON" -I _modelito_candidate/scripts/check_built_package.py
       - name: Require the intended candidate capability
         run: |
           test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
