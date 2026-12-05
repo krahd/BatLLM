@@ -246,8 +246,31 @@ def run_homebrew_install_smoke(
     tap_formula_dir = tap_repo / "Formula"
     tap_formula_path = tap_formula_dir / "batllm.rb"
 
-    _brew_command(["untap", tap_name])
+    # Never remove an existing installation or tap to manufacture a clean test.
+    for args, description in (
+        (["list", "--formula", "--full-name"], "installed formulae"),
+        (["tap"], "existing taps"),
+    ):
+        try:
+            code, out, err = _brew_command(args)
+        except OSError as exc:
+            return [f"homebrew install smoke failed: cannot inspect {description}: {exc}"]
+        if code != 0:
+            return [f"homebrew install smoke failed: cannot inspect {description}: {err.strip()}"]
+        names = out.splitlines()
+        if args[0] == "list" and any(
+            name.strip().rsplit("/", 1)[-1] == "batllm" for name in names
+        ):
+            return ["homebrew install smoke requires a clean host: BatLLM is already installed"]
+        if args[0] == "tap" and tap_name in (name.strip() for name in names):
+            return ["homebrew install smoke requires an unused temporary tap"]
+    if tap_repo.exists() or tap_repo.is_symlink():
+        return ["homebrew install smoke requires an unused temporary tap directory"]
 
+    created_tap = False
+    installed = False
+    install_attempted = False
+    formula = f"{tap_name}/batllm"
     try:
         code, out, err = _brew_command(["tap-new", "--no-git", tap_name])
         if code != 0:
@@ -258,14 +281,14 @@ def run_homebrew_install_smoke(
                 errors.append(err.strip())
             return errors
 
+        created_tap = True
         tap_formula_dir.mkdir(parents=True, exist_ok=True)
         tap_formula_path.write_text(formula_path.read_text(encoding="utf-8"), encoding="utf-8")
 
-        _brew_command(["uninstall", "--force", "batllm"])
-
+        install_attempted = True
         try:
             code, out, err = _brew_command(
-                ["install", f"{tap_name}/batllm"],
+                ["install", formula],
                 timeout=install_timeout_seconds,
             )
         except subprocess.TimeoutExpired:
@@ -281,7 +304,8 @@ def run_homebrew_install_smoke(
                 errors.append(err.strip())
             return errors
 
-        code, out, err = _brew_command(["test", "batllm"])
+        installed = True
+        code, out, err = _brew_command(["test", formula])
         if code != 0:
             errors.append("homebrew install smoke failed: brew test batllm returned non-zero")
             if out.strip():
@@ -289,14 +313,26 @@ def run_homebrew_install_smoke(
             if err.strip():
                 errors.append(err.strip())
             return errors
-    except FileNotFoundError:
-        return ["homebrew install smoke failed: brew command not found on PATH"]
+    except OSError as exc:
+        errors.append(f"homebrew install smoke failed: {exc}")
     finally:
-        try:
-            _brew_command(["uninstall", "--force", "batllm"])
-            _brew_command(["untap", tap_name])
-        except FileNotFoundError:
-            pass
+        if created_tap:
+            try:
+                if installed:
+                    code, _, err = _brew_command(["uninstall", formula])
+                    if code != 0:
+                        errors.append(f"homebrew smoke cleanup failed: {err.strip()}")
+                    else:
+                        installed = False
+                        install_attempted = False
+                if not install_attempted:
+                    code, _, err = _brew_command(["untap", tap_name])
+                    if code != 0:
+                        errors.append(f"homebrew smoke tap cleanup failed: {err.strip()}")
+                else:
+                    errors.append(f"homebrew smoke: inspect temporary tap {tap_name} before cleanup")
+            except OSError as exc:
+                errors.append(f"homebrew smoke cleanup failed: {exc}")
 
     return errors
 

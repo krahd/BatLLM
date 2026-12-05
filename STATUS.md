@@ -1,12 +1,14 @@
 # BatLLM status
 
-Last updated: 2026-12-04 22:27
+Last updated: 2026-12-05 01:54
 
 ## Project and release phase
 
 BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. Runtime and Homebrew requirements pin published Modelito 1.4.9; the non-live suite passes against it. Native UI and download-deadline findings keep stable 1.0 gates unsigned.
 
 ## Active consolidation plan
+
+Homebrew install-smoke candidate now refuses an existing BatLLM installation or temporary tap rather than removing it, and scopes cleanup to the successful temporary installation. A failed installation preserves uncertain state for inspection. This is a safety repair for the opt-in native packaging gate, not install-level acceptance; exact-head CI pending.
 
 The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Typed inference, downloads and inventory/readiness are integrated as explicit candidates; the paired local lifecycle candidate is now implemented and tested. Defaults and release pins remain on published 1.4.9. Native acceptance, public release activation and actual legacy removal remain open, including default A4. See the [inference contract](docs/MODELITO_TYPED_CANDIDATE.md), [lifecycle contract](docs/MODELITO_LIFECYCLE_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
@@ -224,4 +226,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-04 22:27
+Last updated: 2026-12-05 01:54
