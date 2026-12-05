@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-05 08:41
+Last updated: 2026-12-05 12:44
 
 ## Project and release phase
 
@@ -211,6 +211,9 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 
 ## Known limitations and pending work
 
+- The [5 December consolidation audit](https://github.com/krahd/modelito/blob/main/docs/audits/CONSOLIDATION-2026-12-05.md) independently reproduced two candidate consumer preflight defects: the configurator coerces invalid saved ports before download validation (F2), and typed inference removes invalid URL components before upstream validation (F3). The upstream native stream/pull completion contract also needs HTTP-framing repair (F1). These remain open; the synchronous typed inference path rejects the framing fixtures. Actual candidate activation must also preserve typed selection across New Game.
+- The same audit found an inherited install-smoke cleanup defect (F4): a shell timeout can leave its descendant running after staging is removed. A Linux synthetic archive reproduced it at the plan baseline, main and PR #94; all fixture children were reaped. It is separate from PR #94's interpreter repair and requires bounded process-tree cleanup before relying on the install-level timeout gate.
+- Independent Linux/Python 3.12 audit baselines at `edcf9ac7…` passed **744/4 plus four core** with exact Modelito `aea074db…` and **480/268 plus four core** with actual published 1.4.9 (passed/skipped). PR #94 head `8727f018…` passed **60/2** focused launcher/packaging tests and all **19** remote checks. These results do not replace native first-run acceptance or repair F1–F4.
 - **Homebrew channel not yet published:** `krahd/homebrew-tap` contains no `batllm` formula and the newest repository tag is `v0.3.0`, so the README's `brew install` command cannot succeed until a `v0.3.6` tag is pushed and the publishing workflow runs. The job is restricted to `krahd/BatLLM`, now renders the formula on an Apple Silicon macOS runner, and the generator rejects wheels for other platforms or Python versions. The CI Homebrew dry-run uses the same runner and Python 3.12. On 10 November 2026 the generator rendered a syntactically valid 31-resource formula from the worktree on Apple Silicon macOS; no Homebrew install was run against it, and the workflow itself, the shared token's provider-side scope and its rotation remain unvalidated.
 
 - **A1/A2 repaired:** bundle installers select/check Python 3.10–3.12 and smoke checks validate the installed interpreter; the analyser uses a single custom file-list layout so native row selection works. Windows/Linux native installer acceptance remains unrun.
@@ -221,9 +224,9 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - The non-augmented system-instruction files are empty, so non-augmented games send no command grammar to the model. Whether this is intended remains to confirm.
 - Saved v2 sessions do not preserve context/augmentation modes per round or authenticate per-request model identity. v2 analysis is weaker than the v3 research contract; neither authenticates a serving binary or model weights.
 - Ownership receipts identify BatLLM-launched processes, not per-client model ownership within a shared server. Explicit model deletion/download controls still affect real shared resources.
-- Candidate lifecycle is limited to checked HTTP loopback origins and supported private-state permissions. Windows ACL capability, native child launch/cleanup, installation extraction and remaining consumer parity are pending. Established-service shutdown remains deliberately unavailable where exclusive authority cannot be established.
+- Candidate lifecycle is limited to checked HTTP loopback origins and supported private-state permissions. Internal Windows ACL/state/process components and disposable-child tests exist upstream, but public Windows lifecycle activation, actual native Ollama/application acceptance and remaining consumer parity are pending. Established-service shutdown remains deliberately unavailable where exclusive authority cannot be established.
 - Console cancellation retires UI output immediately and closes its iterator when a fragment or configured read deadline returns; it does not abort a blocked provider read instantly.
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-05 08:41
+Last updated: 2026-12-05 12:44
