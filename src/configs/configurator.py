@@ -177,10 +177,18 @@ class OllamaClient:
     def _u(self, path):
         return ollama_service.endpoint_url(self.base_url, self.port, path)
 
-    def readiness_target(self):
+    def _candidate_endpoint_values(self):
+        # The legacy editor normalises loaded preferences for display and SDK
+        # compatibility. A strict operation must validate the original pair
+        # unless the client endpoint has actually been changed.
         current = (self.base_url, self.port)
-        raw = self._runtime_endpoint if current == self._runtime_endpoint_source else current
-        return ollama_service.candidate_readiness_endpoint(*raw)
+        source = self._runtime_endpoint_source
+        unchanged = all(type(value) is type(saved) and value == saved
+                        for value, saved in zip(current, source))
+        return self._runtime_endpoint if unchanged else current
+
+    def readiness_target(self):
+        return ollama_service.candidate_readiness_endpoint(*self._candidate_endpoint_values())
 
     def list_local_models(self, *, backend=None, endpoint=None, timeout=5.0,
                           cancellation=None, runtime_factory=None):
@@ -212,8 +220,7 @@ class OllamaClient:
             return {"ok": True}
         selected = ollama_service.lifecycle_backend(backend)
         if selected == "modelito":
-            current = (self.base_url, self.port)
-            raw = self._runtime_endpoint if current == self._runtime_endpoint_source else current
+            raw = self._candidate_endpoint_values()
             target = ollama_service.lifecycle_target(llm={}, url=raw[0], port=raw[1], backend=selected)
             result = ollama_service.stop_candidate_service(
                 target, cancellation=cancellation, runtime_factory=runtime_factory)
@@ -228,16 +235,20 @@ class OllamaClient:
 
     def pull_model(self, name, stream_callback=None, *, backend=None, cancellation=None,
                    timeout=600.0, runtime_factory=None):
+        selected = ollama_service.download_backend(backend)
+        target = (self._candidate_endpoint_values() if selected == "modelito"
+                  else (self.base_url, self.port))
         return self._pull_model_at_endpoint(
-            self.base_url, self.port, name, stream_callback=stream_callback,
-            backend=backend, cancellation=cancellation, timeout=timeout,
+            *target, name, stream_callback=stream_callback,
+            backend=selected, cancellation=cancellation, timeout=timeout,
             runtime_factory=runtime_factory,
         )
 
     def prepare_download(self):
+        target = self._candidate_endpoint_values()
         return PreparedDownload(
-            ollama_service.candidate_download_endpoint(self.base_url, self.port),
-            partial(OllamaClient._pull_model_at_endpoint, self.base_url, self.port),
+            ollama_service.candidate_download_endpoint(*target),
+            partial(OllamaClient._pull_model_at_endpoint, *target),
         )
 
     @staticmethod

@@ -10,6 +10,7 @@ from importlib import import_module
 from types import MethodType, SimpleNamespace
 
 import pytest
+import yaml
 
 from configs.app_config import config
 from llm import downloads, service
@@ -225,6 +226,52 @@ def test_candidate_confirmation_rejects_unsupported_url_components(candidate, ed
             panel.pull()
             assert errors and "private" not in errors[0][1]
         assert peer.requests == []
+
+
+@pytest.mark.parametrize("invalid_port", ["fractional", False, 0, "11434"])
+def test_editor_loaded_invalid_port_rejected_before_confirmation(
+    candidate, editor, monkeypatch, tmp_path, invalid_port,
+):
+    """Exercise real config loading and both standalone download entry points."""
+    errors = []
+    _clock_now(monkeypatch, editor)
+    monkeypatch.setattr(editor, "info_popup", lambda *args: errors.append(args))
+    monkeypatch.setattr(editor, "show_confirmation_dialog",
+                        lambda *args, **kwargs: pytest.fail("invalid target confirmed"))
+    monkeypatch.setattr(editor, "threading", SimpleNamespace(
+        Thread=lambda **kwargs: pytest.fail("worker scheduled before preflight")))
+
+    def panel_stub():
+        return SimpleNamespace(load_from_config=lambda cfg: None)
+
+    with _wire() as peer:
+        raw_port = peer.port + 0.5 if invalid_port == "fractional" else invalid_port
+        path = tmp_path / "invalid-config.yaml"
+        path.write_text(yaml.safe_dump({"llm": {"url": peer.url, "port": raw_port}}),
+                        encoding="utf-8")
+        before = path.read_bytes()
+        app = SimpleNamespace(
+            cfg_path=SimpleNamespace(text=str(path)), llm_panel=panel_stub(),
+            raw_panel=panel_stub(), other_panel=panel_stub(),
+            snap_panel=SimpleNamespace(refresh=lambda: None),
+            status=SimpleNamespace(text=""),
+        )
+        for name in ("_ensure_config_file", "_read_cfg", "_mgr",
+                     "_update_ollama_from_cfg", "load_config"):
+            setattr(app, name, MethodType(getattr(editor.BatLLMConfigApp, name), app))
+        app.load_config()
+        assert app.status.text.startswith("Loaded ")
+        with pytest.raises(ValueError):
+            app.ollama.readiness_target()
+        panel = _panel(editor, peer)
+        panel.pull_fn = MethodType(editor.BatLLMConfigApp._pull_model, app)
+        panel.prepare_download_fn = MethodType(editor.BatLLMConfigApp._prepare_download, app)
+        panel.pull()
+        assert len(errors) == 1 and "port" in errors[0][1].lower()
+        with pytest.raises(ValueError):
+            app.ollama.pull_model("tiny", backend="modelito")
+        assert peer.requests == []
+        assert path.read_bytes() == before
 
 
 def test_candidate_preserves_valid_url_prefix_and_separate_port(candidate):

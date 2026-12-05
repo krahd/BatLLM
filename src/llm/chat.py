@@ -51,7 +51,7 @@ class Client:
                 raise ValueError("A separate endpoint port requires typed inference")
             if type(port) is not int or not 1 <= port <= 65535:
                 raise ValueError("Typed inference endpoint port must be an integer from 1 to 65535")
-        self.host = host.rstrip("/")
+        self.host = host if typed_inference else host.rstrip("/")
         self._port = port
         self.timeout = (
             120.0 if timeout is None else timeout if typed_inference else float(timeout)
@@ -175,6 +175,12 @@ class Client:
             timeout = float(settings.pop("timeout", self.timeout))
             if not math.isfinite(timeout) or timeout <= 0:
                 raise ValueError("Request timeout must be finite and positive")
+        if self.typed_inference and (
+            not isinstance(self.host, str) or not self.host
+            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in self.host)
+        ):
+            # urlsplit may silently strip whitespace and leading controls.
+            raise ValueError("Invalid typed inference endpoint")
         parsed = urlsplit(self.host if "://" in self.host else f"http://{self.host}")
         if self.typed_inference:
             if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -186,6 +192,8 @@ class Client:
                 raise ValueError(
                     "Typed inference endpoint cannot contain credentials, query or fragment"
                 )
+            if parsed.netloc.endswith(":"):
+                raise ValueError("Typed inference endpoint port cannot be empty")
             if parsed.port is not None and parsed.port <= 0:
                 raise ValueError("Typed inference endpoint port must be positive")
             if self._port is not None and parsed.port not in (None, self._port):
