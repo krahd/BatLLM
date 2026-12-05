@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path, PureWindowsPath
 from tarfile import TarError, TarFile, open as tar_open
 from zipfile import BadZipFile, ZipFile
@@ -171,20 +173,72 @@ def _extract_archive(artifact_path: Path, destination: Path) -> None:
     raise ValueError(f"Unsupported archive type: {artifact_path}")
 
 
-def _run_installer_script(stage_root: Path, script_name: str, timeout_seconds: float) -> tuple[int, str, str]:
+class InstallerCleanupUnverified(RuntimeError):
+    """The installer may still have descendants; staging must be preserved."""
+
+
+def _require_group_exit(group: int, deadline: float) -> None:
+    """Verify absence of the owned POSIX group; uncertainty is not success."""
+    while True:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return
+        except OSError as exc:
+            raise InstallerCleanupUnverified("cannot inspect installer group") from exc
+        if time.monotonic() >= deadline:
+            raise InstallerCleanupUnverified("installer process group still present")
+        time.sleep(0.05)
+
+
+def _stop_installer(proc: subprocess.Popen) -> None:
+    """Bound timeout cleanup without relying on inherited output-pipe EOF."""
+    deadline = time.monotonic() + 3.0
+    try:
+        if os.name == "nt":
+            proc.kill()
+        else:
+            # Popen.wait timed out without reaping this session leader.
+            # Signal only the newly created, test-owned process group.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InstallerCleanupUnverified("cannot confirm installer termination") from exc
     if os.name == "nt":
-        command = ["cmd.exe", "/c", script_name]
-    else:
-        command = ["bash", script_name]
-    proc = subprocess.run(
-        command,
-        cwd=stage_root,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=timeout_seconds,
-    )
-    return proc.returncode, proc.stdout or "", proc.stderr or ""
+        # Killing cmd.exe is not evidence of descendant termination.
+        raise InstallerCleanupUnverified("Windows installer descendant cleanup unverified")
+    _require_group_exit(proc.pid, deadline)
+
+
+def _run_installer_script(stage_root: Path, script_name: str, timeout_seconds: float) -> tuple[int, str, str]:
+    command = ["cmd.exe", "/c", script_name] if os.name == "nt" else ["bash", script_name]
+    # File-backed output avoids an unbounded communicate() after a child
+    # inherits an output pipe. POSIX bundles run in their own session.
+    with tempfile.TemporaryFile(mode="w+t", errors="replace") as stdout, \
+            tempfile.TemporaryFile(mode="w+t", errors="replace") as stderr:
+        proc = subprocess.Popen(
+            command, cwd=stage_root, stdout=stdout, stderr=stderr,
+            start_new_session=os.name != "nt",
+        )
+        try:
+            proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            _stop_installer(proc)
+            raise
+        except BaseException as exc:
+            # Interrupted waits may have reaped the leader. Do not signal an
+            # ambiguous group identity; preserve staging and report failure.
+            raise InstallerCleanupUnverified("installer wait interrupted") from exc
+        if os.name != "nt":
+            # Even a successful shell exit is insufficient if descendants
+            # remain. Do not signal a group after its leader has been reaped.
+            _require_group_exit(proc.pid, time.monotonic() + 3.0)
+        stdout.seek(0)
+        stderr.seek(0)
+        return proc.returncode, stdout.read(), stderr.read()
 
 
 def run_release_installer_smoke(
@@ -210,8 +264,10 @@ def run_release_installer_smoke(
     if not script_name:
         return [f"no installer script mapping for artifact: {artifact_path.name}"]
 
-    with tempfile.TemporaryDirectory(prefix="batllm-installer-smoke-") as tmp_raw:
-        tmp = Path(tmp_raw) / "bundle with spaces"
+    tmp_raw = Path(tempfile.mkdtemp(prefix="batllm-installer-smoke-"))
+    retain_stage = False
+    try:
+        tmp = tmp_raw / "bundle with spaces"
         tmp.mkdir()
         try:
             _extract_archive(artifact_path, tmp)
@@ -230,6 +286,9 @@ def run_release_installer_smoke(
 
         try:
             code, out, err = _run_installer_script(stage_root, script_name, timeout_seconds)
+        except InstallerCleanupUnverified as exc:
+            retain_stage = True
+            return [f"installer smoke failed: {exc}; retained staging: {tmp_raw}"]
         except subprocess.TimeoutExpired:
             return [
                 f"installer smoke failed: installer timed out after {timeout_seconds:.0f}s",
@@ -266,6 +325,10 @@ def run_release_installer_smoke(
                     errors.extend(value.strip() for value in (out, err) if value.strip())
             if not errors:
                 errors.extend(_verify_installed_dependencies(stage_root, expected_python, timeout_seconds))
+
+    finally:
+        if not retain_stage:
+            shutil.rmtree(tmp_raw)
 
     return errors
 

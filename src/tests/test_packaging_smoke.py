@@ -487,3 +487,73 @@ def test_invalid_installer_archive_never_runs_wrapper(tmp_path, monkeypatch):
         tmp_path, timeout_seconds=10, artifact_key="macos_zip"
     )
     assert errors and "invalid release archive" in errors[0]
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owned installer process group")
+@pytest.mark.parametrize("code", [0, 7])
+def test_owned_installer_preserves_exit_and_output(tmp_path, code):
+    script = tmp_path / "install.sh"
+    script.write_text(f"echo output\necho error >&2\nexit {code}\n", encoding="utf-8")
+    assert packaging_smoke._run_installer_script(tmp_path, script.name, 5) == (
+        code, "output\n", "error\n",
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owned installer process group")
+def test_installer_timeout_cannot_leave_running_child_after_stage_removal(tmp_path):
+    import shlex
+    import time
+
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    started = tmp_path / "child-started"
+    survived = tmp_path / "child-survived"
+    child = (
+        "import os, time; from pathlib import Path; "
+        f"Path({str(started)!r}).write_text(os.getcwd()); "
+        "time.sleep(3); "
+        f"Path({str(survived)!r}).write_text('child survived')"
+    )
+    script = f"{shlex.quote(sys.executable)} -c {shlex.quote(child)} &\nwait\n"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", script)
+    before = time.monotonic()
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=1.5, artifact_key="macos_zip",
+    )
+    assert time.monotonic() - before < 7
+    assert started.exists(), "test-owned child did not start"
+    stage = Path(started.read_text())
+    time.sleep(3.2)
+    assert not survived.exists(), "installer descendant continued after timeout"
+    if stage.exists():
+        # A zombie in an environment with a non-reaping PID 1 can keep the
+        # group visible. Never claim verified cleanup in that case.
+        assert any("retained staging:" in error for error in errors)
+    else:
+        assert any("timed out" in error for error in errors)
+
+
+def test_uncertain_installer_cleanup_preserves_staging(monkeypatch, tmp_path):
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", "exit 0\n")
+    observed = []
+
+    def uncertain(stage, *_args):
+        observed.append(stage)
+        raise packaging_smoke.InstallerCleanupUnverified("fixture uncertain")
+
+    monkeypatch.setattr(packaging_smoke, "_run_installer_script", uncertain)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=5, artifact_key="macos_zip",
+    )
+    stage = observed[0]
+    try:
+        assert stage.exists()
+        assert "fixture uncertain" in errors[0]
+        assert str(stage.parents[1]) in errors[0]
+    finally:
+        shutil.rmtree(stage.parents[1])
