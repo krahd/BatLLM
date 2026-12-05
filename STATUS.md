@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-05 02:54
+Last updated: 2026-12-05 04:14
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-Homebrew install-smoke safety repair #88 merged at `b906fef540c8ed668bbd365af55e7c104f789ae5`; all 19 PR checks passed and all three changed blobs match. It refuses existing installations/taps and preserves uncertain partial installs. The release-installer smoke candidate now stages under a path containing spaces, checks the isolated interpreter, verifies the installed exact bundled Modelito pin and virtual-environment isolation, and runs offline `pip check`. Exact-head CI and native install/GUI acceptance remain pending.
+Homebrew install-smoke safety repair #88 merged at `b906fef540c8ed668bbd365af55e7c104f789ae5`; all 19 PR checks passed and all three changed blobs match. It refuses existing installations/taps and preserves uncertain partial installs. The release-installer smoke candidate now stages under a path containing spaces, checks the isolated interpreter, verifies the installed exact bundled Modelito pin and virtual-environment isolation, and runs offline `pip check`. PR #89 is merged at `16f60e76f5998d05374258c04ae117344aa04636`; all 19 applicable PR checks passed and the merged tree matches the tested head. Native install/GUI acceptance remains pending.
 
 The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Typed inference, downloads and inventory/readiness are integrated as explicit candidates; the paired local lifecycle candidate is now implemented and tested. Defaults and release pins remain on published 1.4.9. Native acceptance, public release activation and actual legacy removal remain open, including default A4. See the [inference contract](docs/MODELITO_TYPED_CANDIDATE.md), [lifecycle contract](docs/MODELITO_LIFECYCLE_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
@@ -60,7 +60,7 @@ ordinary dependency pins and session schemas are unchanged. Desktop cloud
 selection, live acceptance and exact-head candidate CI remain pending. See
 [hosted candidate](docs/MODELITO_HOSTED_CANDIDATE.md).
 
-Development-only candidate CI now targets Modelito `94f1003aae781ae47e2168dd27811df24e63b336` (PR #61), including native Windows ownership internals and consistent responding-peer evidence. Full consumer revalidation is pending; public pins and platform activation gates are unchanged.
+Development-only candidate CI targets Modelito `aea074dbefefaaa9d16ede78f03715b067ab265e` (PR #63), including the strict executable-discovery repair and upstream isolated package verifier. The new consumer candidate builds the wheel from the sdist, installs it over the published baseline, checks dependency consistency and runs the upstream exact-source verifier with the isolated installed interpreter before the existing capability and non-live checks. Exact-head cross-platform CI is pending; public pins and platform activation gates are unchanged.
 
 ## Current capabilities
 
@@ -226,4 +226,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-05 02:54
+Last updated: 2026-12-05 04:14
