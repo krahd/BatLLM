@@ -47,6 +47,33 @@ def platform_note(version: str, platform_name: str, install_hint: str) -> str:
     )
 
 
+def _windows_launcher_contents(entrypoint: str) -> str:
+    return (
+        '@echo off\r\n'
+        'setlocal DisableDelayedExpansion\r\n'
+        'cd /d "%~dp0" || exit /b 1\r\n'
+        'if not exist ".venv_BatLLM\\Scripts\\python.exe" (\r\n'
+        '  echo BatLLM is not installed in this bundle. Run install-batllm.bat first. 1>&2\r\n'
+        '  exit /b 1\r\n'
+        ')\r\n'
+        f'".venv_BatLLM\\Scripts\\python.exe" -E {entrypoint} %*\r\n'
+        'exit /b %errorlevel%\r\n'
+    )
+
+
+def _posix_launcher_contents(entrypoint: str, installer: str) -> str:
+    return (
+        '#!/usr/bin/env bash\n'
+        'set -euo pipefail\n'
+        'cd "$(dirname "$0")"\n'
+        'if [[ ! -x ./.venv_BatLLM/bin/python ]]; then\n'
+        f'  echo "BatLLM is not installed in this bundle. Run {installer} first." >&2\n'
+        '  exit 1\n'
+        'fi\n'
+        f'exec ./.venv_BatLLM/bin/python -E {entrypoint} "$@"\n'
+    )
+
+
 def windows_wrapper_contents(version: str) -> dict[str, str]:
     """Return the Windows-specific wrapper files."""
     return {
@@ -72,26 +99,8 @@ def windows_wrapper_contents(version: str) -> dict[str, str]:
             "if errorlevel 1 exit /b 1\r\n"
             ".\\.venv_BatLLM\\Scripts\\python -m pip install -r requirements.txt\r\n"
         ),
-        "run-batllm.bat": (
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "cd /d %~dp0\r\n"
-            "if exist .\\.venv_BatLLM\\Scripts\\python.exe (\r\n"
-            "  .\\.venv_BatLLM\\Scripts\\python.exe run_batllm.py %*\r\n"
-            ") else (\r\n"
-            "  python run_batllm.py %*\r\n"
-            ")\r\n"
-        ),
-        "run-game-analyzer.bat": (
-            "@echo off\r\n"
-            "setlocal\r\n"
-            "cd /d %~dp0\r\n"
-            "if exist .\\.venv_BatLLM\\Scripts\\python.exe (\r\n"
-            "  .\\.venv_BatLLM\\Scripts\\python.exe run_game_analyzer.py %*\r\n"
-            ") else (\r\n"
-            "  python run_game_analyzer.py %*\r\n"
-            ")\r\n"
-        ),
+        "run-batllm.bat": _windows_launcher_contents("run_batllm.py"),
+        "run-game-analyzer.bat": _windows_launcher_contents("run_game_analyzer.py"),
         "WINDOWS_RELEASE_NOTES.txt": platform_note(
             version,
             "Windows",
@@ -127,24 +136,8 @@ def macos_wrapper_contents(version: str) -> dict[str, str]:
     """Return the macOS-specific wrapper files."""
     return {
         "install-batllm.command": _posix_installer_contents(),
-        "run-batllm.command": (
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            "cd \"$(dirname \"$0\")\"\n"
-            "if [[ -x ./.venv_BatLLM/bin/python ]]; then\n"
-            "  exec ./.venv_BatLLM/bin/python run_batllm.py \"$@\"\n"
-            "fi\n"
-            "exec python3 run_batllm.py \"$@\"\n"
-        ),
-        "run-game-analyzer.command": (
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            "cd \"$(dirname \"$0\")\"\n"
-            "if [[ -x ./.venv_BatLLM/bin/python ]]; then\n"
-            "  exec ./.venv_BatLLM/bin/python run_game_analyzer.py \"$@\"\n"
-            "fi\n"
-            "exec python3 run_game_analyzer.py \"$@\"\n"
-        ),
+        "run-batllm.command": _posix_launcher_contents("run_batllm.py", "install-batllm.command"),
+        "run-game-analyzer.command": _posix_launcher_contents("run_game_analyzer.py", "install-batllm.command"),
         "MACOS_RELEASE_NOTES.txt": platform_note(
             version,
             "macOS",
@@ -157,24 +150,8 @@ def linux_wrapper_contents(version: str) -> dict[str, str]:
     """Return the Linux-specific wrapper files."""
     return {
         "install-batllm.sh": _posix_installer_contents(),
-        "run-batllm.sh": (
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            "cd \"$(dirname \"$0\")\"\n"
-            "if [[ -x ./.venv_BatLLM/bin/python ]]; then\n"
-            "  exec ./.venv_BatLLM/bin/python run_batllm.py \"$@\"\n"
-            "fi\n"
-            "exec python3 run_batllm.py \"$@\"\n"
-        ),
-        "run-game-analyzer.sh": (
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            "cd \"$(dirname \"$0\")\"\n"
-            "if [[ -x ./.venv_BatLLM/bin/python ]]; then\n"
-            "  exec ./.venv_BatLLM/bin/python run_game_analyzer.py \"$@\"\n"
-            "fi\n"
-            "exec python3 run_game_analyzer.py \"$@\"\n"
-        ),
+        "run-batllm.sh": _posix_launcher_contents("run_batllm.py", "install-batllm.sh"),
+        "run-game-analyzer.sh": _posix_launcher_contents("run_game_analyzer.py", "install-batllm.sh"),
         "LINUX_RELEASE_NOTES.txt": platform_note(
             version,
             "Linux",
