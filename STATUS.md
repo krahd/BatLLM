@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-04 06:23
+Last updated: 2026-12-04 22:27
 
 ## Project and release phase
 
@@ -57,6 +57,8 @@ disabled, but this is not a provider retention guarantee. Local defaults,
 ordinary dependency pins and session schemas are unchanged. Desktop cloud
 selection, live acceptance and exact-head candidate CI remain pending. See
 [hosted candidate](docs/MODELITO_HOSTED_CANDIDATE.md).
+
+Development-only candidate CI now targets Modelito `94f1003aae781ae47e2168dd27811df24e63b336` (PR #61), including native Windows ownership internals and consistent responding-peer evidence. Full consumer revalidation is pending; public pins and platform activation gates are unchanged.
 
 ## Current capabilities
 
@@ -222,4 +224,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-04 06:23
+Last updated: 2026-12-04 22:27
