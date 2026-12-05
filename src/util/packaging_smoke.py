@@ -158,7 +158,8 @@ def run_release_installer_smoke(
         return [f"no installer script mapping for artifact: {artifact_path.name}"]
 
     with tempfile.TemporaryDirectory(prefix="batllm-installer-smoke-") as tmp_raw:
-        tmp = Path(tmp_raw)
+        tmp = Path(tmp_raw) / "bundle with spaces"
+        tmp.mkdir()
         _extract_archive(artifact_path, tmp)
         stage_root = tmp / artifact_path.name.removesuffix(".zip").removesuffix(".tar.gz")
         if not stage_root.exists():
@@ -197,7 +198,7 @@ def run_release_installer_smoke(
         else:
             try:
                 code, out, err = run_command(
-                    [str(expected_python), "src/util/compat.py"],
+                    [str(expected_python), "-I", "src/util/compat.py"],
                     cwd=stage_root,
                     timeout=timeout_seconds,
                 )
@@ -207,8 +208,58 @@ def run_release_installer_smoke(
                 if code != 0:
                     errors.append("installer smoke failed: virtualenv Python compatibility check failed")
                     errors.extend(value.strip() for value in (out, err) if value.strip())
+            if not errors:
+                errors.extend(_verify_installed_dependencies(stage_root, expected_python, timeout_seconds))
 
     return errors
+
+
+# Run in the installed interpreter, not the checkout or the CI interpreter.
+# Check the public exact pin from the bundle rather than duplicating a version.
+_INSTALL_DEPENDENCY_PROBE = """
+import importlib.metadata as metadata
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+expected_prefix = root / ".venv_BatLLM"
+if Path(sys.prefix).resolve() != expected_prefix.resolve() or sys.prefix == sys.base_prefix:
+    raise SystemExit("installer did not create an isolated virtual environment")
+config = (expected_prefix / "pyvenv.cfg").read_text(encoding="utf-8")
+settings = dict(line.strip().lower().split("=", 1) for line in config.splitlines() if "=" in line)
+if not any(key.strip() == "include-system-site-packages" and value.strip() == "false"
+           for key, value in settings.items()):
+    raise SystemExit("installer environment permits system packages or has unknown isolation")
+pins = [line.partition("==")[2].strip()
+        for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip().lower().startswith("modelito==")]
+if len(pins) != 1 or not pins[0]:
+    raise SystemExit("bundle does not contain exactly one explicit Modelito pin")
+distribution = metadata.distribution("modelito")
+if not Path(distribution.locate_file("")).resolve().is_relative_to(expected_prefix.resolve()):
+    raise SystemExit("Modelito distribution is not installed in the bundle environment")
+if distribution.version != pins[0]:
+    raise SystemExit(f"installed Modelito {distribution.version} does not match {pins[0]}")
+"""
+
+
+def _verify_installed_dependencies(stage_root: Path, python: Path, timeout_seconds: float) -> list[str]:
+    """Check installed dependency metadata without network access or launching a GUI."""
+    for args, description in (
+        (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root)], "isolated Modelito pin"),
+        (["-I", "-m", "pip", "check"], "installed dependency consistency"),
+    ):
+        try:
+            code, out, err = run_command(
+                [str(python), *args], cwd=stage_root, timeout=timeout_seconds
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return [f"installer smoke failed: cannot verify {description}: {exc}"]
+        if code != 0:
+            return [f"installer smoke failed: {description}", *(
+                value.strip() for value in (out, err) if value.strip()
+            )]
+    return []
 
 
 def run_homebrew_install_smoke(
