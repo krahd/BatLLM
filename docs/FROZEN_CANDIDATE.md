@@ -30,8 +30,10 @@ runs as part of this command.
 For a supported hosted-runner *build-only* check, the repository includes the
 manual `Frozen candidate build (manual, no publication)` GitHub Actions
 workflow. Its explicit `allow_build` input is required. It builds each
-platform independently and verifies candidate file presence but does not
-start Kivy, contact Ollama or upload executable artefacts. This is build
+platform independently and executes both frozen binaries with a side-effect-free
+`--packaging-self-test` that checks embedded resources and Modelito import.
+This deliberately runs before graphical application imports and does not
+open a window, contact Ollama or upload executable artefacts. This is build
 evidence, not native first-run acceptance.
 
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
