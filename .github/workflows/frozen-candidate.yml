@@ -73,8 +73,8 @@ jobs:
                      Path("requirements.txt").read_text().splitlines()
                      if line.strip().lower().startswith("modelito=="))
           assert report["modelito_version"] == pin
-          for name in ("BatLLM", "BatLLM-Analyzer"):
-              if sys.platform == "darwin":
+          for name in ("BatLLM", "BatLLM-Analyzer", "BatLLM-Helper"):
+              if sys.platform == "darwin" and name != "BatLLM-Helper":
                   candidate = folder / "apps" / f"{name}.app"
               elif sys.platform == "win32":
                   candidate = folder / "apps" / name / f"{name}.exe"
@@ -86,5 +86,5 @@ jobs:
               result = subprocess.run([str(executable), "--packaging-self-test"],
                                       timeout=45, check=False)
               assert result.returncode == 0, (name, result.returncode)
-          print("Both frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
+          print("All three frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
           PY
