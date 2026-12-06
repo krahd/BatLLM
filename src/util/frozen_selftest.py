@@ -11,6 +11,7 @@ _REQUIRED_RESOURCES = (
     "src/view/home_screen.kv",
     "src/view/analyzer_load_screen.kv",
     "src/assets/images/checkbox_on.png",
+    "src/assets/batllm-session-v3.schema.json",
 )
 
 
