@@ -31,6 +31,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
+      # Kivy's build-time hook inspection must not create a native window.
+      # Native GUI acceptance uses an ordinary display in a separate gate.
+      KIVY_WINDOW: mock
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
       BATLLM_RUN_OLLAMA_SMOKE: "0"
