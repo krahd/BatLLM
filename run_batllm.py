@@ -18,7 +18,7 @@ require_supported_python("BatLLM")
 
 if __name__ == "__main__" and sys.argv[1:] == ["--packaging-self-test"]:
     from util.frozen_selftest import verify_frozen_bundle
-    raise SystemExit(verify_frozen_bundle())
+    raise SystemExit(verify_frozen_bundle(check_helper=True))
 
 
 from main import main  # noqa: E402
