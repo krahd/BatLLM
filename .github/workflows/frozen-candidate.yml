@@ -1,0 +1,70 @@
+name: Frozen candidate build (manual, no publication)
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_build:
+        description: "Build local frozen candidates without publication or model access"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: ${{ inputs.allow_build }}
+    name: "${{ matrix.os }} frozen candidate"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      KIVY_NO_ARGS: "1"
+      KIVY_NO_CONSOLELOG: "1"
+      BATLLM_RUN_OLLAMA_SMOKE: "0"
+
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned application and optional packaging dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r packaging/frozen/requirements-build.txt
+          python -m pip check
+
+      - name: Build the two frozen candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/build_frozen_candidate.py \
+            --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build
+
+      - name: Verify candidate files without launching a native GUI
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          folder = Path(r"${{ runner.temp }}") / "batllm-frozen-candidate"
+          report = json.loads((folder / "candidate.json").read_text())
+          assert report["status"] == "unverified-candidate"
+          assert report["modelito_version"] == "1.4.9"
+          for name in ("BatLLM", "BatLLM-Analyzer"):
+              if sys.platform == "darwin":
+                  candidate = folder / "apps" / f"{name}.app"
+              elif sys.platform == "win32":
+                  candidate = folder / "apps" / name / f"{name}.exe"
+              else:
+                  candidate = folder / "apps" / name / name
+              assert candidate.exists(), candidate
+          print("Candidate build artefacts exist; native first-run remains unverified.")
+          PY
