@@ -7,9 +7,7 @@ import json
 import math
 import logging
 import subprocess
-import sys
 import threading
-import os
 from typing import Any
 
 from llm import service as ollama_service
@@ -28,16 +26,13 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.screenmanager import Screen
 
 from configs.app_config import config
-from util.paths import ROOT_DIR, frozen_helper_executable
+from util.ollama_helper import run_ollama_helper
 from util.utils import (
     show_confirmation_dialog,
     show_fading_alert,
     show_text_input_dialog,
     switch_screen,
 )
-
-
-ROOT = ROOT_DIR
 
 
 def _local_model_name(value: str) -> str:
@@ -397,32 +392,7 @@ class OllamaConfigScreen(Screen):
         popup.open()
 
     def _run_ollama_helper(self, action: str, *args: str) -> subprocess.CompletedProcess:
-        env = os.environ.copy()
-        if getattr(sys, "frozen", False):
-            # A frozen graphical executable is not a Python interpreter.
-            # Refuse ambient Python and unknown helper executables.
-            helper = frozen_helper_executable()
-            if helper is None:
-                return subprocess.CompletedProcess(
-                    [action, *args], 1, "", "Bundled model-management helper is missing."
-                )
-            for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP"):
-                env.pop(key, None)
-            command = [str(helper), action, *args]
-        else:
-            src_path = str(ROOT / "src")
-            existing = env.get("PYTHONPATH")
-            env["PYTHONPATH"] = src_path + (os.pathsep + existing if existing else "")
-            command = [sys.executable, "-m", "llm.service", action, *args]
-        # Console-capable helper must not open a terminal window behind the GUI.
-        no_window = (
-            getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            if getattr(sys, "frozen", False) and sys.platform == "win32" else 0
-        )
-        return subprocess.run(
-            command, cwd=ROOT, text=True, capture_output=True, check=False,
-            timeout=900.0, env=env, creationflags=no_window,
-        )
+        return run_ollama_helper(action, *args)
 
     def _run_ollama_command(self, *args: str) -> subprocess.CompletedProcess:
         return ollama_service.run_ollama_command(*args, host=self._ollama_host())

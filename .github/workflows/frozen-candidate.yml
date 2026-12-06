@@ -6,6 +6,8 @@ on:
       - "tools/build_frozen_candidate.py"
       - "packaging/frozen/requirements-build.txt"
       - "src/util/paths.py"
+      - "src/util/ollama_helper.py"
+      - "src/util/frozen_selftest.py"
       - "src/util/version.py"
       - "src/configs/app_config.py"
       - ".github/workflows/frozen-candidate.yml"
@@ -26,7 +28,7 @@ permissions:
 
 jobs:
   candidate:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.number == 101) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/frozen-helper-dispatch-20261206') }}
     name: "${{ matrix.os }} frozen candidate"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -91,7 +93,7 @@ jobs:
               executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" and name != "BatLLM-Helper" else candidate
               assert executable.is_file(), executable
               result = subprocess.run([str(executable), "--packaging-self-test"],
-                                      timeout=45, check=False)
+                                      timeout=75, check=False)
               assert result.returncode == 0, (name, result.returncode)
           print("All three frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
           PY

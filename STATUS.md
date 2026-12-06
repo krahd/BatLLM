@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-06 04:41
+Last updated: 2026-12-06 05:26
 
 ## Project and release phase
 
@@ -17,7 +17,7 @@ PyInstaller one-directory game, analyser and console model-management helper bun
 Kivy resources, shipped configuration and version, writable user prompt save/load defaults, and an exact-public-Modelito
 build preflight. It cannot replace an existing candidate, requires explicit
 build permission, and neither builds automatically in ordinary CI nor publishes.
-At draft #101 head `d84c372b…`, Linux and Windows builds and binary boot checks passed; macOS built but failed the console-helper path check, and ordinary/typed CI failed on prompt loading and headless configuration imports. The follow-up separates GUI window configuration from pure data loading, repairs actual prompt save/load routing and corrects the macOS console-helper check. All 22 hosted jobs passed on `b6fc0006…`, including all three frozen build and pre-GUI boot jobs. Separate review found a redirected helper-directory path could bypass the final-component symlink check; the follow-up rejects resolved paths outside the exact sibling and adds a regression. Exact follow-up-head verification is pending. Native
+PR #101 merged at `bae13d7cccabab83daa642e4249f8bb69a5433af` with all 23 exact-head hosted jobs passing, including three OS frozen build and no-GUI boot checks; merged tree matched the tested tree. The focused follow-up shares the GUI's helper subprocess route with the game boot check, requiring the real bundled CLI to return parser help without any runtime operation. Exact follow-up CI remains pending. Native
 install/game/save/analyser/recovery/signing acceptance remains mandatory.
 Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
@@ -236,4 +236,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-06 04:41
+Last updated: 2026-12-06 05:26

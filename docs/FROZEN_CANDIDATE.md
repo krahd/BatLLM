@@ -32,7 +32,7 @@ manual `Frozen candidate build (manual, no publication)` GitHub Actions
 workflow. Its explicit `allow_build` input is required. It builds each
 platform independently and executes all three frozen binaries with a side-effect-free
 `--packaging-self-test` that checks embedded resources and Modelito import.
-This deliberately runs before graphical application imports and does not
+The game boot check also invokes the exact bundled sibling helper via the same subprocess route as Settings, requesting only parser help (no runtime action). This deliberately runs before graphical application imports and does not
 open a window, contact Ollama or upload executable artefacts. This is build
 evidence, not native first-run acceptance.
 
