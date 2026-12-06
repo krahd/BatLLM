@@ -34,6 +34,9 @@ jobs:
       # Kivy's build-time hook inspection must not create a native window.
       # Native GUI acceptance uses an ordinary display in a separate gate.
       KIVY_WINDOW: mock
+      KIVY_DPI: "96"
+      KIVY_METRICS_DENSITY: "1"
+      KIVY_METRICS_FONTSCALE: "1"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
       BATLLM_RUN_OLLAMA_SMOKE: "0"
