@@ -52,9 +52,9 @@ def flow(api, monkeypatch):
     monkeypatch.setattr(installation_dialog, "_show_setup", lambda *args: presented.append(args))
     monkeypatch.setattr(installation_dialog.webbrowser, "open", lambda url: calls.append(("browser", url)) or True)
     owner = SimpleNamespace(endpoint=endpoint)
-    def request():
+    def request(run_worker=lambda f: f()):
         installation_dialog.request_setup(owner, get_endpoint=lambda: owner.endpoint,
-                                           set_status=statuses.append, run_worker=lambda f: f())
+                                           set_status=statuses.append, run_worker=run_worker)
     return SimpleNamespace(owner=owner, request=request, calls=calls, presented=presented, statuses=statuses)
 
 
@@ -172,7 +172,7 @@ def test_exact_release_resume_and_distribution_refuse_remote_plan(api, tmp_path)
 
 def test_same_dialog_resumes_original_plan_after_guide(flow):
     flow.request()
-    _, plan, open_instructions, _, resume = flow.presented[0]
+    _, plan, open_instructions, _, resume, _ = flow.presented[0]
     if resume is None:
         pytest.skip("requires Modelito exact-release installation candidate")
     open_instructions()
@@ -237,3 +237,45 @@ def test_exact_resume_bridge_real_upstream_version_match(api, monkeypatch):
     assert evidence.status == "unknown"
     assert evidence.failure.code == "installation_version_changed"
     assert len(calls) == 2
+
+
+def test_cancelled_setup_does_not_open_queued_browser_or_resume(flow):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, open_instructions, verify, resume, cancel = flow.presented[0]
+    if resume is None:
+        pytest.skip("requires Modelito exact-release installation candidate")
+    open_instructions()
+    assert len(workers) == 1
+    cancel()
+    workers.pop(0)()
+    verify()
+    resume("/fixture/ollama", "0.12.6")
+    assert not workers
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+
+
+def test_resume_retires_queued_guide(flow):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, open_instructions, _, resume, _ = flow.presented[0]
+    if resume is None:
+        pytest.skip("requires Modelito exact-release installation candidate")
+    open_instructions()
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 2
+    workers.pop(0)()
+    workers.pop(0)()
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "resume"]
+
+
+def test_earlier_candidate_preserves_original_one_shot_guide(flow, monkeypatch):
+    monkeypatch.setattr(installation, "supports_exact_resume", lambda: False)
+    flow.request()
+    _, _, open_instructions, verify, resume, _ = flow.presented[0]
+    assert resume is None
+    open_instructions()
+    verify()
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "browser"]

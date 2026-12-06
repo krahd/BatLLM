@@ -15,7 +15,7 @@ from kivy.uix.textinput import TextInput
 from llm import installation
 
 
-def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
+def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
     scroll = ScrollView()
     detail = Label(
@@ -24,6 +24,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
             plan.instructions_url or "",
             "Verify CLI runs the displayed executable's version command once. "
             "It does not establish server readiness or binary authenticity.",
+            ("Optional: complete the OS step yourself, then enter the exact discovered CLI path "
+             "and stable release version to confirm and verify the original plan." if on_resume else ""),
         )), size_hint_y=None, halign="left", valign="top",
     )
     detail.bind(width=lambda obj, width: setattr(obj, "text_size", (width, None)))
@@ -36,9 +38,19 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
     verify_button = Button(text="Verify CLI", disabled=evidence.status != "candidate_found")
     close = Button(text="Cancel")
 
+    committed = False
+
     def choose(callback):
+        nonlocal committed
+        committed = True
         popup.dismiss()
         callback()
+
+    def dismissed(*_):
+        if not committed and on_cancel is not None:
+            on_cancel()
+
+    popup.bind(on_dismiss=dismissed)
 
     def open_instructions(*_):
         if on_resume is None:
@@ -57,12 +69,12 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
     if on_resume is not None:
         advanced = BoxLayout(orientation="vertical", size_hint_y=None, height=152, spacing=4)
         advanced.add_widget(Label(
-            text="Optional exact-release check after completing the OS step yourself.",
-            size_hint_y=None, height=32, text_size=(None, None),
+            text="Optional exact-release check",
+            size_hint_y=None, height=32,
         ))
         executable = TextInput(text=evidence.executable or "", hint_text="Exact discovered CLI path",
                                multiline=False)
-        version = TextInput(hint_text="Exact release version (e.g. 0.40.18)", multiline=False)
+        version = TextInput(hint_text="Exact stable release (x.y.z)", multiline=False)
         confirm = Button(text="Confirm OS step & verify version", disabled=True)
 
         def refresh(*_):
@@ -70,7 +82,11 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
 
         executable.bind(text=refresh)
         version.bind(text=refresh)
-        confirm.bind(on_release=lambda *_: choose(lambda: on_resume(executable.text, version.text)))
+        def confirm_release(*_):
+            path, selected_version = executable.text, version.text
+            choose(lambda: on_resume(path, selected_version))
+
+        confirm.bind(on_release=confirm_release)
         for widget in (executable, version, confirm):
             advanced.add_widget(widget)
         layout.add_widget(advanced)
@@ -112,12 +128,20 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             return
         set_status(installation.installation_message(evidence))
         consumed = False
+        cancelled = False
         guide_opened = False
         exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
 
+        def cancel_dialog():
+            nonlocal cancelled
+            cancelled = True
+
+        def active():
+            return not cancelled and current()
+
         def take():
             nonlocal consumed
-            if consumed or not current():
+            if consumed or not active():
                 return False
             consumed = True
             return True
@@ -125,14 +149,14 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         def open_guide():
             nonlocal guide_opened
             if (plan.status != "awaiting_user" or not plan.instructions_url
-                    or guide_opened or consumed or not current()):
+                    or guide_opened or consumed or not active()):
                 return
             if not exact_resume and not take():
                 return
             guide_opened = True
 
             def work():
-                if not current():
+                if not active() or (exact_resume and consumed):
                     return
                 try:
                     opened = webbrowser.open(plan.instructions_url)
@@ -145,7 +169,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     if opened else f"Open {plan.instructions_url} manually. Installation is not verified."
                 )
                 Clock.schedule_once(
-                    lambda *_: set_status(message) if current() and (not exact_resume or not consumed) else None, 0
+                    lambda *_: set_status(message) if active() and (not exact_resume or not consumed) else None, 0
                 )
             worker(work)
 
@@ -186,7 +210,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the explicitly selected CLI release...")
             worker(work)
 
-        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None)
+        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None, cancel_dialog)
 
     def discover():
         if not current():
