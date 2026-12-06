@@ -71,6 +71,37 @@ def verify_installation(*, endpoint, executable, timeout=5.0, backend=None, runt
     return result
 
 
+def supports_exact_resume():
+    """The existing setup path remains usable with earlier candidate APIs."""
+    try:
+        api = importlib.import_module("modelito.runtime")
+    except ImportError:
+        return False
+    return callable(getattr(getattr(api, "RuntimeManager", None), "resume_installation", None))
+
+
+def resume_installation(*, endpoint, plan, executable, release_version, user_step_completed,
+                        timeout=5.0, backend=None, runtime_factory=None):
+    """Resume the original, explicitly confirmed local plan; never replan."""
+    if user_step_completed is not True:
+        raise ValueError("Confirm completion of the user-mediated OS step explicitly.")
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    resume = getattr(runtime, "resume_installation", None)
+    if not callable(getattr(api.RuntimeManager, "resume_installation", None)) or not callable(resume):
+        raise InstallationCandidateUnavailable("The selected Modelito exact-release resume API is unavailable.")
+    _checked(plan, api.RuntimeInstallPlan, runtime)
+    if plan.status != "awaiting_user":
+        raise ValueError("Use the matching current local installation plan.")
+    result = _checked(resume(plan, expected_executable=executable, release_version=release_version,
+                             user_step_completed=True, timeout=timeout),
+                      api.RuntimeInstallation, runtime)
+    if result.status == "verified" and (result.executable != executable
+                                        or result.client_version != release_version
+                                        or result.failure is not None):
+        raise RuntimeError("Modelito returned incompatible exact-release CLI evidence.")
+    return result
+
+
 def installation_message(result):
     """Keep CLI evidence separate from server readiness."""
     if result.status == "verified":

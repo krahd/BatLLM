@@ -4,6 +4,8 @@ Select `BATLLM_INSTALLATION_BACKEND=modelito` with the exact candidate from [Mod
 
 Discovery does not execute the executable. A plan identifies official instructions and an awaiting-user outcome, not an installed service. The user may open the official instructions, complete any installer interaction independently, then inspect again. Explicit Verify CLI runs the captured candidate's version probe through Modelito; this is version evidence, not signature verification, server readiness or permission to launch. Remote endpoints cannot become local-installation successes. The interaction rejects stale actions and results after endpoint or owner changes.
 
+With the integrated Modelito #71 candidate, the same setup dialog also permits an optional exact-release check: open the official instructions, leave the dialog open while completing the OS step, enter the exact discovered CLI path and stable release version, and explicitly confirm completion. The original local plan is retained, and the upstream resume operation rechecks it and the observed executable/version. This is not installer execution, artifact/signature verification or a server-readiness claim. Earlier candidate APIs retain the original discovery/verification interaction. The headless helper retains its existing generic verification path.
+
 Headless equivalents (with the checkout's `src` on PYTHONPATH):
 
 ```sh

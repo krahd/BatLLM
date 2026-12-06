@@ -10,11 +10,12 @@ from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.textinput import TextInput
 
 from llm import installation
 
 
-def _show_setup(evidence, plan, on_open, on_verify):
+def _show_setup(evidence, plan, on_open, on_verify, on_resume=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
     scroll = ScrollView()
     detail = Label(
@@ -30,7 +31,7 @@ def _show_setup(evidence, plan, on_open, on_verify):
     scroll.add_widget(detail)
     layout.add_widget(scroll)
     buttons = BoxLayout(size_hint_y=None, height=48, spacing=8)
-    popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, 0.65))
+    popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, 0.82 if on_resume else 0.65))
     open_button = Button(text="Official instructions", disabled=plan.status != "awaiting_user")
     verify_button = Button(text="Verify CLI", disabled=evidence.status != "candidate_found")
     close = Button(text="Cancel")
@@ -39,12 +40,40 @@ def _show_setup(evidence, plan, on_open, on_verify):
         popup.dismiss()
         callback()
 
-    open_button.bind(on_release=lambda *_: choose(on_open))
+    def open_instructions(*_):
+        if on_resume is None:
+            choose(on_open)
+        else:
+            # Keep the original plan available during the user-mediated OS step.
+            open_button.disabled = True
+            on_open()
+
+    open_button.bind(on_release=open_instructions)
     verify_button.bind(on_release=lambda *_: choose(on_verify))
     close.bind(on_release=lambda *_: popup.dismiss())
     for button in (open_button, verify_button, close):
         buttons.add_widget(button)
     layout.add_widget(buttons)
+    if on_resume is not None:
+        advanced = BoxLayout(orientation="vertical", size_hint_y=None, height=152, spacing=4)
+        advanced.add_widget(Label(
+            text="Optional exact-release check after completing the OS step yourself.",
+            size_hint_y=None, height=32, text_size=(None, None),
+        ))
+        executable = TextInput(text=evidence.executable or "", hint_text="Exact discovered CLI path",
+                               multiline=False)
+        version = TextInput(hint_text="Exact release version (e.g. 0.40.18)", multiline=False)
+        confirm = Button(text="Confirm OS step & verify version", disabled=True)
+
+        def refresh(*_):
+            confirm.disabled = not bool(executable.text and version.text)
+
+        executable.bind(text=refresh)
+        version.bind(text=refresh)
+        confirm.bind(on_release=lambda *_: choose(lambda: on_resume(executable.text, version.text)))
+        for widget in (executable, version, confirm):
+            advanced.add_widget(widget)
+        layout.add_widget(advanced)
     popup.open()
 
 
@@ -83,6 +112,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             return
         set_status(installation.installation_message(evidence))
         consumed = False
+        guide_opened = False
+        exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
 
         def take():
             nonlocal consumed
@@ -92,8 +123,13 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             return True
 
         def open_guide():
-            if plan.status != "awaiting_user" or not plan.instructions_url or not take():
+            nonlocal guide_opened
+            if (plan.status != "awaiting_user" or not plan.instructions_url
+                    or guide_opened or consumed or not current()):
                 return
+            if not exact_resume and not take():
+                return
+            guide_opened = True
 
             def work():
                 if not current():
@@ -102,9 +138,14 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     opened = webbrowser.open(plan.instructions_url)
                 except Exception:
                     opened = False
-                publish(
-                    "Official instructions opened. Complete installation, then use Setup to verify the CLI."
+                message = (
+                    ("Official instructions opened. Complete the OS step, then confirm the exact version here."
+                     if exact_resume else
+                     "Official instructions opened. Complete installation, then use Setup to verify the CLI.")
                     if opened else f"Open {plan.instructions_url} manually. Installation is not verified."
+                )
+                Clock.schedule_once(
+                    lambda *_: set_status(message) if current() and (not exact_resume or not consumed) else None, 0
                 )
             worker(work)
 
@@ -126,7 +167,26 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the selected CLI version...")
             worker(work)
 
-        _show_setup(evidence, plan, open_guide, verify)
+        def resume(executable, release_version):
+            if not exact_resume or not executable or not release_version or not take():
+                return
+
+            def work():
+                if not current():
+                    return
+                try:
+                    result = installation.resume_installation(
+                        endpoint=endpoint, plan=plan, executable=executable, release_version=release_version,
+                        user_step_completed=True, backend="modelito")
+                    message = installation.installation_message(result)
+                except (ValueError, TypeError, RuntimeError, OSError) as exc:
+                    message = f"Unable to resume installation: {exc}"
+                publish(message)
+
+            set_status("Verifying the explicitly selected CLI release...")
+            worker(work)
+
+        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None)
 
     def discover():
         if not current():
