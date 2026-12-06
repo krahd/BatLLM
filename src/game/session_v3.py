@@ -145,7 +145,7 @@ def _require_content_mode(
 
 @lru_cache(maxsize=1)
 def _schema_validator():
-    root = Path(__file__).resolve().parents[2]
+    root = repo_path()
     path = root / "src/assets/batllm-session-v3.schema.json"
     if not path.exists():
         path = root / "research/urucon2026/schema/batllm-session-v3.schema.json"
