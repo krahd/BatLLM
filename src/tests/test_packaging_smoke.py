@@ -562,7 +562,7 @@ def test_uncertain_installer_cleanup_preserves_staging(monkeypatch, tmp_path):
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows job containment")
 def test_windows_installer_job_preserves_exit_code(tmp_path):
     script = tmp_path / "install-test.bat"
-    script.write_text("@echo off\\r\\necho owned\\r\\nexit /b 7\\r\\n", encoding="utf-8")
+    script.write_text("@echo off\r\necho owned\r\nexit /b 7\r\n", encoding="utf-8")
     code, out, err = packaging_smoke._run_installer_script(tmp_path, script.name, 10)
     assert code == 7 and "owned" in out and not err.strip()
 
@@ -583,7 +583,7 @@ def test_windows_timeout_terminates_installer_descendant_and_preserves_stage(tmp
         "time.sleep(3.5); "
         f"Path({str(survived)!r}).write_text('survived')"
     )
-    command = f'@echo off\\r\\n"{sys.executable}" -c "{code}"\\r\\n'
+    command = f'@echo off\r\n"{sys.executable}" -c "{code}"\r\n'
     with ZipFile(archive, "w") as bundle:
         bundle.writestr("BatLLM-v0.3.6-windows/install-batllm.bat", command)
     errors = packaging_smoke.run_release_installer_smoke(
