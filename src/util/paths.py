@@ -148,6 +148,28 @@ def resolve_saved_sessions_dir(folder_name: str | Path) -> Path:
     return path
 
 
+def frozen_helper_executable() -> Path | None:
+    """Locate only the packaged sibling helper; never search ambient Python."""
+    if not getattr(sys, "frozen", False):
+        return None
+    executable = Path(sys.executable).resolve()
+    if sys.platform == "darwin":
+        # apps/BatLLM.app/Contents/MacOS/BatLLM
+        if (executable.parent.name != "MacOS"
+                or executable.parent.parent.name != "Contents"
+                or executable.parent.parent.parent.name != "BatLLM.app"):
+            return None
+        apps = executable.parents[3]
+    else:
+        # apps/BatLLM/BatLLM[.exe]
+        if executable.parent.name != "BatLLM":
+            return None
+        apps = executable.parents[1]
+    suffix = ".exe" if sys.platform.startswith("win") else ""
+    helper = apps / "BatLLM-Helper" / ("BatLLM-Helper" + suffix)
+    return helper if helper.is_file() and not helper.is_symlink() else None
+
+
 def register_kivy_resource_paths() -> None:
     """Register the app resource directories with Kivy."""
     from kivy.resources import resource_add_path
