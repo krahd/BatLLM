@@ -42,6 +42,10 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
     if not (platform == "darwin" or platform.startswith(("linux", "win"))):
         raise ValueError("Frozen distribution is unsupported for this platform")
     files = bundled_files(root)
+    # Source bundles copy this canonical schema under src/assets for v3 readers.
+    schema = root / "research/urucon2026/schema/batllm-session-v3.schema.json"
+    if not schema.is_file():
+        raise FileNotFoundError("Missing canonical research v3 session schema")
     commands = []
     for name, entry in ENTRYPOINTS:
         if not (root / entry).is_file():
@@ -59,6 +63,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
         for file in files:
             relative = file.relative_to(root)
             cmd.extend(["--add-data", f"{file}{';' if platform.startswith('win') else ':'}{relative.parent.as_posix()}"])
+        cmd.extend(["--add-data", f"{schema}{';' if platform.startswith('win') else ':'}src/assets"])
         cmd.append(str(root / entry))
         commands.append(cmd)
     return tuple(commands)
