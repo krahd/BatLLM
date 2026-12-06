@@ -27,6 +27,7 @@ def fixture_root(tmp_path: Path) -> Path:
     (tmp_path / "VERSION").write_text("0.3.6\n", encoding="utf-8")
     (tmp_path / "run_batllm.py").write_text("pass\n", encoding="utf-8")
     (tmp_path / "run_game_analyzer.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / "run_batllm_helper.py").write_text("pass\n", encoding="utf-8")
     (tmp_path / "src/view/home.kv").write_text("home", encoding="utf-8")
     (tmp_path / "src/game/instructions.txt").write_text("command", encoding="utf-8")
     (tmp_path / "src/configs/config.yaml").write_text("game: {}\n", encoding="utf-8")
@@ -53,8 +54,10 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     root = fixture_root(tmp_path)
     output = tmp_path / "new-candidate"
     commands = candidate.build_commands(root, output, sys.executable, platform=platform)
-    assert len(commands) == 2
-    assert all("--onedir" in cmd and "--windowed" in cmd for cmd in commands)
+    assert len(commands) == 3
+    assert all("--onedir" in cmd for cmd in commands)
+    assert all("--windowed" in cmd for cmd in commands[:2])
+    assert "--console" in commands[2] and "--windowed" not in commands[2]
     assert all("--collect-data" in cmd and "kivymd" in cmd for cmd in commands)
     assert all("--paths" in cmd and str(root / "src") in cmd for cmd in commands)
     delimiter = ";" if platform.startswith("win") else ":"
