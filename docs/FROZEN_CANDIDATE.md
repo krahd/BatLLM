@@ -22,7 +22,7 @@ The first command is build-environment setup, **not** part of what a student
 must do to launch an eventual verified binary. The second command only prints
 the planned operations. Actual build execution requires `--allow-build` and a
 nonexistent output directory; it never deletes or overwrites earlier output.
-The build produces separate bundled game and analyser applications and a
+The build produces separate bundled game, analyser and console model-management helper applications and a
 candidate manifest explicitly stating what has not been verified. No
 installer, Ollama model download, API call, release/tag or distribution upload
 runs as part of this command.
@@ -30,7 +30,7 @@ runs as part of this command.
 For a supported hosted-runner *build-only* check, the repository includes the
 manual `Frozen candidate build (manual, no publication)` GitHub Actions
 workflow. Its explicit `allow_build` input is required. It builds each
-platform independently and executes both frozen binaries with a side-effect-free
+platform independently and executes all three frozen binaries with a side-effect-free
 `--packaging-self-test` that checks embedded resources and Modelito import.
 This deliberately runs before graphical application imports and does not
 open a window, contact Ollama or upload executable artefacts. This is build
@@ -39,7 +39,9 @@ evidence, not native first-run acceptance.
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
 configuration defaults and the version file are placed underneath that root.
 Preferences and sessions remain in the normal user-writable BatLLM directory.
-Python source test files are not bundled as application data. Modelito is
+Python source test files are not bundled as application data. The GUI invokes a
+bundled console helper for its existing model-management commands instead of
+attempting to treat the GUI executable as an external Python interpreter. Modelito is
 imported from the built application's Python environment, not from a
 developer checkout.
 
