@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import stat
 from typing import Any
 
 from game.replay_engine import GameplaySettingsSnapshot, validate_state_map
@@ -127,11 +129,41 @@ def validate_session_payload(payload: Any) -> dict[str, Any]:
     return payload
 
 
+def recent_session_paths(folder: Path) -> list[Path]:
+    """List regular JSON files, newest first; tolerate individual stale entries."""
+    observed = []
+    for path in folder.iterdir():
+        if not path.match("*.json"):
+            continue
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            observed.append((info.st_mtime_ns, path))
+    observed.sort(key=lambda entry: (-entry[0], entry[1].name))
+    return [path for _, path in observed]
+
+
+def _open_session_file(path: Path) -> Any:
+    """Reject non-regular files; avoid blocking on a raced POSIX FIFO."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise SessionFormatError("Select a regular JSON session file.")
+
+    def opener(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "r", encoding="utf-8", opener=opener) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise SessionFormatError("Select a regular JSON session file.")
+        return json.load(handle)
+
+
 def load_session_payload(path: str | Path) -> dict[str, Any]:
     """Read and validate a saved-session payload."""
     path = Path(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = _open_session_file(path)
     except json.JSONDecodeError as exc:
         raise SessionFormatError(f"Invalid JSON: {exc.msg}") from exc
     except (OSError, UnicodeError) as exc:

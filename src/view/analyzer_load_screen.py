@@ -12,7 +12,9 @@ from kivy.uix.screenmanager import Screen
 
 from analyzer_model import AnalyzerSessionModel
 from configs.app_config import config
-from game.session_schema import SessionFormatError, load_session_payload, summarize_session_payload
+from game.session_schema import (
+    SessionFormatError, load_session_payload, recent_session_paths, summarize_session_payload,
+)
 from util.paths import resolve_saved_sessions_dir
 from util.utils import switch_screen
 from view import analyzer_theme
@@ -28,10 +30,7 @@ class AnalyzerLoadScreen(Screen):
     recent_sessions_text = StringProperty("No saved sessions found yet.")
 
     def on_pre_enter(self, *_args) -> None:
-        saved_dir = self.default_saved_sessions_dir()
-        if "filechooser" in self.ids:
-            self.ids.filechooser.path = str(saved_dir)
-        self.refresh_recent_sessions()
+        self.refresh_recent_sessions(reset_chooser=True)
 
     def on_enter(self, *_args) -> None:
         Window.unbind(on_key_down=self.handle_window_key_down)
@@ -51,10 +50,19 @@ class AnalyzerLoadScreen(Screen):
         folder_name = config.get("data", "saved_sessions_folder") or "saved_sessions"
         return resolve_saved_sessions_dir(folder_name)
 
-    def refresh_recent_sessions(self) -> None:
-        saved_dir = self.default_saved_sessions_dir()
-        sessions = sorted(saved_dir.glob("*.json"),
-                          key=lambda path: path.stat().st_mtime, reverse=True)
+    def refresh_recent_sessions(self, *, reset_chooser: bool = False) -> None:
+        chooser = self.ids.get("filechooser")
+        try:
+            saved_dir = self.default_saved_sessions_dir()
+            sessions = recent_session_paths(saved_dir)
+        except OSError:
+            self._populate_recent_buttons([])
+            self.recent_sessions_text = (
+                "Saved session folder is unavailable. Browse another folder or use Refresh to retry."
+            )
+            return
+        if reset_chooser and chooser is not None:
+            chooser.path = str(saved_dir)
         self._populate_recent_buttons(sessions[:12])
         if sessions:
             lines = [f"{index + 1}. {escape_markup(path.name)}" for index, path in enumerate(sessions[:6])]
@@ -62,7 +70,6 @@ class AnalyzerLoadScreen(Screen):
         else:
             self.recent_sessions_text = "No saved sessions found yet."
 
-        chooser = self.ids.get("filechooser")
         if chooser is not None:
             # Kivy 2.3 has no public reload method. Use its scheduled rescan
             # without changing the browsed directory.
