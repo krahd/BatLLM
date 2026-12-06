@@ -102,6 +102,12 @@ def prompt_save_dir() -> Path:
     return prompt_asset_dir()
 
 
+def default_prompt_load_dir() -> Path:
+    """Prefer saved user prompts while retaining packaged examples as fallback."""
+    saved = prompt_save_dir()
+    return saved if saved.is_dir() else prompt_asset_dir()
+
+
 def theme_colors_path() -> Path:
     """Return the path to the Kivy theme colour properties file."""
     return view_path("theme_colors.properties")
