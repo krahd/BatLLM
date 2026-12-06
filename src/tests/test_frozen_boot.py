@@ -31,6 +31,6 @@ def test_frozen_boot_check_loads_only_local_files_and_package(monkeypatch, tmp_p
 
 def test_entrypoint_self_tests_are_before_gui_imports():
     root = Path(__file__).resolve().parents[2]
-    for path, module in (("run_batllm.py", "main"), ("run_game_analyzer.py", "analyzer_main")):
+    for path, module in (("run_batllm.py", "main"), ("run_game_analyzer.py", "analyzer_main"), ("run_batllm_helper.py", "llm.service")):
         text = (root / path).read_text(encoding="utf-8")
         assert text.index("--packaging-self-test") < text.index(f"from {module} import main")
