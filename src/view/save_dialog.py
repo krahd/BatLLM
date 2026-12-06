@@ -4,7 +4,7 @@ from kivy.lang import Builder
 from kivy.uix.popup import Popup
 from kivy.uix.label import Label
 from kivy.properties import StringProperty
-from util.paths import prompt_asset_dir
+from util.paths import prompt_asset_dir, view_path
 
 # Load the KV file in the same folder
 Builder.load_file(os.path.join(os.path.dirname(__file__), "save_dialog.kv"))
