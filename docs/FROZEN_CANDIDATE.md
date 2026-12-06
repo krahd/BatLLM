@@ -8,17 +8,18 @@ channels or enable the Modelito candidate by default.
 
 The build machine must have the maintained Python 3.10–3.12 application
 dependencies installed, including **the public pinned Modelito wheel**, and
-the optional frozen-build tool. The builder requires the wheel whose SHA-256 matches the committed publication pin, compares installed package files (including data) with that wheel before importing Modelito, and verifies the import and callable `Client`. The hash pin comes from the actual v1.4.9 [publishing job](https://github.com/krahd/modelito/actions/runs/46180417642/job/141088478328). This is package provenance checking, not attestation of the entire build environment. Install build-only tooling separately:
+the optional frozen-build tool. The builder requires the wheel whose SHA-256 matches the committed publication pin, compares installed package files (including data) with that wheel before importing Modelito, and verifies the import and callable `Client`. The hash pin comes from the actual v1.4.9 [publishing job](https://github.com/krahd/modelito/actions/runs/46180417642/job/141088478328). This is package provenance checking, not attestation of the entire build environment. Use a fresh build environment, install without compiling bytecode, and do not import Modelito before verification. A cached `.pyc` can override the verified source even with `-B`, so existing cache files are rejected, not deleted. Run the builder and its PyInstaller subprocesses in isolated no-bytecode-write mode:
 
 ```sh
-python -m pip install -r packaging/frozen/requirements-build.txt
-python tools/build_frozen_candidate.py --output /new/unused/directory
 python -m pip download --require-hashes --no-deps --only-binary=:all: -r packaging/frozen/requirements-modelito.txt --dest /new/wheel-directory
-python tools/build_frozen_candidate.py --output /new/unused/directory --allow-build --modelito-wheel /new/wheel-directory/modelito-1.4.9-py3-none-any.whl
+python -m pip install --no-compile -r requirements.txt /new/wheel-directory/modelito-1.4.9-py3-none-any.whl
+python -m pip install --no-compile -r packaging/frozen/requirements-build.txt
+python -I -B tools/build_frozen_candidate.py --output /new/unused/directory
+python -I -B tools/build_frozen_candidate.py --output /new/unused/directory --allow-build --modelito-wheel /new/wheel-directory/modelito-1.4.9-py3-none-any.whl
 ```
 
-The first command is build-environment setup, **not** part of what a student
-must do to launch an eventual verified binary. The second command only prints the planned operations. The third retrieves the hash-pinned wheel for provenance; the build environment must contain that exact package. Actual build execution requires `--allow-build`, the wheel and a
+These are build-environment commands, **not** steps a student must perform to
+launch an eventual verified binary. The fourth command only prints the planned operations. Actual build execution requires `--allow-build`, the exact wheel and a
 nonexistent output directory; it never deletes or overwrites earlier output.
 The build produces separate bundled game, analyser and console model-management helper applications and a
 candidate manifest explicitly stating what has not been verified. No

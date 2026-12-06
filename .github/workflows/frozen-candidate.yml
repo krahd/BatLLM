@@ -47,6 +47,7 @@ jobs:
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
       BATLLM_RUN_OLLAMA_SMOKE: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -63,15 +64,15 @@ jobs:
             -r packaging/frozen/requirements-modelito.txt --dest "${{ runner.temp }}/modelito-wheel"
           wheels=("${{ runner.temp }}/modelito-wheel/"*.whl)
           test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
-          python -m pip install -r requirements.txt "${wheels[0]}"
-          python -m pip install -r packaging/frozen/requirements-build.txt
+          python -m pip install --no-compile -r requirements.txt "${wheels[0]}"
+          python -m pip install --no-compile -r packaging/frozen/requirements-build.txt
           python -m pip check
 
       - name: Build the three frozen candidates
         shell: bash
         run: |
           set -euo pipefail
-          python tools/build_frozen_candidate.py \
+          python -I -B tools/build_frozen_candidate.py \
             --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build \
             --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl
 

@@ -54,7 +54,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
         if not (root / entry).is_file():
             raise FileNotFoundError(f"Missing application entry point: {entry}")
         cmd = [
-            python, "-I", "-m", "PyInstaller", "--noconfirm", "--clean",
+            python, "-I", "-B", "-m", "PyInstaller", "--noconfirm", "--clean",
             "--onedir", "--windowed" if name != "BatLLM-Helper" else "--console", "--name", name,
             "--paths", str(root / "src"),
             "--distpath", str(output / "apps"),
@@ -90,8 +90,12 @@ def verify_wheel_sources(wheel: Path, installed: Path, version: str, expected_sh
         if path.is_symlink() or path.resolve() != path:
             raise ValueError("Redirected installed Modelito package path")
         relative = path.relative_to(installed)
-        if path.is_file() and "__pycache__" not in relative.parts:
+        # Python can execute timestamp-valid cached bytecode instead of the
+        # verified source, even with -B. No unverified cache is admissible.
+        if path.is_file():
             actual[relative.as_posix()] = path.read_bytes()
+        elif not path.is_dir():
+            raise ValueError("Non-ordinary installed Modelito package path")
     if expected != actual:
         missing = sorted(expected.keys() - actual.keys())
         extra = sorted(actual.keys() - expected.keys())
@@ -101,6 +105,10 @@ def verify_wheel_sources(wheel: Path, installed: Path, version: str, expected_sh
 
 def verify_build_environment(root: Path, wheel: Path) -> tuple[str, str]:
     """Require the hash-pinned publication and exact installed package before import."""
+    if not sys.flags.isolated or not sys.dont_write_bytecode or sys.pycache_prefix is not None:
+        raise ValueError("Use python -I -B in a fresh, cache-free build environment")
+    if any(name == "modelito" or name.startswith("modelito.") for name in sys.modules):
+        raise ValueError("Modelito was imported before provenance verification")
     pins = [
         line.partition("==")[2].strip()
         for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()

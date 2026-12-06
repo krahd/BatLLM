@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import py_compile
 import sys
 from zipfile import ZipFile
 
@@ -57,6 +58,7 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     output = tmp_path / "new-candidate"
     commands = candidate.build_commands(root, output, sys.executable, platform=platform)
     assert len(commands) == 3
+    assert all(cmd[1:4] == ["-I", "-B", "-m"] for cmd in commands)
     assert all("--onedir" in cmd for cmd in commands)
     assert all("--windowed" in cmd for cmd in commands[:2])
     assert "--console" in commands[2] and "--windowed" not in commands[2]
@@ -216,3 +218,26 @@ def test_exact_wheel_sources_and_data_reject_same_version_substitution(tmp_path)
     (installed / "extra.py").write_bytes(b"pass")
     with pytest.raises(ValueError, match="extra=.*extra.py"):
         candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+
+
+def test_exact_wheel_rejects_timestamp_valid_unverified_bytecode(tmp_path):
+    installed = tmp_path.resolve() / "modelito"
+    installed.mkdir()
+    source = installed / "__init__.py"
+    good = b"Client = lambda: 'genuine'\n"
+    bad = b"Client = lambda: 'altered'\n"
+    assert len(good) == len(bad)
+    source.write_bytes(bad)
+    stamp = source.stat()
+    cache = Path(py_compile.compile(str(source), doraise=True,
+                                     invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP))
+    source.write_bytes(good)
+    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    wheel = tmp_path / "modelito-1.4.9-py3-none-any.whl"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr("modelito/__init__.py", good)
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="extra=.*__pycache__"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    cache.unlink()
+    candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
