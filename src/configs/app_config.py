@@ -6,17 +6,13 @@ import threading
 from pathlib import Path
 
 import yaml
-from kivy.config import Config as KivyConfig
 
-from util.paths import resolve_config_path
+from util.paths import resolve_config_path, src_path
 
 APP_NAME = "BatLLM"
-SHIPPED_CONFIG_PATH = Path(__file__).parent / "config.yaml"
+SHIPPED_CONFIG_PATH = src_path("configs", "config.yaml")
 CONFIG_PATH = resolve_config_path(SHIPPED_CONFIG_PATH)
 _SAVE_LOCK = threading.Lock()
-
-# Maximize the window on startup
-KivyConfig.set("graphics", "window_state", "maximized")
 
 # Default fallback values
 DEFAULTS = {

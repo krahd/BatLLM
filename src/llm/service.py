@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 import argparse
 
-from util.paths import resolve_config_path, configured_batllm_home, default_batllm_home
+from util.paths import ROOT_DIR, resolve_config_path, configured_batllm_home, default_batllm_home
 from llm.downloads import (
     DownloadCancelled as DownloadCancelled,
     candidate_download_endpoint as candidate_download_endpoint,
@@ -67,7 +67,7 @@ except Exception as exc:  # pragma: no cover - environment misconfiguration
 
 
 # Paths and defaults (shipped config + remote timeout catalog)
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = ROOT_DIR
 SHIPPED_CONFIG_PATH = ROOT / "src" / "configs" / "config.yaml"
 REMOTE_TIMEOUT_CATALOG_PATH = ROOT / "src" / "assets" / "ollama_remote_timeout_catalog.json"
 UNIX_INSTALL_URL = "https://ollama.com/install.sh"

@@ -251,7 +251,7 @@ def test_home_screen_load_prompt_suspends_escape_close_handler(monkeypatch) -> N
                 self._on_dismiss(self)
 
     monkeypatch.setattr("view.home_screen.LoadTextDialog", FakeLoadPromptDialog)
-    monkeypatch.setattr("view.home_screen.prompt_asset_dir", lambda: "/tmp/prompts")
+    monkeypatch.setattr("view.home_screen.default_prompt_load_dir", lambda: "/tmp/prompts")
     monkeypatch.setattr(
         "view.home_screen.Window.unbind",
         lambda **kwargs: window_calls.append(("unbind", kwargs.get("on_key_down"))),
@@ -265,6 +265,7 @@ def test_home_screen_load_prompt_suspends_escape_close_handler(monkeypatch) -> N
 
     assert FakeLoadPromptDialog.last is not None
     assert FakeLoadPromptDialog.last.opened is True
+    assert FakeLoadPromptDialog.last.start_dir == "/tmp/prompts"
     assert getattr(screen, "_active_load_prompt_dialog", None) is FakeLoadPromptDialog.last
     assert [call[0] for call in window_calls] == ["unbind"]
 
@@ -272,6 +273,23 @@ def test_home_screen_load_prompt_suspends_escape_close_handler(monkeypatch) -> N
 
     assert getattr(screen, "_active_load_prompt_dialog", None) is None
     assert [call[0] for call in window_calls] == ["unbind", "unbind", "bind"]
+
+
+def test_home_screen_save_prompt_uses_writable_save_folder(monkeypatch, tmp_path) -> None:
+    destination = tmp_path / "user-prompts"
+    calls = []
+    screen = SimpleNamespace(ids={"prompt_input_1": SimpleNamespace(text="sample")})
+    monkeypatch.setattr("view.home_screen.prompt_save_dir", lambda: destination)
+    monkeypatch.setattr(
+        "view.home_screen.default_prompt_load_dir",
+        lambda: tmp_path / "shipped-examples",
+    )
+    monkeypatch.setattr(
+        "view.home_screen.SaveDialog",
+        lambda **kwargs: SimpleNamespace(open=lambda: calls.append(kwargs)),
+    )
+    HomeScreen.save_prompt(screen, 1)
+    assert calls == [{"content_to_save": "sample", "start_folder": str(destination)}]
 
 
 def test_home_screen_escape_dismisses_active_load_prompt_dialog(monkeypatch) -> None:

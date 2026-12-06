@@ -1,0 +1,136 @@
+"""Opt-in, unreleased PyInstaller candidate for no-Python BatLLM launches.
+
+Build only on the target OS with the maintained Python/dependency environment.
+No installer, model download, release, tag, or upload is performed.
+"""
+
+from __future__ import annotations
+
+import argparse
+from importlib import metadata
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRYPOINTS = (("BatLLM", "run_batllm.py"), ("BatLLM-Analyzer", "run_game_analyzer.py"), ("BatLLM-Helper", "run_batllm_helper.py"))
+RESOURCE_DIRS = ("src/assets", "src/view", "src/game", "src/configs")
+IGNORED_PARTS = {"__pycache__", ".pytest_cache", "tests"}
+
+
+def bundled_files(root: Path = ROOT) -> tuple[Path, ...]:
+    """Enumerate only shipped non-Python resources; retain relative paths."""
+    entries = [root / "VERSION"]
+    for folder in RESOURCE_DIRS:
+        source = root / folder
+        if not source.is_dir():
+            raise FileNotFoundError(f"Missing required frozen resource directory: {folder}")
+        for path in source.rglob("*"):
+            if path.is_file() and path.suffix not in {".py", ".pyc", ".pyo"} and not (
+                IGNORED_PARTS & set(path.relative_to(root).parts)
+            ):
+                entries.append(path)
+    if not entries[0].is_file():
+        raise FileNotFoundError("Missing VERSION")
+    return tuple(sorted(set(entries)))
+
+
+def build_commands(root: Path, output: Path, python: str, *, platform: str) -> tuple[list[str], ...]:
+    """Pure command planning; PyInstaller owns binary bundling and OS-specific hooks."""
+    if not (platform == "darwin" or platform.startswith(("linux", "win"))):
+        raise ValueError("Frozen distribution is unsupported for this platform")
+    files = bundled_files(root)
+    # Source bundles copy this canonical schema under src/assets for v3 readers.
+    schema = root / "research/urucon2026/schema/batllm-session-v3.schema.json"
+    if not schema.is_file():
+        raise FileNotFoundError("Missing canonical research v3 session schema")
+    commands = []
+    for name, entry in ENTRYPOINTS:
+        if not (root / entry).is_file():
+            raise FileNotFoundError(f"Missing application entry point: {entry}")
+        cmd = [
+            python, "-I", "-m", "PyInstaller", "--noconfirm", "--clean",
+            "--onedir", "--windowed" if name != "BatLLM-Helper" else "--console", "--name", name,
+            "--paths", str(root / "src"),
+            "--distpath", str(output / "apps"),
+            "--workpath", str(output / "work" / name),
+            "--specpath", str(output / "spec"),
+            "--collect-data", "kivymd",
+            "--collect-submodules", "modelito",
+        ]
+        for file in files:
+            relative = file.relative_to(root)
+            cmd.extend(["--add-data", f"{file}{';' if platform.startswith('win') else ':'}{relative.parent.as_posix()}"])
+        cmd.extend(["--add-data", f"{schema}{';' if platform.startswith('win') else ':'}src/assets"])
+        cmd.append(str(root / entry))
+        commands.append(cmd)
+    return tuple(commands)
+
+
+def verify_build_environment(root: Path = ROOT) -> str:
+    """Reject a wrong or shadowed Modelito before packaging, without changing it."""
+    import modelito
+    import importlib.util
+
+    pins = [
+        line.partition("==")[2].strip()
+        for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip().lower().startswith("modelito==")
+    ]
+    if len(pins) != 1 or not pins[0]:
+        raise ValueError("Frozen candidate requires exactly one public Modelito pin")
+    dist = metadata.distribution("modelito")
+    expected_module = Path(dist.locate_file("modelito/__init__.py")).resolve()
+    spec = importlib.util.find_spec("modelito")
+    if (
+        dist.version != pins[0] or spec is None or not spec.origin
+        or Path(spec.origin).resolve() != expected_module
+        or Path(modelito.__file__).resolve() != expected_module
+        or not callable(getattr(modelito, "Client", None))
+    ):
+        raise ValueError("Imported Modelito does not match the verified public pinned installation")
+    if not (root / "src" / "main.py").is_file():
+        raise FileNotFoundError("Missing gameplay source")
+    return dist.version
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path, help="New, unused candidate directory")
+    parser.add_argument("--allow-build", action="store_true", help="Explicitly run packaging subprocesses")
+    args = parser.parse_args(argv)
+
+    output = args.output.expanduser().resolve()
+    commands = build_commands(ROOT, output, sys.executable, platform=sys.platform)
+    if not args.allow_build:
+        print("Dry run only. --allow-build is required for PyInstaller execution.")
+        print(json.dumps(commands, indent=2))
+        return 0
+    if output.exists():
+        parser.error("Output directory already exists; refusing to replace any prior build")
+    version = verify_build_environment(ROOT)
+    # A PyInstaller executable is not evidence of native first-run correctness.
+    output.mkdir(parents=True, exist_ok=False)
+    for command in commands:
+        proc = subprocess.run(command, cwd=ROOT, check=False)
+        if proc.returncode:
+            print(f"Frozen candidate build failed ({proc.returncode}); preserve {output}", file=sys.stderr)
+            return 1
+    (output / "candidate.json").write_text(json.dumps({
+        "schema_version": 1, "status": "unverified-candidate",
+        "batllm_version": (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
+        "modelito_version": version, "platform": sys.platform,
+        "applications": [name for name, _ in ENTRYPOINTS],
+        "not_verified": [
+            "native_GUI", "model_inference", "downloads", "installation",
+            "upgrades", "signing_or_notarisation", "release",
+        ],
+    }, indent=2) + "\n", encoding="utf-8")
+    print(f"Unverified frozen application candidates: {output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

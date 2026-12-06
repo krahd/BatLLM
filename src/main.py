@@ -452,6 +452,7 @@ class BatLLM(MDApp):
 
 
 def main() -> int:
+    Config.set("graphics", "window_state", "maximized")
     Config.set("kivy", "log_level", "error")
     Config.write()
     if hasattr(Window, "maximize"):

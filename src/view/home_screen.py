@@ -10,7 +10,7 @@ from util.utils import (
 )
 from view.save_dialog import SaveDialog
 from view.load_text_dialog import LoadTextDialog
-from util.paths import prompt_asset_dir, resolve_saved_sessions_dir
+from util.paths import default_prompt_load_dir, prompt_save_dir, resolve_saved_sessions_dir
 from game.history_manager import HistoryManager
 from game.game_board import GameBoard
 from game.bot import Bot
@@ -223,7 +223,7 @@ class HomeScreen(Screen):
             id (_type_): The bot id.
         """
 
-        start_folder = str(prompt_asset_dir())
+        start_folder = str(prompt_save_dir())
         ti = self.ids.get(f"prompt_input_{bot_id}")
 
         if not ti:
@@ -413,7 +413,7 @@ class HomeScreen(Screen):
                 text_input = self.ids.get(input_id)
                 text_input.text = text
 
-        start_folder = str(prompt_asset_dir())
+        start_folder = str(default_prompt_load_dir())
         dialog = LoadTextDialog(on_choice=file_dialog_callback, start_dir=start_folder)
 
         def _on_dialog_dismiss(*_args):

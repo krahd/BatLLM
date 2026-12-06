@@ -16,6 +16,11 @@ from util.compat import require_supported_python  # noqa: E402
 
 require_supported_python("BatLLM")
 
+if __name__ == "__main__" and sys.argv[1:] == ["--packaging-self-test"]:
+    from util.frozen_selftest import verify_frozen_bundle
+    raise SystemExit(verify_frozen_bundle())
+
+
 from main import main  # noqa: E402
 
 

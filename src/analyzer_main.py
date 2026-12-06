@@ -72,6 +72,7 @@ class GameAnalyzerApp(MDApp):
 def main(argv: list[str] | None = None) -> int:
     argv = argv or sys.argv[1:]
     initial_session = argv[0] if argv else None
+    Config.set("graphics", "window_state", "maximized")
     Config.set("kivy", "log_level", "error")
     Config.write()
     if hasattr(Window, "maximize"):
