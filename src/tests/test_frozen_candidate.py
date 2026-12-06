@@ -147,3 +147,15 @@ assert _schema_validator() is not None
         capture_output=True, text=True, check=False, timeout=10,
     )
     assert result.returncode == 0, result.stderr
+
+
+
+def test_frozen_prompt_save_folder_is_user_state_not_shipped_assets(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "frozen", True, raising=False)
+    monkeypatch.setenv("BATLLM_HOME", str(tmp_path / "user-state"))
+    selected = paths.prompt_save_dir()
+    assert selected == tmp_path / "user-state" / "prompts"
+    assert selected != paths.prompt_asset_dir()
+    assert not selected.exists(), "read-only path calculation must not create state"
+    monkeypatch.setattr(paths.sys, "frozen", False)
+    assert paths.prompt_save_dir() == paths.prompt_asset_dir()
