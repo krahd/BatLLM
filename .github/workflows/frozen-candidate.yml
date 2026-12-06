@@ -58,7 +58,7 @@ jobs:
           python -m pip install -r packaging/frozen/requirements-build.txt
           python -m pip check
 
-      - name: Build the two frozen candidates
+      - name: Build the three frozen candidates
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +88,7 @@ jobs:
               else:
                   candidate = folder / "apps" / name / name
               assert candidate.exists(), candidate
-              executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" else candidate
+              executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" and name != "BatLLM-Helper" else candidate
               assert executable.is_file(), executable
               result = subprocess.run([str(executable), "--packaging-self-test"],
                                       timeout=45, check=False)

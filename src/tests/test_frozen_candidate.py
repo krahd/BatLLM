@@ -139,6 +139,9 @@ def refuse_kivy(name, *args, **kwargs):
 builtins.__import__ = refuse_kivy
 from util.paths import repo_path
 from game.session_v3 import _schema_validator
+from game.replay_engine import GameplaySettingsSnapshot
+from configs.app_config import config
+assert GameplaySettingsSnapshot.from_config(config).initial_health > 0
 assert repo_path("VERSION").is_file()
 assert _schema_validator() is not None
 """
