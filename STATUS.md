@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-06 01:55
+Last updated: 2026-12-05 22:57
 
 ## Project and release phase
 
@@ -12,7 +12,14 @@ Homebrew install-smoke safety repair #88 merged at `b906fef540c8ed668bbd365af55e
 
 The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull/28) is tracked upstream in [Modelito #27](https://github.com/krahd/modelito/issues/27) and here in [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Typed inference, downloads and inventory/readiness are integrated as explicit candidates; the paired local lifecycle candidate is now implemented and tested. Defaults and release pins remain on published 1.4.9. Native acceptance, public release activation and actual legacy removal remain open, including default A4. See the [inference contract](docs/MODELITO_TYPED_CANDIDATE.md), [lifecycle contract](docs/MODELITO_LIFECYCLE_CANDIDATE.md) and [roadmap sequence](docs/ROADMAP.md#modelito-consolidation).
 
-BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
+BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. The opt-in [frozen desktop candidate](docs/FROZEN_CANDIDATE.md) now plans
+PyInstaller one-directory game and analyser bundles with included Python,
+Kivy resources, shipped configuration and version, and an exact-public-Modelito
+build preflight. It cannot replace an existing candidate, requires explicit
+build permission, and neither builds automatically in ordinary CI nor publishes.
+No executable has been built or launched from this branch yet; native
+install/game/save/analyser/recovery/signing acceptance remains mandatory.
+Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
 The [download candidate](docs/MODELITO_DOWNLOAD_CANDIDATE.md) now delegates both
 management interfaces to [Modelito PR #30](https://github.com/krahd/modelito/pull/30)
@@ -229,4 +236,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-06 01:55
+Last updated: 2026-12-05 22:57
