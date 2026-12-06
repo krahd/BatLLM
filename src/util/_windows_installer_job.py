@@ -80,6 +80,7 @@ def run(script_name: str) -> int:
     job = kernel.CreateJobObjectW(None, None)
     if not job:
         return 125
+    assigned = False
     try:
         limits = ExtendedLimits()
         limits.basic.limit_flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -89,6 +90,7 @@ def run(script_name: str) -> int:
         # job assignment, and no breakaway privilege is enabled.
         if not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
             return 125
+        assigned = True
         try:
             completed = subprocess.run(
                 ["cmd.exe", "/d", "/c", script_name], check=False, close_fds=True,
@@ -111,7 +113,12 @@ def run(script_name: str) -> int:
                 return 125
             time.sleep(0.05)
     finally:
-        kernel.CloseHandle(job)
+        # Once this process joins the job, closing its last job handle here
+        # would terminate this wrapper before it can report an exit code.
+        # Process teardown closes the non-inheritable handle and terminates
+        # any surviving descendants. Failed preflight can close it directly.
+        if not assigned:
+            kernel.CloseHandle(job)
 
 
 if __name__ == "__main__":
