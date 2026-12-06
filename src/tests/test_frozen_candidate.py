@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import py_compile
 import sys
+from zipfile import ZipFile
 
 import pytest
 
@@ -55,6 +58,7 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     output = tmp_path / "new-candidate"
     commands = candidate.build_commands(root, output, sys.executable, platform=platform)
     assert len(commands) == 3
+    assert all(cmd[1:4] == ["-I", "-B", "-m"] for cmd in commands)
     assert all("--onedir" in cmd for cmd in commands)
     assert all("--windowed" in cmd for cmd in commands[:2])
     assert "--console" in commands[2] and "--windowed" not in commands[2]
@@ -105,7 +109,7 @@ def test_allow_build_refuses_existing_output_before_spawning(monkeypatch, tmp_pa
     root = fixture_root(tmp_path)
     (root / "src/main.py").write_text("pass", encoding="utf-8")
     monkeypatch.setattr(candidate, "ROOT", root)
-    monkeypatch.setattr(candidate, "verify_build_environment", lambda _root: "1.4.9")
+    monkeypatch.setattr(candidate, "verify_build_environment", lambda *_args: pytest.fail("unexpected provenance check"))
     monkeypatch.setattr(candidate.subprocess, "run",
                         lambda *_args, **_kwargs: pytest.fail("unexpected build"))
     output = tmp_path / "existing"
@@ -174,3 +178,66 @@ def test_frozen_prompt_load_prefers_user_saved_files_then_shipped_examples(monke
     assert paths.default_prompt_load_dir() == saved
     monkeypatch.setattr(paths.sys, "frozen", False)
     assert paths.default_prompt_load_dir() == paths.prompt_asset_dir()
+
+
+def test_frozen_build_requires_published_wheel_before_creating_output(monkeypatch, tmp_path):
+    root = fixture_root(tmp_path)
+    monkeypatch.setattr(candidate, "ROOT", root)
+    monkeypatch.setattr(candidate.subprocess, "run",
+                        lambda *_args, **_kwargs: pytest.fail("unexpected build"))
+    output = tmp_path / "new"
+    with pytest.raises(SystemExit):
+        candidate.main(["--output", str(output), "--allow-build"])
+    assert not output.exists()
+
+
+def test_exact_wheel_sources_and_data_reject_same_version_substitution(tmp_path):
+    root = tmp_path.resolve()
+    installed = root / "modelito"
+    installed.mkdir()
+    wheel = root / "modelito-1.4.9-py3-none-any.whl"
+    init = b"class Client: pass\n"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr("modelito/__init__.py", init)
+        archive.writestr("modelito/data/a.json", b"{}")
+    (installed / "__init__.py").write_bytes(init)
+    (installed / "data").mkdir()
+    (installed / "data/a.json").write_bytes(b"{}")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    with pytest.raises(ValueError, match="digest"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", "0" * 64)
+    (installed / "__init__.py").write_bytes(init + b"# substitute")
+    with pytest.raises(ValueError, match="changed=.*__init__"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    (installed / "__init__.py").write_bytes(init)
+    (installed / "data/a.json").unlink()
+    with pytest.raises(ValueError, match="missing=.*a.json"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    (installed / "data/a.json").write_bytes(b"{}")
+    (installed / "extra.py").write_bytes(b"pass")
+    with pytest.raises(ValueError, match="extra=.*extra.py"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+
+
+def test_exact_wheel_rejects_timestamp_valid_unverified_bytecode(tmp_path):
+    installed = tmp_path.resolve() / "modelito"
+    installed.mkdir()
+    source = installed / "__init__.py"
+    good = b"Client = lambda: 'genuine'\n"
+    bad = b"Client = lambda: 'altered'\n"
+    assert len(good) == len(bad)
+    source.write_bytes(bad)
+    stamp = source.stat()
+    cache = Path(py_compile.compile(str(source), doraise=True,
+                                     invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP))
+    source.write_bytes(good)
+    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    wheel = tmp_path / "modelito-1.4.9-py3-none-any.whl"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr("modelito/__init__.py", good)
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="extra=.*__pycache__"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    cache.unlink()
+    candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)

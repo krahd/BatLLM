@@ -7,11 +7,14 @@ No installer, model download, release, tag, or upload is performed.
 from __future__ import annotations
 
 import argparse
-from importlib import metadata
+import hashlib
+from importlib import metadata, util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +54,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
         if not (root / entry).is_file():
             raise FileNotFoundError(f"Missing application entry point: {entry}")
         cmd = [
-            python, "-I", "-m", "PyInstaller", "--noconfirm", "--clean",
+            python, "-I", "-B", "-m", "PyInstaller", "--noconfirm", "--clean",
             "--onedir", "--windowed" if name != "BatLLM-Helper" else "--console", "--name", name,
             "--paths", str(root / "src"),
             "--distpath", str(output / "apps"),
@@ -69,11 +72,43 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
     return tuple(commands)
 
 
-def verify_build_environment(root: Path = ROOT) -> str:
-    """Reject a wrong or shadowed Modelito before packaging, without changing it."""
-    import modelito
-    import importlib.util
+def verify_wheel_sources(wheel: Path, installed: Path, version: str, expected_sha256: str) -> None:
+    """Compare all installed package files against the independently pinned wheel."""
+    if wheel.name != f"modelito-{version}-py3-none-any.whl":
+        raise ValueError("Unexpected Modelito wheel filename")
+    raw = wheel.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("Modelito wheel digest does not match the published pin")
+    with ZipFile(io.BytesIO(raw)) as archive:
+        names = [item.filename for item in archive.infolist()
+                 if item.filename.startswith("modelito/") and not item.is_dir()]
+        if not names or len(names) != len(set(names)) or "modelito/__init__.py" not in names:
+            raise ValueError("Invalid Modelito wheel package inventory")
+        expected = {name.removeprefix("modelito/"): archive.read(name) for name in names}
+    actual = {}
+    for path in installed.rglob("*"):
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("Redirected installed Modelito package path")
+        relative = path.relative_to(installed)
+        # Python can execute timestamp-valid cached bytecode instead of the
+        # verified source, even with -B. No unverified cache is admissible.
+        if path.is_file():
+            actual[relative.as_posix()] = path.read_bytes()
+        elif not path.is_dir():
+            raise ValueError("Non-ordinary installed Modelito package path")
+    if expected != actual:
+        missing = sorted(expected.keys() - actual.keys())
+        extra = sorted(actual.keys() - expected.keys())
+        changed = sorted(name for name in expected.keys() & actual.keys() if expected[name] != actual[name])
+        raise ValueError(f"Installed Modelito differs from published wheel: missing={missing}; extra={extra}; changed={changed}")
 
+
+def verify_build_environment(root: Path, wheel: Path) -> tuple[str, str]:
+    """Require the hash-pinned publication and exact installed package before import."""
+    if not sys.flags.isolated or not sys.dont_write_bytecode or sys.pycache_prefix is not None:
+        raise ValueError("Use python -I -B in a fresh, cache-free build environment")
+    if any(name == "modelito" or name.startswith("modelito.") for name in sys.modules):
+        raise ValueError("Modelito was imported before provenance verification")
     pins = [
         line.partition("==")[2].strip()
         for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
@@ -81,25 +116,47 @@ def verify_build_environment(root: Path = ROOT) -> str:
     ]
     if len(pins) != 1 or not pins[0]:
         raise ValueError("Frozen candidate requires exactly one public Modelito pin")
+    version = pins[0]
+    lock = [
+        line.split() for line in (root / "packaging/frozen/requirements-modelito.txt").read_text(
+            encoding="utf-8"
+        ).splitlines() if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if len(lock) != 1 or len(lock[0]) != 2 or lock[0][0] != f"modelito=={version}":
+        raise ValueError("Frozen Modelito wheel hash pin must match the application requirement")
+    prefix = "--hash=sha256:"
+    expected_sha256 = lock[0][1].removeprefix(prefix)
+    if (not lock[0][1].startswith(prefix) or len(expected_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in expected_sha256)):
+        raise ValueError("Invalid frozen Modelito SHA-256 pin")
     dist = metadata.distribution("modelito")
-    expected_module = Path(dist.locate_file("modelito/__init__.py")).resolve()
-    spec = importlib.util.find_spec("modelito")
+    installed = Path(dist.locate_file("modelito")).absolute()
+    expected_module = installed / "__init__.py"
+    spec = util.find_spec("modelito")
     if (
-        dist.version != pins[0] or spec is None or not spec.origin
+        dist.version != version or spec is None or not spec.origin
+        or installed.resolve() != installed
         or Path(spec.origin).resolve() != expected_module
-        or Path(modelito.__file__).resolve() != expected_module
-        or not callable(getattr(modelito, "Client", None))
     ):
+        raise ValueError("Imported Modelito does not match the verified public pinned installation")
+    verify_wheel_sources(wheel, installed, version, expected_sha256)
+    # Import only after the actual files have been checked against the pinned wheel.
+    import modelito
+
+    if (Path(modelito.__file__).resolve() != expected_module
+            or getattr(modelito, "__version__", None) != version
+            or not callable(getattr(modelito, "Client", None))):
         raise ValueError("Imported Modelito does not match the verified public pinned installation")
     if not (root / "src" / "main.py").is_file():
         raise FileNotFoundError("Missing gameplay source")
-    return dist.version
+    return version, expected_sha256
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path, help="New, unused candidate directory")
     parser.add_argument("--allow-build", action="store_true", help="Explicitly run packaging subprocesses")
+    parser.add_argument("--modelito-wheel", type=Path, help="Exact published Modelito wheel used in the build environment")
     args = parser.parse_args(argv)
 
     output = args.output.expanduser().resolve()
@@ -110,7 +167,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if output.exists():
         parser.error("Output directory already exists; refusing to replace any prior build")
-    version = verify_build_environment(ROOT)
+    if args.modelito_wheel is None:
+        parser.error("--allow-build requires --modelito-wheel for provenance verification")
+    version, wheel_sha256 = verify_build_environment(ROOT, args.modelito_wheel)
     # A PyInstaller executable is not evidence of native first-run correctness.
     output.mkdir(parents=True, exist_ok=False)
     for command in commands:
@@ -121,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     (output / "candidate.json").write_text(json.dumps({
         "schema_version": 1, "status": "unverified-candidate",
         "batllm_version": (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
-        "modelito_version": version, "platform": sys.platform,
+        "modelito_version": version, "modelito_wheel_sha256": wheel_sha256,
+        "platform": sys.platform,
         "applications": [name for name, _ in ENTRYPOINTS],
         "not_verified": [
             "native_GUI", "model_inference", "downloads", "installation",
