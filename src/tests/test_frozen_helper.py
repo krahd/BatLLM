@@ -43,3 +43,47 @@ def test_frozen_helper_rejects_other_executables_and_symlinks(tmp_path, monkeypa
 def test_source_mode_does_not_require_frozen_helper(monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     assert paths.frozen_helper_executable() is None
+
+
+
+def test_frozen_screen_uses_console_helper_without_python_fallback(monkeypatch, tmp_path):
+    import subprocess
+    from view import ollama_config_screen
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    helper = tmp_path / "BatLLM-Helper"
+    helper.touch()
+    monkeypatch.setattr(ollama_config_screen, "frozen_helper_executable", lambda: helper)
+    observed = []
+
+    def fake_run(command, **kwargs):
+        observed.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "ok", "")
+
+    monkeypatch.setattr(ollama_config_screen.subprocess, "run", fake_run)
+    monkeypatch.setenv("PYTHONPATH", "foreign")
+    result = ollama_config_screen.OllamaConfigScreen._run_ollama_helper(
+        None, "start", "--warmup-timeout", "12",
+    )
+    assert result.returncode == 0
+    assert observed[0][0] == [str(helper), "start", "--warmup-timeout", "12"]
+    assert "PYTHONPATH" not in observed[0][1]["env"]
+    observed.clear()
+    monkeypatch.setattr(ollama_config_screen, "frozen_helper_executable", lambda: None)
+    failed = ollama_config_screen.OllamaConfigScreen._run_ollama_helper(None, "stop")
+    assert failed.returncode != 0 and not observed
+
+
+def test_source_screen_keeps_original_python_helper(monkeypatch):
+    import subprocess
+    from view import ollama_config_screen
+
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    calls = []
+    monkeypatch.setattr(
+        ollama_config_screen.subprocess, "run",
+        lambda command, **kwargs: calls.append(command) or
+        subprocess.CompletedProcess(command, 0, "", ""),
+    )
+    ollama_config_screen.OllamaConfigScreen._run_ollama_helper(None, "start")
+    assert calls == [[sys.executable, "-m", "llm.service", "start"]]
