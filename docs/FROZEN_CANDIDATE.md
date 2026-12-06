@@ -27,6 +27,13 @@ candidate manifest explicitly stating what has not been verified. No
 installer, Ollama model download, API call, release/tag or distribution upload
 runs as part of this command.
 
+For a supported hosted-runner *build-only* check, the repository includes the
+manual `Frozen candidate build (manual, no publication)` GitHub Actions
+workflow. Its explicit `allow_build` input is required. It builds each
+platform independently and verifies candidate file presence but does not
+start Kivy, contact Ollama or upload executable artefacts. This is build
+evidence, not native first-run acceptance.
+
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
 configuration defaults and the version file are placed underneath that root.
 Preferences and sessions remain in the normal user-writable BatLLM directory.
