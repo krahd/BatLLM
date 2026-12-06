@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-05 23:16
+Last updated: 2026-12-05 23:19
 
 ## Project and release phase
 
@@ -14,7 +14,7 @@ The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull
 
 BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. The opt-in [frozen desktop candidate](docs/FROZEN_CANDIDATE.md) now plans
 PyInstaller one-directory game, analyser and console model-management helper bundles with included Python,
-Kivy resources, shipped configuration and version, and an exact-public-Modelito
+Kivy resources, shipped configuration and version, writable user prompt save/load defaults, and an exact-public-Modelito
 build preflight. It cannot replace an existing candidate, requires explicit
 build permission, and neither builds automatically in ordinary CI nor publishes.
 An earlier Linux CI revision built both GUI binaries but did not validate all frozen resource paths; the three-program candidate and its clean-platform build and boot checks remain under test. Native
@@ -236,4 +236,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-05 23:16
+Last updated: 2026-12-05 23:19
