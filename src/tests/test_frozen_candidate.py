@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
 import sys
+from zipfile import ZipFile
 
 import pytest
 
@@ -105,7 +107,7 @@ def test_allow_build_refuses_existing_output_before_spawning(monkeypatch, tmp_pa
     root = fixture_root(tmp_path)
     (root / "src/main.py").write_text("pass", encoding="utf-8")
     monkeypatch.setattr(candidate, "ROOT", root)
-    monkeypatch.setattr(candidate, "verify_build_environment", lambda _root: "1.4.9")
+    monkeypatch.setattr(candidate, "verify_build_environment", lambda *_args: pytest.fail("unexpected provenance check"))
     monkeypatch.setattr(candidate.subprocess, "run",
                         lambda *_args, **_kwargs: pytest.fail("unexpected build"))
     output = tmp_path / "existing"
@@ -174,3 +176,43 @@ def test_frozen_prompt_load_prefers_user_saved_files_then_shipped_examples(monke
     assert paths.default_prompt_load_dir() == saved
     monkeypatch.setattr(paths.sys, "frozen", False)
     assert paths.default_prompt_load_dir() == paths.prompt_asset_dir()
+
+
+def test_frozen_build_requires_published_wheel_before_creating_output(monkeypatch, tmp_path):
+    root = fixture_root(tmp_path)
+    monkeypatch.setattr(candidate, "ROOT", root)
+    monkeypatch.setattr(candidate.subprocess, "run",
+                        lambda *_args, **_kwargs: pytest.fail("unexpected build"))
+    output = tmp_path / "new"
+    with pytest.raises(SystemExit):
+        candidate.main(["--output", str(output), "--allow-build"])
+    assert not output.exists()
+
+
+def test_exact_wheel_sources_and_data_reject_same_version_substitution(tmp_path):
+    root = tmp_path.resolve()
+    installed = root / "modelito"
+    installed.mkdir()
+    wheel = root / "modelito-1.4.9-py3-none-any.whl"
+    init = b"class Client: pass\n"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr("modelito/__init__.py", init)
+        archive.writestr("modelito/data/a.json", b"{}")
+    (installed / "__init__.py").write_bytes(init)
+    (installed / "data").mkdir()
+    (installed / "data/a.json").write_bytes(b"{}")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    with pytest.raises(ValueError, match="digest"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", "0" * 64)
+    (installed / "__init__.py").write_bytes(init + b"# substitute")
+    with pytest.raises(ValueError, match="changed=.*__init__"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    (installed / "__init__.py").write_bytes(init)
+    (installed / "data/a.json").unlink()
+    with pytest.raises(ValueError, match="missing=.*a.json"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
+    (installed / "data/a.json").write_bytes(b"{}")
+    (installed / "extra.py").write_bytes(b"pass")
+    with pytest.raises(ValueError, match="extra=.*extra.py"):
+        candidate.verify_wheel_sources(wheel, installed, "1.4.9", digest)
