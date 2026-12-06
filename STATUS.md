@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-06 08:45
+Last updated: 2026-12-06 10:02
 
 ## Project and release phase
 
@@ -15,11 +15,11 @@ The agreed [Modelito implementation plan](https://github.com/krahd/modelito/pull
 BatLLM retains prompts, histories, game rules, parsing, explicit retry policies, recording policy and UI/consent. Existing dependency pins and v2/v3 records remain unchanged; new reasoning/provenance records need an explicit compatibility decision. The opt-in [frozen desktop candidate](docs/FROZEN_CANDIDATE.md) now plans
 PyInstaller one-directory game, analyser and console model-management helper bundles with included Python,
 Kivy resources, shipped configuration and version, writable user prompt save/load defaults, and an exact-public-Modelito
-build preflight. The provenance repair candidate compares installed package contents against the hash-pinned published wheel before import and records the wheel SHA-256. Separate review reproduced a timestamp-valid substituted bytecode cache despite matching source; the follow-up rejects unverified cache files, requires isolated no-bytecode-write build invocation and installs without precompiling. Exact follow-up build and regressions require CI. It cannot replace an existing candidate, requires explicit
+build preflight. The provenance repair candidate compares installed package contents against the hash-pinned published wheel before import and records the wheel SHA-256. Separate review reproduced a timestamp-valid substituted bytecode cache despite matching source; the follow-up rejects unverified cache files, requires isolated no-bytecode-write build invocation and installs without precompiling. PR #104 merged at `0fe4e6ff…`; all 22 applicable PR jobs passed, including frozen builds and boot checks on all three platforms. Subsequent main CI, multiplatform and dependency audit passed. It cannot replace an existing candidate, requires explicit
 build permission, and neither builds automatically in ordinary CI nor publishes.
 PR #101 merged at `bae13d7cccabab83daa642e4249f8bb69a5433af` with all 23 exact-head hosted jobs passing, including three OS frozen build and no-GUI boot checks; merged tree matched the tested tree. PR #102 merged at `560433bd70d44f2877fe38e6dbb5ee2bd2656dfb`, with all 22 hosted PR checks and the subsequent main CI, multiplatform and dependency audit successful. The game boot check exercises the GUI's actual bundled-helper subprocess route using parser help, not a runtime operation. Native
 install/game/save/analyser/recovery/signing acceptance remains mandatory.
-Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
+The analyser recovery follow-up avoids failing on stale recent-session entries and rejects non-regular session files, including a POSIX FIFO raced into the open path. It reports unavailable save folders and permits browsing elsewhere; exact-head verification remains pending. Non-technical first-run distribution and native platform acceptance remain release work. The Modelito workshop fork is deferred until the local contract and integration are stable; hosted-provider expansion is independent.
 
 The [download candidate](docs/MODELITO_DOWNLOAD_CANDIDATE.md) now delegates both
 management interfaces to [Modelito PR #30](https://github.com/krahd/modelito/pull/30)
@@ -236,4 +236,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-06 08:45
+Last updated: 2026-12-06 10:02

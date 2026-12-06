@@ -178,7 +178,7 @@ The analyzer can:
 - reconstruct the board from the saved rules and ordered plays;
 - show prompts, raw responses, parsed commands, state changes, model metadata, and replay warnings.
 
-**Refresh** updates Recent Sessions and the current file-list directory. It keeps an existing selection and refreshes its preview; a deleted selection is cleared. Long previews and recent-file summaries can be scrolled.
+**Refresh** updates Recent Sessions and the current file-list directory. It keeps an existing selection and refreshes its preview; a deleted selection is cleared. Long previews and recent-file summaries can be scrolled. If the saved-session folder is unavailable, browse another folder or retry Refresh. Recent Sessions omits missing and non-regular entries; the analyser refuses to open directories and other non-regular files.
 
 The user-facing analyzer supports the current BatLLM session schema v2. Older top-level list exports are rejected rather than replayed approximately.
 
