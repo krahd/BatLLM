@@ -49,6 +49,8 @@ class JobAccounting(ctypes.Structure):
     _fields_ = [
         ("total_user_time", ctypes.c_longlong),
         ("total_kernel_time", ctypes.c_longlong),
+        ("this_period_user_time", ctypes.c_longlong),
+        ("this_period_kernel_time", ctypes.c_longlong),
         ("total_page_fault_count", wintypes.DWORD),
         ("total_processes", wintypes.DWORD),
         ("active_processes", wintypes.DWORD),
