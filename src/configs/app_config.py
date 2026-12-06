@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from kivy.config import Config as KivyConfig
 
-from util.paths import resolve_config_path
+from util.paths import resolve_config_path, src_path
 
 APP_NAME = "BatLLM"
 SHIPPED_CONFIG_PATH = Path(__file__).parent / "config.yaml"
