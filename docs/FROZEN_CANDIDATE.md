@@ -39,6 +39,9 @@ evidence, not native first-run acceptance.
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
 configuration defaults and the version file are placed underneath that root.
 Preferences and sessions remain in the normal user-writable BatLLM directory.
+In frozen mode, newly saved prompt files default to its `prompts` folder,
+not the read-only bundle; the load dialog prefers this folder when present
+and otherwise shows shipped prompt examples. Source-mode paths are unchanged.
 Python source test files are not bundled as application data. The GUI invokes a
 bundled console helper for its existing model-management commands instead of
 attempting to treat the GUI executable as an external Python interpreter. Modelito is
