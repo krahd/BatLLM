@@ -1,5 +1,7 @@
 import os
 import tempfile
+import sys
+from pathlib import Path
 from kivy.lang import Builder
 from kivy.uix.popup import Popup
 from kivy.uix.label import Label
@@ -22,14 +24,14 @@ class SaveDialog(Popup):
         super().__init__(**kwargs)
         self.content_to_save = content_to_save
         fallback = prompt_save_dir()
-        if not fallback.is_dir() and getattr(__import__("sys"), "frozen", False):
+        if not fallback.is_dir() and getattr(sys, "frozen", False):
             try:
                 fallback.mkdir(parents=True, exist_ok=True)
             except OSError:
                 # The normal save error dialog remains available, and opening
                 # the chooser should not crash on an inaccessible state root.
                 pass
-        fallback_path = str(fallback if fallback.is_dir() else __import__("pathlib").Path.home())
+        fallback_path = str(fallback if fallback.is_dir() else Path.home())
         self.start_folder = (
             start_folder if start_folder and os.path.isdir(start_folder)
             else fallback_path
