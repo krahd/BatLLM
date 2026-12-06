@@ -15,7 +15,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRYPOINTS = (("BatLLM", "run_batllm.py"), ("BatLLM-Analyzer", "run_game_analyzer.py"))
+ENTRYPOINTS = (("BatLLM", "run_batllm.py"), ("BatLLM-Analyzer", "run_game_analyzer.py"), ("BatLLM-Helper", "run_batllm_helper.py"))
 RESOURCE_DIRS = ("src/assets", "src/view", "src/game", "src/configs")
 IGNORED_PARTS = {"__pycache__", ".pytest_cache", "tests"}
 
@@ -52,7 +52,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
             raise FileNotFoundError(f"Missing application entry point: {entry}")
         cmd = [
             python, "-I", "-m", "PyInstaller", "--noconfirm", "--clean",
-            "--onedir", "--windowed", "--name", name,
+            "--onedir", "--windowed" if name != "BatLLM-Helper" else "--console", "--name", name,
             "--paths", str(root / "src"),
             "--distpath", str(output / "apps"),
             "--workpath", str(output / "work" / name),
