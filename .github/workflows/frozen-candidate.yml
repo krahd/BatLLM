@@ -1,6 +1,14 @@
 name: Frozen candidate build (manual, no publication)
 
 on:
+  pull_request:
+    paths:
+      - "tools/build_frozen_candidate.py"
+      - "packaging/frozen/requirements-build.txt"
+      - "src/util/paths.py"
+      - "src/util/version.py"
+      - "src/configs/app_config.py"
+      - ".github/workflows/frozen-candidate.yml"
   workflow_dispatch:
     inputs:
       allow_build:
@@ -14,7 +22,7 @@ permissions:
 
 jobs:
   candidate:
-    if: ${{ inputs.allow_build }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.number == 101) }}
     name: "${{ matrix.os }} frozen candidate"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
