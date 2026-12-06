@@ -52,7 +52,7 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     commands = candidate.build_commands(root, output, sys.executable, platform=platform)
     assert len(commands) == 2
     assert all("--onedir" in cmd and "--windowed" in cmd for cmd in commands)
-    assert all("--collect-all" in cmd and "kivymd" in cmd for cmd in commands)
+    assert all("--collect-data" in cmd and "kivymd" in cmd for cmd in commands)
     assert all("--paths" in cmd and str(root / "src") in cmd for cmd in commands)
     delimiter = ";" if platform.startswith("win") else ":"
     for cmd in commands:
