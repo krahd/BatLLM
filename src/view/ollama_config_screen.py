@@ -38,7 +38,7 @@ from util.utils import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = ROOT_DIR
 
 
 def _local_model_name(value: str) -> str:
