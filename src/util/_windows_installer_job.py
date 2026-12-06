@@ -79,17 +79,17 @@ def run(script_name: str) -> int:
 
     job = kernel.CreateJobObjectW(None, None)
     if not job:
-        return 125
+        return 121
     assigned = False
     try:
         limits = ExtendedLimits()
         limits.basic.limit_flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
-            return 125
+            return 122
         # The wrapper joins before cmd.exe exists. Descendants cannot race
         # job assignment, and no breakaway privilege is enabled.
         if not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
-            return 125
+            return 123
         assigned = True
         try:
             completed = subprocess.run(
@@ -106,11 +106,11 @@ def run(script_name: str) -> int:
             if not kernel.QueryInformationJobObject(
                 job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None
             ):
-                return 125
+                return 124
             if accounting.active_processes == 1:
                 return completed.returncode if completed.returncode != 125 else 125
             if time.monotonic() >= deadline:
-                return 125
+                return 124
             time.sleep(0.05)
     finally:
         # Once this process joins the job, closing its last job handle here
