@@ -60,6 +60,7 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import subprocess
           import sys
           from pathlib import Path
           folder = Path(r"${{ runner.temp }}") / "batllm-frozen-candidate"
@@ -77,5 +78,10 @@ jobs:
               else:
                   candidate = folder / "apps" / name / name
               assert candidate.exists(), candidate
-          print("Candidate build artefacts exist; native first-run remains unverified.")
+              executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" else candidate
+              assert executable.is_file(), executable
+              result = subprocess.run([str(executable), "--packaging-self-test"],
+                                      timeout=45, check=False)
+              assert result.returncode == 0, (name, result.returncode)
+          print("Both frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
           PY
