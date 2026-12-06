@@ -25,6 +25,7 @@ from game.trace_contract import (
     utc_now_iso,
 )
 from game.replay_engine import validate_state_map
+from util.paths import repo_path
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
