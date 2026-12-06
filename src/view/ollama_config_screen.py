@@ -28,7 +28,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.screenmanager import Screen
 
 from configs.app_config import config
-from util.paths import ROOT_DIR
+from util.paths import ROOT_DIR, frozen_helper_executable
 from util.utils import (
     show_confirmation_dialog,
     show_fading_alert,
@@ -397,20 +397,26 @@ class OllamaConfigScreen(Screen):
         popup.open()
 
     def _run_ollama_helper(self, action: str, *args: str) -> subprocess.CompletedProcess:
-        # Ensure the child Python process can import the local `llm` package by
-        # setting PYTHONPATH to include the repository `src` directory.
         env = os.environ.copy()
-        src_path = str(ROOT / "src")
-        existing = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = src_path + (os.pathsep + existing if existing else "")
+        if getattr(sys, "frozen", False):
+            # A frozen graphical executable is not a Python interpreter.
+            # Refuse ambient Python and unknown helper executables.
+            helper = frozen_helper_executable()
+            if helper is None:
+                return subprocess.CompletedProcess(
+                    [action, *args], 1, "", "Bundled model-management helper is missing."
+                )
+            for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP"):
+                env.pop(key, None)
+            command = [str(helper), action, *args]
+        else:
+            src_path = str(ROOT / "src")
+            existing = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = src_path + (os.pathsep + existing if existing else "")
+            command = [sys.executable, "-m", "llm.service", action, *args]
         return subprocess.run(
-            [sys.executable, "-m", "llm.service", action, *args],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=900.0,
-            env=env,
+            command, cwd=ROOT, text=True, capture_output=True, check=False,
+            timeout=900.0, env=env,
         )
 
     def _run_ollama_command(self, *args: str) -> subprocess.CompletedProcess:
