@@ -159,3 +159,15 @@ def test_frozen_prompt_save_folder_is_user_state_not_shipped_assets(monkeypatch,
     assert not selected.exists(), "read-only path calculation must not create state"
     monkeypatch.setattr(paths.sys, "frozen", False)
     assert paths.prompt_save_dir() == paths.prompt_asset_dir()
+
+
+
+def test_frozen_prompt_load_prefers_user_saved_files_then_shipped_examples(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "frozen", True, raising=False)
+    monkeypatch.setenv("BATLLM_HOME", str(tmp_path / "data"))
+    saved = tmp_path / "data" / "prompts"
+    assert paths.default_prompt_load_dir() == paths.prompt_asset_dir()
+    saved.mkdir(parents=True)
+    assert paths.default_prompt_load_dir() == saved
+    monkeypatch.setattr(paths.sys, "frozen", False)
+    assert paths.default_prompt_load_dir() == paths.prompt_asset_dir()
