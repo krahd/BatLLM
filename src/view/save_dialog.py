@@ -4,7 +4,7 @@ from kivy.lang import Builder
 from kivy.uix.popup import Popup
 from kivy.uix.label import Label
 from kivy.properties import StringProperty
-from util.paths import prompt_asset_dir, view_path
+from util.paths import prompt_save_dir, view_path
 
 # Load the KV file in the same folder
 Builder.load_file(str(view_path("save_dialog.kv")))
@@ -16,14 +16,24 @@ class SaveDialog(Popup):
     You can control the initial folder via `start_folder`.
     """
     content_to_save = StringProperty('')
-    start_folder    = StringProperty(str(prompt_asset_dir()))
+    start_folder    = StringProperty(str(prompt_save_dir()))
 
     def __init__(self, *, content_to_save: str, start_folder: str = None, **kwargs):
         super().__init__(**kwargs)
         self.content_to_save = content_to_save
-        if start_folder:
-            fallback = str(prompt_asset_dir())
-            self.start_folder = start_folder if os.path.isdir(start_folder) else fallback
+        fallback = prompt_save_dir()
+        if not fallback.is_dir() and getattr(__import__("sys"), "frozen", False):
+            try:
+                fallback.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                # The normal save error dialog remains available, and opening
+                # the chooser should not crash on an inaccessible state root.
+                pass
+        fallback_path = str(fallback if fallback.is_dir() else __import__("pathlib").Path.home())
+        self.start_folder = (
+            start_folder if start_folder and os.path.isdir(start_folder)
+            else fallback_path
+        )
 
     def _save(self):
         folder = self.ids.filechooser.path
