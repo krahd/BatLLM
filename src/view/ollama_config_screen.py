@@ -29,6 +29,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.screenmanager import Screen
 
 from configs.app_config import config
+from util.paths import ROOT_DIR
 from util.utils import (
     show_confirmation_dialog,
     show_fading_alert,
