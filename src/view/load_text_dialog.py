@@ -12,7 +12,7 @@ from kivy.uix.popup import Popup
 from util.paths import view_path
 
 # Load the KV definition (assumes load_text_dialog.kv is alongside this file)
-Builder.load_file(os.path.join(os.path.dirname(__file__), "load_text_dialog.kv"))
+Builder.load_file(str(view_path("load_text_dialog.kv")))
 
 class LoadTextDialog(Popup):
     """
