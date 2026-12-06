@@ -135,3 +135,35 @@ def test_standalone_routes_candidate_with_owner_guard(api, monkeypatch):
     assert calls[0][1]["context_current"]()
     owner.ollama = object()
     assert not calls[0][1]["context_current"]()
+
+
+def test_exact_release_resume_refuses_unconfirmed_or_foreign_plan(api):
+    """Exercise the real upstream boundary with BatLLM's actual scoped plan."""
+    if not hasattr(api.RuntimeManager, "resume_installation"):
+        pytest.skip("requires Modelito exact-release installation candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = installation.plan_installation(endpoint=endpoint, action="update")
+    runtime = api.RuntimeManager(provider="ollama", endpoint=endpoint, application_id="batllm")
+    other = api.RuntimeManager(provider="ollama", endpoint=endpoint, application_id="other-app")
+    assert plan.status == "awaiting_user"
+    assert plan.application_id == "batllm"
+    kwargs = dict(expected_executable="/never-execute/ollama", release_version="0.40.18")
+    with pytest.raises(ValueError, match="Confirm completion"):
+        runtime.resume_installation(plan, user_step_completed=False, **kwargs)
+    with pytest.raises(ValueError, match="matching current local installation plan"):
+        other.resume_installation(plan, user_step_completed=True, **kwargs)
+
+
+def test_exact_release_resume_and_distribution_refuse_remote_plan(api, tmp_path):
+    if not hasattr(api.RuntimeManager, "resume_installation"):
+        pytest.skip("requires Modelito exact-release installation candidate")
+    endpoint = "https://example.invalid:11434"
+    plan = installation.plan_installation(endpoint=endpoint)
+    runtime = api.RuntimeManager(provider="ollama", endpoint=endpoint, application_id="batllm")
+    assert plan.status == "unsupported"
+    with pytest.raises(ValueError, match="matching current local installation plan"):
+        runtime.resume_installation(plan, expected_executable="/never-execute/ollama",
+                                    release_version="0.40.18", user_step_completed=True)
+    with pytest.raises(ValueError, match="matching current local installation plan"):
+        runtime.validate_installation_distribution(plan, artifact=tmp_path / "absent",
+                                                   release_version="0.40.18")
