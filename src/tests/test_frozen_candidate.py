@@ -32,6 +32,9 @@ def fixture_root(tmp_path: Path) -> Path:
     (tmp_path / "src/configs/config.yaml").write_text("game: {}\n", encoding="utf-8")
     (tmp_path / "src/assets/prompt.txt").write_text("sample", encoding="utf-8")
     (tmp_path / "src/assets/private.py").write_text("pass", encoding="utf-8")
+    schema = tmp_path / "research/urucon2026/schema/batllm-session-v3.schema.json"
+    schema.parent.mkdir(parents=True)
+    schema.write_text('{"type":"object"}', encoding="utf-8")
     return tmp_path
 
 
@@ -57,8 +60,9 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     delimiter = ";" if platform.startswith("win") else ":"
     for cmd in commands:
         arguments = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "--add-data"]
-        assert len(arguments) == 5
+        assert len(arguments) == 6
         assert all(delimiter in value for value in arguments)
+        assert any("batllm-session-v3.schema.json" in value and value.endswith("src/assets") for value in arguments)
         assert not any("private.py" in value for value in arguments)
     assert not output.exists(), "planning must not create or overwrite build state"
 
