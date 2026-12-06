@@ -8,7 +8,6 @@ import tempfile
 import sys
 from pathlib import Path
 
-from kivy.resources import resource_add_path
 
 
 def _application_root() -> Path:
@@ -151,6 +150,8 @@ def resolve_saved_sessions_dir(folder_name: str | Path) -> Path:
 
 def register_kivy_resource_paths() -> None:
     """Register the app resource directories with Kivy."""
+    from kivy.resources import resource_add_path
+
     for path in (
         SRC_DIR,
         ASSETS_DIR,
