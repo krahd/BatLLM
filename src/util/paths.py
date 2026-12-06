@@ -95,6 +95,13 @@ def prompt_asset_dir() -> Path:
     return asset_path("prompts")
 
 
+def prompt_save_dir() -> Path:
+    """Keep user-created prompts outside a read-only frozen application."""
+    if getattr(sys, "frozen", False):
+        return active_batllm_home() / "prompts"
+    return prompt_asset_dir()
+
+
 def theme_colors_path() -> Path:
     """Return the path to the Kivy theme colour properties file."""
     return view_path("theme_colors.properties")
