@@ -598,3 +598,15 @@ def test_windows_timeout_terminates_installer_descendant_and_preserves_stage(tmp
     finally:
         if stage_path.is_dir():
             shutil.rmtree(stage_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows Job Object ABI")
+def test_windows_job_accounting_layout_matches_win32_abi():
+    import ctypes
+    from util._windows_installer_job import JobAccounting
+
+    # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: four LARGE_INTEGER followed
+    # by four DWORD. A shorter definition misreads ActiveProcesses and can
+    # mistake an exited installer for a running descendant.
+    assert ctypes.sizeof(JobAccounting) == 48
+    assert JobAccounting.active_processes.offset == 40
