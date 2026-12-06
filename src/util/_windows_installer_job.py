@@ -49,7 +49,7 @@ class JobAccounting(ctypes.Structure):
     _fields_ = [
         ("total_user_time", ctypes.c_longlong),
         ("total_kernel_time", ctypes.c_longlong),
-        ("total_page_fault_count", wintypes.LARGE_INTEGER if hasattr(wintypes, "LARGE_INTEGER") else ctypes.c_ulonglong),
+        ("total_page_fault_count", wintypes.DWORD),
         ("total_processes", wintypes.DWORD),
         ("active_processes", wintypes.DWORD),
         ("total_terminated_processes", wintypes.DWORD),
