@@ -214,7 +214,10 @@ def _stop_installer(proc: subprocess.Popen) -> None:
 
 
 def _run_installer_script(stage_root: Path, script_name: str, timeout_seconds: float) -> tuple[int, str, str]:
-    command = ["cmd.exe", "/c", script_name] if os.name == "nt" else ["bash", script_name]
+    command = (
+        [sys.executable, "-I", str(Path(__file__).with_name("_windows_installer_job.py")), script_name]
+        if os.name == "nt" else ["bash", script_name]
+    )
     # File-backed output avoids an unbounded communicate() after a child
     # inherits an output pipe. POSIX bundles run in their own session.
     with tempfile.TemporaryFile(mode="w+t", errors="replace") as stdout, \
@@ -232,6 +235,15 @@ def _run_installer_script(stage_root: Path, script_name: str, timeout_seconds: f
             # Interrupted waits may have reaped the leader. Do not signal an
             # ambiguous group identity; preserve staging and report failure.
             raise InstallerCleanupUnverified("installer wait interrupted") from exc
+        if os.name == "nt" and proc.returncode in {121, 122, 123, 124, 125}:
+            reason = {
+                121: "job creation failed",
+                122: "job containment configuration failed",
+                123: "job assignment failed",
+                124: "job descendant cleanup unverified",
+                125: "installer child launch failed",
+            }[proc.returncode]
+            raise InstallerCleanupUnverified(f"Windows installer {reason}")
         if os.name != "nt":
             # Even a successful shell exit is insufficient if descendants
             # remain. Do not signal a group after its leader has been reaped.
