@@ -16,6 +16,11 @@ from util.compat import require_supported_python  # noqa: E402
 
 require_supported_python("BatLLM Game Analyzer")
 
+if __name__ == "__main__" and sys.argv[1:] == ["--packaging-self-test"]:
+    from util.frozen_selftest import verify_frozen_bundle
+    raise SystemExit(verify_frozen_bundle())
+
+
 from analyzer_main import main  # noqa: E402
 
 
