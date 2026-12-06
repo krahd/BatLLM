@@ -557,3 +557,44 @@ def test_uncertain_installer_cleanup_preserves_staging(monkeypatch, tmp_path):
         assert str(stage.parents[1]) in errors[0]
     finally:
         shutil.rmtree(stage.parents[1])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows job containment")
+def test_windows_installer_job_preserves_exit_code(tmp_path):
+    script = tmp_path / "install-test.bat"
+    script.write_text("@echo off\\r\\necho owned\\r\\nexit /b 7\\r\\n", encoding="utf-8")
+    code, out, err = packaging_smoke._run_installer_script(tmp_path, script.name, 10)
+    assert code == 7 and "owned" in out and not err.strip()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows job containment")
+def test_windows_timeout_terminates_installer_descendant_and_preserves_stage(tmp_path):
+    import time
+
+    (tmp_path / "VERSION").write_text("0.3.6", encoding="utf-8")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["windows_zip"]
+    archive.parent.mkdir(parents=True)
+    started = tmp_path / "child-started"
+    survived = tmp_path / "child-survived"
+    # The child has a side effect only if it escapes its enclosing Windows job.
+    code = (
+        "import time; from pathlib import Path; "
+        f"Path({str(started)!r}).write_text('started'); "
+        "time.sleep(3.5); "
+        f"Path({str(survived)!r}).write_text('survived')"
+    )
+    command = f'@echo off\\r\\n"{sys.executable}" -c "{code}"\\r\\n'
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-windows/install-batllm.bat", command)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=1.5, artifact_key="windows_zip",
+    )
+    assert started.exists(), "test-owned child did not start; job may be unavailable"
+    assert errors and "retained staging:" in errors[0]
+    stage_path = Path(errors[0].split("retained staging: ", 1)[1])
+    try:
+        time.sleep(3.8)
+        assert not survived.exists(), "installer descendant escaped Windows containment"
+    finally:
+        if stage_path.is_dir():
+            shutil.rmtree(stage_path)
