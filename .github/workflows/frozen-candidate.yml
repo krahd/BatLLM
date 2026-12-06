@@ -57,7 +57,10 @@ jobs:
           folder = Path(r"${{ runner.temp }}") / "batllm-frozen-candidate"
           report = json.loads((folder / "candidate.json").read_text())
           assert report["status"] == "unverified-candidate"
-          assert report["modelito_version"] == "1.4.9"
+          pin = next(line.split("==", 1)[1].strip() for line in
+                     Path("requirements.txt").read_text().splitlines()
+                     if line.strip().lower().startswith("modelito=="))
+          assert report["modelito_version"] == pin
           for name in ("BatLLM", "BatLLM-Analyzer"):
               if sys.platform == "darwin":
                   candidate = folder / "apps" / f"{name}.app"
