@@ -53,7 +53,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
             "--distpath", str(output / "apps"),
             "--workpath", str(output / "work" / name),
             "--specpath", str(output / "spec"),
-            "--collect-all", "kivymd",
+            "--collect-data", "kivymd",
             "--collect-submodules", "modelito",
         ]
         for file in files:
