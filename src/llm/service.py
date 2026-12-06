@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 import argparse
 
-from util.paths import resolve_config_path, configured_batllm_home, default_batllm_home
+from util.paths import ROOT_DIR, resolve_config_path, configured_batllm_home, default_batllm_home
 from llm.downloads import (
     DownloadCancelled as DownloadCancelled,
     candidate_download_endpoint as candidate_download_endpoint,
