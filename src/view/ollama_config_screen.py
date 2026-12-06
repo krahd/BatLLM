@@ -414,9 +414,14 @@ class OllamaConfigScreen(Screen):
             existing = env.get("PYTHONPATH")
             env["PYTHONPATH"] = src_path + (os.pathsep + existing if existing else "")
             command = [sys.executable, "-m", "llm.service", action, *args]
+        # Console-capable helper must not open a terminal window behind the GUI.
+        no_window = (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if getattr(sys, "frozen", False) and sys.platform == "win32" else 0
+        )
         return subprocess.run(
             command, cwd=ROOT, text=True, capture_output=True, check=False,
-            timeout=900.0, env=env,
+            timeout=900.0, env=env, creationflags=no_window,
         )
 
     def _run_ollama_command(self, *args: str) -> subprocess.CompletedProcess:
