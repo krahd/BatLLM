@@ -117,3 +117,30 @@ def test_missing_canonical_v3_schema_refuses_frozen_build(tmp_path):
     (root / "research/urucon2026/schema/batllm-session-v3.schema.json").unlink()
     with pytest.raises(FileNotFoundError, match="research v3 session schema"):
         candidate.build_commands(root, tmp_path / "output", sys.executable, platform="linux")
+
+
+
+def test_headless_schema_and_resources_do_not_import_kivy():
+    """Schema validation and data paths remain usable by research-only clients."""
+    import subprocess
+
+    code = """
+import builtins
+import sys
+sys.path.insert(0, sys.argv[1])
+original = builtins.__import__
+def refuse_kivy(name, *args, **kwargs):
+    if name == "kivy" or name.startswith("kivy."):
+        raise AssertionError("headless data paths imported Kivy")
+    return original(name, *args, **kwargs)
+builtins.__import__ = refuse_kivy
+from util.paths import repo_path
+from game.session_v3 import _schema_validator
+assert repo_path("VERSION").is_file()
+assert _schema_validator() is not None
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code, str(ROOT / "src")],
+        capture_output=True, text=True, check=False, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
