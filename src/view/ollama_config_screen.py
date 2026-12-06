@@ -10,7 +10,6 @@ import subprocess
 import sys
 import threading
 import os
-from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
