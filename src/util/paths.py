@@ -11,7 +11,17 @@ from pathlib import Path
 from kivy.resources import resource_add_path
 
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+def _application_root() -> Path:
+    """The original repository in source mode, or PyInstaller's data root."""
+    if getattr(sys, "frozen", False):
+        root = getattr(sys, "_MEIPASS", None)
+        if not isinstance(root, str) or not root:
+            raise RuntimeError("Frozen BatLLM has no resource root")
+        return Path(root).resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+ROOT_DIR = _application_root()
 SRC_DIR = ROOT_DIR / "src"
 ASSETS_DIR = SRC_DIR / "assets"
 VIEW_DIR = SRC_DIR / "view"
