@@ -109,3 +109,11 @@ def test_allow_build_refuses_existing_output_before_spawning(monkeypatch, tmp_pa
     output.mkdir()
     with pytest.raises(SystemExit):
         candidate.main(["--output", str(output), "--allow-build"])
+
+
+
+def test_missing_canonical_v3_schema_refuses_frozen_build(tmp_path):
+    root = fixture_root(tmp_path)
+    (root / "research/urucon2026/schema/batllm-session-v3.schema.json").unlink()
+    with pytest.raises(FileNotFoundError, match="research v3 session schema"):
+        candidate.build_commands(root, tmp_path / "output", sys.executable, platform="linux")
