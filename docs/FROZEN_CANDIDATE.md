@@ -44,7 +44,7 @@ not the read-only bundle; the load dialog prefers this folder when present
 and otherwise shows shipped prompt examples. Source-mode paths are unchanged.
 Python source test files are not bundled as application data. The GUI invokes a
 bundled console helper for its existing model-management commands instead of
-attempting to treat the GUI executable as an external Python interpreter. Modelito is
+attempting to treat the GUI executable as an external Python interpreter. The exact sibling path must not be redirected by a symbolic link or junction; missing or redirected helpers fail closed. Modelito is
 imported from the built application's Python environment, not from a
 developer checkout.
 

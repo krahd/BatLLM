@@ -180,7 +180,14 @@ def frozen_helper_executable() -> Path | None:
         apps = executable.parents[1]
     suffix = ".exe" if sys.platform.startswith("win") else ""
     helper = apps / "BatLLM-Helper" / ("BatLLM-Helper" + suffix)
-    return helper if helper.is_file() and not helper.is_symlink() else None
+    # A symlink or Windows junction in the parent directory must not redirect
+    # the exact sibling name to an executable elsewhere.
+    try:
+        if helper.resolve(strict=True) != helper or helper.is_symlink():
+            return None
+        return helper if helper.is_file() else None
+    except (OSError, RuntimeError):
+        return None
 
 
 def register_kivy_resource_paths() -> None:

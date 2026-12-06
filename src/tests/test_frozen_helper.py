@@ -40,6 +40,22 @@ def test_frozen_helper_rejects_other_executables_and_symlinks(tmp_path, monkeypa
     assert paths.frozen_helper_executable() is None
 
 
+def test_frozen_helper_rejects_redirected_parent_directory(tmp_path, monkeypatch):
+    game = tmp_path / "apps/BatLLM/BatLLM"
+    game.parent.mkdir(parents=True)
+    game.touch()
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "BatLLM-Helper").touch()
+    (game.parent.parent / "BatLLM-Helper").symlink_to(
+        foreign, target_is_directory=True,
+    )
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "executable", str(game))
+    assert paths.frozen_helper_executable() is None
+
+
 def test_source_mode_does_not_require_frozen_helper(monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     assert paths.frozen_helper_executable() is None
