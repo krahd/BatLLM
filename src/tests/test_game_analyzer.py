@@ -397,13 +397,23 @@ def test_recent_sessions_skip_stale_and_non_regular_entries(tmp_path, monkeypatc
 def test_recent_sessions_report_unavailable_folder_and_recover(tmp_path, monkeypatch):
     screen = AnalyzerLoadScreen()
     folder = tmp_path / "saved"
-    chooser = SimpleNamespace(path=str(tmp_path), selection=[],
-                              _trigger_update=lambda: None)
+    selected = tmp_path / "selected.json"
+    selected.write_text(json.dumps(_sample_payload()), encoding="utf-8")
+    rescans = []
+    chooser = SimpleNamespace(path=str(tmp_path), selection=[str(selected)],
+                              _trigger_update=lambda: rescans.append(True))
     screen.ids["filechooser"] = chooser
     monkeypatch.setattr(screen, "default_saved_sessions_dir", lambda: folder)
     screen.on_pre_enter()
     assert "unavailable" in screen.recent_sessions_text
     assert chooser.path == str(tmp_path)
+    assert rescans == [True]
+    assert "Games: 1" in screen.summary_text
+    selected.unlink()
+    screen.refresh_recent_sessions()
+    assert rescans == [True, True]
+    assert chooser.selection == []
+    assert screen.selected_path == ""
 
     folder.mkdir()
     (folder / "recovered.json").write_text("{}", encoding="utf-8")
@@ -448,3 +458,19 @@ def test_session_loader_rejects_fifo_before_read_and_after_open_race(tmp_path, m
     monkeypatch.setattr(os, "open", replace_then_open)
     with pytest.raises(SessionFormatError, match="regular JSON"):
         load_session_payload(selected)
+
+def test_preview_reports_inaccessible_file(tmp_path, monkeypatch):
+    selected = tmp_path / "selected.json"
+    selected.write_text("{}", encoding="utf-8")
+    original_stat = Path.stat
+
+    def inaccessible(path, *args, **kwargs):
+        if path == selected:
+            raise PermissionError("session access denied")
+        return original_stat(path, *args, **kwargs)
+
+    screen = AnalyzerLoadScreen()
+    monkeypatch.setattr(Path, "stat", inaccessible)
+    screen.load_preview(selected)
+    assert "session access denied" in screen.status_text
+    assert "incompatible" in screen.summary_text

@@ -56,28 +56,41 @@ class AnalyzerLoadScreen(Screen):
             saved_dir = self.default_saved_sessions_dir()
             sessions = recent_session_paths(saved_dir)
         except OSError:
-            self._populate_recent_buttons([])
+            self._populate_recent_buttons([], empty_message="Saved session folder is unavailable.")
             self.recent_sessions_text = (
                 "Saved session folder is unavailable. Browse another folder or use Refresh to retry."
             )
-            return
-        if reset_chooser and chooser is not None:
-            chooser.path = str(saved_dir)
-        self._populate_recent_buttons(sessions[:12])
-        if sessions:
-            lines = [f"{index + 1}. {escape_markup(path.name)}" for index, path in enumerate(sessions[:6])]
-            self.recent_sessions_text = "\n".join(lines)
         else:
-            self.recent_sessions_text = "No saved sessions found yet."
+            if reset_chooser and chooser is not None:
+                chooser.path = str(saved_dir)
+            self._populate_recent_buttons(sessions[:12])
+            if sessions:
+                lines = [f"{index + 1}. {escape_markup(path.name)}" for index, path in enumerate(sessions[:6])]
+                self.recent_sessions_text = "\n".join(lines)
+            else:
+                self.recent_sessions_text = "No saved sessions found yet."
 
         if chooser is not None:
             # Kivy 2.3 has no public reload method. Use its scheduled rescan
             # without changing the browsed directory.
             chooser._trigger_update()
-            chooser.selection = [path for path in chooser.selection if Path(path).exists()]
-            self.on_file_selection(chooser.selection)
+            selection = []
+            for path in chooser.selection:
+                try:
+                    exists = Path(path).exists()
+                except OSError:
+                    # Preserve the inaccessible selection so its preview can
+                    # explain the read failure rather than silently losing it.
+                    exists = True
+                if exists:
+                    selection.append(path)
+            chooser.selection = selection
+            self.on_file_selection(selection)
 
-    def _populate_recent_buttons(self, paths: list[Path]) -> None:
+    def _populate_recent_buttons(
+        self, paths: list[Path], *,
+        empty_message: str = "No analyzer-compatible saves have been exported yet.",
+    ) -> None:
         container = self.ids.get("recent_sessions_box")
         if container is None:
             return
@@ -89,7 +102,7 @@ class AnalyzerLoadScreen(Screen):
 
         if not paths:
             empty_label = Label(
-                text="No analyzer-compatible saves have been exported yet.",
+                text=empty_message,
                 size_hint_y=None,
                 height=dp(54),
                 halign="left",
@@ -137,12 +150,6 @@ class AnalyzerLoadScreen(Screen):
     def load_preview(self, path_like: str | Path) -> None:
         path = Path(path_like)
         self.selected_path = str(path)
-        if path.is_dir():
-            self.status_text = "Select a JSON session file, not a folder."
-            self.status_color = list(analyzer_theme.ERROR_TEXT_DARK)
-            self.summary_text = ""
-            return
-
         try:
             payload = load_session_payload(path)
         except SessionFormatError as exc:
