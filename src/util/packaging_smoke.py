@@ -235,8 +235,15 @@ def _run_installer_script(stage_root: Path, script_name: str, timeout_seconds: f
             # Interrupted waits may have reaped the leader. Do not signal an
             # ambiguous group identity; preserve staging and report failure.
             raise InstallerCleanupUnverified("installer wait interrupted") from exc
-        if os.name == "nt" and proc.returncode == 125:
-            raise InstallerCleanupUnverified("Windows installer job containment or cleanup unverified")
+        if os.name == "nt" and proc.returncode in {121, 122, 123, 124, 125}:
+            reason = {
+                121: "job creation failed",
+                122: "job containment configuration failed",
+                123: "job assignment failed",
+                124: "job descendant cleanup unverified",
+                125: "installer child launch failed",
+            }[proc.returncode]
+            raise InstallerCleanupUnverified(f"Windows installer {reason}")
         if os.name != "nt":
             # Even a successful shell exit is insufficient if descendants
             # remain. Do not signal a group after its leader has been reaped.
