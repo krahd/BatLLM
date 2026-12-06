@@ -7,7 +7,7 @@ from kivy.properties import StringProperty
 from util.paths import prompt_asset_dir, view_path
 
 # Load the KV file in the same folder
-Builder.load_file(os.path.join(os.path.dirname(__file__), "save_dialog.kv"))
+Builder.load_file(str(view_path("save_dialog.kv")))
 
 class SaveDialog(Popup):
     """
