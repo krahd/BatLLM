@@ -6,6 +6,8 @@ Discovery does not execute the executable. A plan identifies official instructio
 
 With the integrated Modelito #71 candidate, the same setup dialog also permits an optional exact-release check: open the official instructions, leave the dialog open while completing the OS step, enter the exact discovered CLI path and stable release version, and explicitly confirm completion. The original local plan is retained, and the upstream resume operation rechecks it and the observed executable/version. This is not installer execution, artifact/signature verification or a server-readiness claim. Earlier candidate APIs retain the original discovery/verification interaction. The headless helper retains its existing generic verification path.
 
+The optional staged-distribution check accepts an absolute path to the exact platform asset and the selected stable release. Only the explicit check button fetches official release metadata and hashes the local file through Modelito. The dialog retains the original plan and separates the observed file digest from CLI version evidence, OS signatures and server readiness. It never downloads, extracts or launches an installer. Cancel retires the queued check and requests cancellation of a running check; stale results are not displayed.
+
 Headless equivalents (with the checkout's `src` on PYTHONPATH):
 
 ```sh
