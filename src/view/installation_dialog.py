@@ -23,7 +23,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         text="\n\n".join((
             installation.installation_message(evidence), plan.instructions,
             plan.instructions_url or "",
-            "Verify CLI runs the displayed executable's version command once. "
+            "Verify CLI runs the displayed executable's version command once "
+            f"(timeout {installation.CLI_VERIFICATION_TIMEOUT:g} seconds). "
             "It does not establish server readiness or binary authenticity.",
             ("Optional: complete the OS step yourself, then enter the exact discovered CLI path "
              "and stable release version to confirm and verify the original plan." if on_resume else ""),

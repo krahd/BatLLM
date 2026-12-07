@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from importlib import import_module
+import sys
 
 import pytest
 
@@ -406,3 +407,35 @@ def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, mon
     assert check("/fixture/distribution", "0.12.6", results.append)
     assert len(results) == 2
     assert "SHA-256 " + "b" * 64 in results[-1]
+
+
+@pytest.mark.parametrize("exact_resume", [False, True])
+@pytest.mark.parametrize("explicit_timeout", [False, True])
+def test_cli_verification_budget_reaches_real_upstream(api, monkeypatch, exact_resume, explicit_timeout):
+    """Both consumer bridges delegate exactly once with the bounded native budget."""
+    if exact_resume and not installation.supports_exact_resume():
+        pytest.skip("requires Modelito exact-release installation candidate")
+    endpoint = "http://127.0.0.1:11434"
+    executable = "/fixture/ollama"
+    version = "0.40.18"
+    calls = []
+    module = import_module("modelito._runtime_installation")
+
+    def probe(manager, path, timeout):
+        calls.append((manager.endpoint, path, timeout))
+        return api.RuntimeInstallation("ollama", endpoint, "batllm", "verified",
+                                       executable=path, client_version=version)
+
+    monkeypatch.setattr(module, "verify_installation", probe)
+    kwargs = dict(endpoint=endpoint, executable=executable)
+    if explicit_timeout:
+        kwargs["timeout"] = 2.0
+    if exact_resume:
+        result = installation.resume_installation(
+            plan=installation.plan_installation(endpoint=endpoint), release_version=version,
+            user_step_completed=True, **kwargs)
+    else:
+        result = installation.verify_installation(**kwargs)
+    expected = 2.0 if explicit_timeout else (60.0 if sys.platform == "darwin" else 15.0)
+    assert result.status == "verified"
+    assert calls == [(endpoint, executable, expected)]
