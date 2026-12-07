@@ -1,0 +1,190 @@
+"""Explicit native Linux paired-consumer acceptance on a disposable hosted runner.
+
+The desktop connector/parser and research gameplay run against actual Ollama.
+This is not native GUI, interactive installer, upgrade or release acceptance.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import subprocess
+import sys
+from unittest.mock import patch
+
+
+class AcceptanceFailure(RuntimeError):
+    """A fixed, locally defined diagnostic code."""
+
+
+def require(condition, code):
+    if not condition:
+        raise AcceptanceFailure(code)
+
+
+def verify_response(response, consumer_text, model, *, trim):
+    """Bind the consumer input to the same retained typed response."""
+    require(response is not None, "missing_response")
+    require(response.status == "completed", "response_not_completed")
+    require(response.model == model, "wrong_response_model")
+    require(isinstance(response.text, str) and bool(response.text.strip()), "empty_answer")
+    require("".join(part.text for part in response.answer_parts) == response.text,
+            "answer_parts_mismatch")
+    require(response.reasoning_status == "available"
+            and isinstance(response.reasoning_text, str) and bool(response.reasoning_text.strip()),
+            "reasoning_not_observed")
+    require(response.raw is None and response.continuation is None, "unexpected_retention")
+    require(consumer_text == (response.text.strip() if trim else response.text),
+            "consumer_answer_mismatch")
+
+
+def run(args, report):
+    require(sys.platform == "linux" and platform.machine() == "x86_64"
+            and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "krahd/BatLLM"
+            and os.environ.get("BATLLM_NATIVE_PAIR") == "github-hosted",
+            "explicit_standard_hosted_linux_only")
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    root = temp / "batllm-native-pair"
+    require(not root.exists(), "root_already_exists")
+    source = args.modelito_source.resolve(strict=True)
+    artifact = args.archive.resolve(strict=True)
+    require(artifact.parent == temp and artifact.is_file()
+            and artifact.name == "ollama-linux-amd64.tar.zst", "unexpected_archive")
+    root.mkdir(mode=0o700)
+    for name in ("home", "tmp", "models", "install", "app"):
+        (root / name).mkdir(mode=0o700)
+    os.environ.clear()
+    os.environ.update({
+        "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
+        "PATH": str(root / "install" / "bin") + ":/usr/bin:/bin:/usr/sbin",
+        "LANG": "C.UTF-8", "OLLAMA_MODELS": str(root / "models"),
+        "OLLAMA_NO_CLOUD": "1", "OLLAMA_CONTEXT_LENGTH": "2048",
+        "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+        "BATLLM_HOME": str(root / "app"),
+        "KIVY_WINDOW": "mock", "KIVY_NO_ARGS": "1",
+        "KIVY_NO_CONSOLELOG": "1", "KIVY_NO_FILELOG": "1",
+    })
+    # The workflow verifies the exact upstream checkout and installed wheel.
+    upstream = runpy.run_path(str(source / "scripts" / "check_hosted_native_ollama.py"))
+    from modelito.runtime import RuntimeManager, DownloadProgress
+    from modelito._http_deadline import _direct_origin
+
+    model_name = upstream["MODEL"]
+    preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
+                               application_id="hosted-native-paired-consumer")
+    plan = preflight.plan_installation()
+    digest = preflight.validate_installation_distribution(
+        plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
+    )
+    require(digest == upstream["ASSET_SHA256"], "archive_digest_mismatch")
+    report["official_asset_sha256"] = digest
+    install = root / "install"
+    subprocess.run(["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
+                    "-xf", str(artifact), "-C", str(install)], check=True, timeout=180)
+    cli = (install / "bin" / "ollama").resolve(strict=True)
+    require(cli.is_relative_to(install), "installed_cli_outside_staging")
+    upstream["verify_native_cli"](preflight, plan, cli, False, report)
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "src"))
+    from configs.app_config import config
+    from game.ollama_connector import OllamaConnector
+    from game.replay_engine import parse_model_response
+    from game.research_runtime import InvocationPolicy, MediatedGameRuntime, ModelitoChatClient
+    from game.trace_verifier import verify_payload
+    from tests.test_trace_contract import initial_state, rules
+
+    require(config._path.resolve().is_relative_to(root / "app"), "configuration_not_isolated")
+    with upstream["owned_server"](root, "paired-consumer", report) as (runtime, child):
+        with _direct_origin(runtime.endpoint):
+            require(not runtime.list_models(timeout=10), "store_not_empty")
+            progress = 0
+            with runtime.download(model_name, timeout=420) as operation:
+                for event in operation:
+                    if isinstance(event, DownloadProgress):
+                        progress += 1
+                completed = operation.result
+                require(completed is not None and operation.state == "completed",
+                        "native_download_unverified")
+            model = completed.installed_model
+            require(model.digest is not None and model.remote_model is None
+                    and model.remote_host is None and model.name == model_name,
+                    "local_model_unverified")
+            manifest_digest = model.digest.removeprefix("sha256:")
+            require(manifest_digest.startswith(upstream["MODEL_DIGEST_PREFIX"]),
+                    "selected_model_changed")
+            upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+            inventory = runtime.list_models(timeout=10)
+            require(inventory == (model,), "unexpected_inventory")
+            report["model_digest"] = model.digest
+            report["download_progress_events"] = progress
+            port = int(runtime.endpoint.rsplit(":", 1)[1])
+            for section, key, value in (
+                ("llm", "url", "http://127.0.0.1"),
+                ("llm", "port", port), ("llm", "model", model_name),
+                ("llm", "model_timeouts", {}), ("llm", "timeout", 180),
+                ("llm", "num_ctx", 2048), ("llm", "num_predict", 1024),
+                ("llm", "max_tokens", None), ("llm", "stop", None),
+                ("llm", "debug_requests", False),
+                ("game", "independent_contexts", True),
+                ("game", "prompt_augmentation", False),
+            ):
+                config.set_temporary(section, key, value)
+            desktop = OllamaConnector(typed_inference=True, capture_reasoning=True,
+                                      capture_diagnostics=True)
+            prompt = "Return exactly the single letter M, without explanation."
+            # A single actual application attempt is observed; no response is replaced.
+            with patch.object(desktop.client, "chat", wraps=desktop.client.chat) as observed:
+                answer = desktop.send_prompt_to_llm_sync(1, user_text=prompt, game_state={})
+                require(observed.call_count == 1, "desktop_retry_observed")
+            verify_response(desktop.client.last_response, answer, model_name, trim=True)
+            parsed = parse_model_response(answer)
+            require(parsed.raw_response == answer, "desktop_parser_input_mismatch")
+            require(desktop._get_history_ref(1)[-1]["content"] == answer, "desktop_history_mismatch")
+            require(child.poll() is None, "runtime_not_running")
+            require(runtime.list_models(timeout=10) == inventory, "model_changed")
+            client = ModelitoChatClient(host="http://127.0.0.1", port=port,
+                                       typed_inference=True, capture_reasoning=True,
+                                       capture_diagnostics=True)
+            research = MediatedGameRuntime(
+                client=client, initial_state=initial_state(), rules=rules(),
+                policy=InvocationPolicy(model=model_name, endpoint=runtime.endpoint + "/api/chat",
+                                        options={"timeout": 180, "num_ctx": 2048, "num_predict": 1024}),
+                prompt_augmentation=False,
+            )
+            play = research.play(bot_id=1, human_prompt=prompt)
+            verify_response(client.last_response, play["response"]["text"], model_name, trim=False)
+            require(play["attempts"] == 1, "research_retry_observed")
+            require(play["normalized_command"] ==
+                    parse_model_response(client.last_response.text).normalized_cmd,
+                    "research_parser_mismatch")
+            require(play["status"] in ("ok", "invalid-command"), "research_invocation_failed")
+            require(verify_payload(research.session_payload()).valid, "v3_verification_failed")
+            require(runtime.list_models(timeout=10) == inventory, "model_changed")
+            upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+            require(child.poll() is None, "runtime_not_running")
+            report.update(desktop_typed_answer_and_parser=True, research_typed_play_and_v3=True,
+                          reasoning_separate=True, desktop_attempts=1, research_attempts=1)
+    require(child.poll() is not None, "owned_child_not_reaped")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--modelito-source", type=Path, required=True)
+    parser.add_argument("--archive", type=Path, required=True)
+    report = {}
+    try:
+        run(parser.parse_args(), report)
+    except AcceptanceFailure as exc:
+        report["failure"] = str(exc)
+    except Exception as exc:
+        report["failure_type"] = type(exc).__name__
+    print(json.dumps(report, sort_keys=True))
+    return int("failure" in report or "failure_type" in report)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

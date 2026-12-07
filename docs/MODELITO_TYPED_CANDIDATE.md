@@ -96,3 +96,9 @@ The next paired management stage starts with deadline/cancellation-safe
 downloads. This inference change does not remove BatLLM's management code or
 resolve its default download deadline defect. Dependency activation, duplicate
 management removal and workshop synchronisation follow verified upstream work.
+
+## Native paired-consumer candidate
+
+The branch-gated Linux paired-consumer candidate reuses the exact Modelito #79 wheel and upstream authenticated official-distribution/private owned-runtime helpers. It requires real typed desktop connector/parser and research gameplay/v3 verification, separate observed reasoning, one application attempt each, pinned local model digest and private-store identity. This is a candidate acceptance harness, not a native GUI, clean-machine installer or upgrade result; exact-head execution remains pending.
+
+The dedicated public hosted Linux PR workflow is restricted to the explicitly selected same-repository branch. It uses a disposable store and exact official Ollama archive, imports the exact installed Modelito wheel, and reports only content-free observations. The desktop path is connector plus parser, not a rendered board. The research path is an actual play and independently verified v3 session. Invalid game commands may be valid provider answers; the test checks parser fidelity, not model obedience. No reasoning or answer text is included in the evidence report.
