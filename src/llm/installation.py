@@ -6,11 +6,11 @@ import os
 import re
 import sys
 
+from llm.downloads import candidate_download_endpoint
+
 
 # Match the bounded native verification budgets, including macOS cold launch.
 CLI_VERIFICATION_TIMEOUT = 60.0 if sys.platform == "darwin" else 15.0
-
-from llm.downloads import candidate_download_endpoint
 
 
 class InstallationCandidateUnavailable(RuntimeError):
