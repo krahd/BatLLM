@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 
 from llm.downloads import candidate_download_endpoint
 
@@ -78,6 +79,46 @@ def supports_exact_resume():
     except ImportError:
         return False
     return callable(getattr(getattr(api, "RuntimeManager", None), "resume_installation", None))
+
+
+def supports_distribution_verification():
+    """Availability is independent of earlier installation candidate APIs."""
+    try:
+        api = importlib.import_module("modelito.runtime")
+    except ImportError:
+        return False
+    return (callable(getattr(getattr(api, "RuntimeManager", None),
+                             "validate_installation_distribution", None))
+            and callable(getattr(api, "CancellationToken", None)))
+
+
+def distribution_cancellation():
+    if not supports_distribution_verification():
+        raise InstallationCandidateUnavailable("The selected distribution verification API is unavailable.")
+    return importlib.import_module("modelito.runtime").CancellationToken()
+
+
+def validate_distribution(*, endpoint, plan, artifact, release_version, confirmed,
+                          cancellation=None, backend=None, runtime_factory=None):
+    """Check a user-selected staged file; never download or execute it."""
+    if confirmed is not True:
+        raise ValueError("Confirm the official metadata and local file check explicitly.")
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    validate = getattr(runtime, "validate_installation_distribution", None)
+    if not callable(getattr(api.RuntimeManager, "validate_installation_distribution", None)) or not callable(validate):
+        raise InstallationCandidateUnavailable("The selected distribution verification API is unavailable.")
+    _checked(plan, api.RuntimeInstallPlan, runtime)
+    if plan.status != "awaiting_user":
+        raise ValueError("Use the matching current local installation plan.")
+    try:
+        digest = validate(plan, artifact=artifact, release_version=release_version,
+                          cancellation=cancellation)
+    except api.RuntimeOperationError as exc:
+        # Upstream provider failures do not inherit RuntimeError.
+        raise RuntimeError(f"Distribution verification failed ({exc.code}).") from None
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise RuntimeError("Modelito returned incompatible distribution digest evidence.")
+    return digest
 
 
 def resume_installation(*, endpoint, plan, executable, release_version, user_step_completed,

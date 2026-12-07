@@ -15,7 +15,8 @@ from kivy.uix.textinput import TextInput
 from llm import installation
 
 
-def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None):
+def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None,
+                on_distribution=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
     scroll = ScrollView()
     detail = Label(
@@ -33,7 +34,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     scroll.add_widget(detail)
     layout.add_widget(scroll)
     buttons = BoxLayout(size_hint_y=None, height=48, spacing=8)
-    popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, 0.82 if on_resume else 0.65))
+    popup_height = 0.90 if on_distribution else (0.82 if on_resume else 0.65)
+    popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, popup_height))
     open_button = Button(text="Official instructions", disabled=plan.status != "awaiting_user")
     verify_button = Button(text="Verify CLI", disabled=evidence.status != "candidate_found")
     close = Button(text="Cancel")
@@ -67,7 +69,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         buttons.add_widget(button)
     layout.add_widget(buttons)
     if on_resume is not None:
-        advanced = BoxLayout(orientation="vertical", size_hint_y=None, height=152, spacing=4)
+        advanced = BoxLayout(orientation="vertical", size_hint_y=None,
+                             height=280 if on_distribution else 152, spacing=4)
         advanced.add_widget(Label(
             text="Optional exact-release check",
             size_hint_y=None, height=32,
@@ -77,18 +80,62 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         version = TextInput(hint_text="Exact stable release (x.y.z)", multiline=False)
         confirm = Button(text="Confirm OS step & verify version", disabled=True)
 
+        advanced.add_widget(executable)
+        advanced.add_widget(version)
+        checking = False
+
         def refresh(*_):
-            confirm.disabled = not bool(executable.text and version.text)
+            confirm.disabled = checking or not bool(executable.text and version.text)
+            if on_distribution is not None:
+                check.disabled = checking or not bool(artifact.text and version.text)
+                artifact.disabled = checking
+                version.disabled = checking
+
+        if on_distribution is not None:
+            artifact = TextInput(hint_text="Optional staged distribution: absolute file path",
+                                 multiline=False)
+            check = Button(text="Check file against official GitHub metadata", disabled=True)
+            distribution_result = Label(text="File check does not verify OS signature or installed CLI.",
+                                        size_hint_y=None, height=56, halign="left", valign="middle")
+            distribution_result.bind(size=lambda obj, size: setattr(obj, "text_size", size))
+
+            def finish_check(message):
+                nonlocal checking
+                checking = False
+                verify_button.disabled = evidence.status != "candidate_found"
+                distribution_result.text = message
+                refresh()
+
+            def check_file(*_):
+                nonlocal checking
+                if checking or not artifact.text or not version.text:
+                    return
+                checking = True
+                verify_button.disabled = True
+                distribution_result.text = "Checking selected file and official release metadata..."
+                refresh()
+                if not on_distribution(artifact.text, version.text, finish_check):
+                    finish_check("File check not started; use the current setup plan.")
+
+            def selection_changed(*_):
+                distribution_result.text = "Selected file or release changed; check again."
+                refresh()
+
+            artifact.bind(text=selection_changed)
+            version.bind(text=selection_changed)
+            check.bind(on_release=check_file)
+            for widget in (artifact, check, distribution_result):
+                advanced.add_widget(widget)
 
         executable.bind(text=refresh)
-        version.bind(text=refresh)
+        if on_distribution is None:
+            version.bind(text=refresh)
         def confirm_release(*_):
             path, selected_version = executable.text, version.text
             choose(lambda: on_resume(path, selected_version))
 
         confirm.bind(on_release=confirm_release)
-        for widget in (executable, version, confirm):
-            advanced.add_widget(widget)
+        advanced.add_widget(confirm)
         layout.add_widget(advanced)
     popup.open()
 
@@ -130,18 +177,21 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         consumed = False
         cancelled = False
         guide_opened = False
+        distribution_token = None
         exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
 
         def cancel_dialog():
             nonlocal cancelled
             cancelled = True
+            if distribution_token is not None:
+                distribution_token.cancel()
 
         def active():
             return not cancelled and current()
 
         def take():
             nonlocal consumed
-            if consumed or not active():
+            if consumed or distribution_token is not None or not active():
                 return False
             consumed = True
             return True
@@ -210,7 +260,45 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the explicitly selected CLI release...")
             worker(work)
 
-        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None, cancel_dialog)
+        def verify_distribution(artifact, release_version, done):
+            nonlocal distribution_token
+            if (not exact_resume or not installation.supports_distribution_verification()
+                    or not artifact or not release_version or consumed
+                    or distribution_token is not None or not active()):
+                return False
+            token = installation.distribution_cancellation()
+            distribution_token = token
+
+            def work():
+                if not active():
+                    token.cancel()
+                    return
+                try:
+                    digest = installation.validate_distribution(
+                        endpoint=endpoint, plan=plan, artifact=artifact,
+                        release_version=release_version, confirmed=True,
+                        cancellation=token, backend="modelito")
+                    message = (f"Release {release_version}: SHA-256 {digest}. "
+                               "Observed file only; OS signature and installed CLI unverified.")
+                except (ValueError, TypeError, RuntimeError, OSError) as exc:
+                    message = f"File check failed: {exc}"
+
+                def finish(*_):
+                    nonlocal distribution_token
+                    if distribution_token is token:
+                        distribution_token = None
+                        if active():
+                            done(message)
+
+                Clock.schedule_once(finish, 0)
+
+            worker(work)
+            return True
+
+        distribution = (verify_distribution if exact_resume
+                        and installation.supports_distribution_verification() else None)
+        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None,
+                    cancel_dialog, distribution)
 
     def discover():
         if not current():

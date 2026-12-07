@@ -48,6 +48,7 @@ def flow(api, monkeypatch):
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: calls.append(("plan", kw)) or plan)
     monkeypatch.setattr(installation, "verify_installation", lambda **kw: calls.append(("verify", kw)) or verified)
     monkeypatch.setattr(installation, "resume_installation", lambda **kw: calls.append(("resume", kw)) or verified)
+    monkeypatch.setattr(installation, "validate_distribution", lambda **kw: calls.append(("distribution", kw)) or "a" * 64)
     monkeypatch.setattr(installation_dialog.Clock, "schedule_once", lambda fn, *a: fn(0))
     monkeypatch.setattr(installation_dialog, "_show_setup", lambda *args: presented.append(args))
     monkeypatch.setattr(installation_dialog.webbrowser, "open", lambda url: calls.append(("browser", url)) or True)
@@ -172,7 +173,7 @@ def test_exact_release_resume_and_distribution_refuse_remote_plan(api, tmp_path)
 
 def test_same_dialog_resumes_original_plan_after_guide(flow):
     flow.request()
-    _, plan, open_instructions, _, resume, _ = flow.presented[0]
+    _, plan, open_instructions, _, resume, _ = flow.presented[0][:6]
     if resume is None:
         pytest.skip("requires Modelito exact-release installation candidate")
     open_instructions()
@@ -243,7 +244,7 @@ def test_cancelled_setup_does_not_open_queued_browser_or_resume(flow):
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
-    _, _, open_instructions, verify, resume, cancel = flow.presented[0]
+    _, _, open_instructions, verify, resume, cancel = flow.presented[0][:6]
     if resume is None:
         pytest.skip("requires Modelito exact-release installation candidate")
     open_instructions()
@@ -260,7 +261,7 @@ def test_resume_retires_queued_guide(flow):
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
-    _, _, open_instructions, _, resume, _ = flow.presented[0]
+    _, _, open_instructions, _, resume, _ = flow.presented[0][:6]
     if resume is None:
         pytest.skip("requires Modelito exact-release installation candidate")
     open_instructions()
@@ -274,8 +275,134 @@ def test_resume_retires_queued_guide(flow):
 def test_earlier_candidate_preserves_original_one_shot_guide(flow, monkeypatch):
     monkeypatch.setattr(installation, "supports_exact_resume", lambda: False)
     flow.request()
-    _, _, open_instructions, verify, resume, _ = flow.presented[0]
+    _, _, open_instructions, verify, resume, _ = flow.presented[0][:6]
     assert resume is None
     open_instructions()
     verify()
     assert [name for name, _ in flow.calls] == ["inspect", "plan", "browser"]
+
+
+def test_distribution_check_is_explicit_and_retains_plan(flow):
+    flow.request()
+    _, plan, _, _, resume, _, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    call = flow.calls[-1][1]
+    assert call["plan"] is plan
+    assert call["confirmed"] is True
+    assert call["endpoint"] == flow.owner.endpoint
+    assert call["artifact"] == "/fixture/distribution"
+    assert call["release_version"] == "0.12.6"
+    assert "SHA-256 " + "a" * 64 in results[0]
+    assert "installed CLI unverified" in results[0]
+    resume("/fixture/ollama", "0.12.6")
+    assert flow.calls[-1][0] == "resume"
+    assert flow.calls[-1][1]["plan"] is plan
+
+
+def test_distribution_cancel_before_worker_does_not_access_file(flow):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, _, verify, resume, cancel, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert not check("/fixture/other", "0.12.6", results.append)
+    verify()
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    cancel()
+    workers.pop(0)()
+    assert not results
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+
+
+def test_distribution_superseded_worker_cannot_publish(flow):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    check = flow.presented[0][6]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    flow.request()
+    workers.pop(0)()
+    assert not results
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "inspect", "plan"]
+
+
+def test_distribution_bridge_consent_and_digest(api, monkeypatch):
+    if not installation.supports_distribution_verification():
+        pytest.skip("requires exact-release distribution candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = installation.plan_installation(endpoint=endpoint)
+    calls = []
+    def validate(manager, selected, **kwargs):
+        calls.append((manager, selected, kwargs))
+        return "a" * 64
+    monkeypatch.setattr(api.RuntimeManager, "validate_installation_distribution", validate)
+    token = installation.distribution_cancellation()
+    args = dict(endpoint=endpoint, plan=plan, artifact="/fixture/distribution",
+                release_version="0.12.6", cancellation=token)
+    with pytest.raises(ValueError, match="Confirm"):
+        installation.validate_distribution(confirmed=False, **args)
+    assert not calls
+    assert installation.validate_distribution(confirmed=True, **args) == "a" * 64
+    assert calls[0][1] is plan
+    assert calls[0][2] == dict(artifact="/fixture/distribution", release_version="0.12.6",
+                               cancellation=token)
+    monkeypatch.setattr(api.RuntimeManager, "validate_installation_distribution", lambda *a, **k: "invalid")
+    with pytest.raises(RuntimeError, match="incompatible distribution digest"):
+        installation.validate_distribution(confirmed=True, **args)
+
+
+def test_distribution_bridge_maps_real_provider_failure(api, monkeypatch):
+    if not installation.supports_distribution_verification():
+        pytest.skip("requires exact-release distribution candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = installation.plan_installation(endpoint=endpoint)
+    def fail(*args, **kwargs):
+        raise api.RuntimeOperationError("fixture failure", code="distribution_digest")
+    monkeypatch.setattr(api.RuntimeManager, "validate_installation_distribution", fail)
+    with pytest.raises(RuntimeError, match="distribution_digest"):
+        installation.validate_distribution(endpoint=endpoint, plan=plan,
+                                           artifact="/fixture/distribution",
+                                           release_version="0.12.6", confirmed=True)
+
+
+def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypatch):
+    flow.request()
+    _, _, _, _, _, cancel, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    def cancelled_check(**kwargs):
+        cancel()
+        assert kwargs["cancellation"].cancelled
+        return "a" * 64
+    monkeypatch.setattr(installation, "validate_distribution", cancelled_check)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert not results
+
+
+def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, monkeypatch):
+    flow.request()
+    _, _, _, _, _, _, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    def failure(**kwargs):
+        raise RuntimeError("distribution_digest")
+    monkeypatch.setattr(installation, "validate_distribution", failure)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert results == ["File check failed: distribution_digest"]
+    monkeypatch.setattr(installation, "validate_distribution", lambda **kw: "b" * 64)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert len(results) == 2
+    assert "SHA-256 " + "b" * 64 in results[-1]
