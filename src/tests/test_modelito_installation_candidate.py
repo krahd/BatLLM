@@ -11,6 +11,9 @@ from view import installation_dialog
 from view.ollama_config_screen import OllamaConfigScreen
 
 
+_REAL_SHOW_SETUP = installation_dialog._show_setup
+
+
 @pytest.fixture
 def api(monkeypatch):
     try:
@@ -534,3 +537,78 @@ def test_download_dialog_cancel_before_worker(flow, monkeypatch):
     cancel()
     workers.pop(0)()
     assert not results
+
+
+def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypatch):
+    if not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    flow.request()
+    evidence, plan = flow.presented[0][:2]
+    widgets, calls = [], []
+
+    class Widget:
+        """Minimal binding surface; no native Kivy rendering."""
+        def __init__(self, **kwargs):
+            self.text = ""
+            self.bindings = {}
+            self.children = []
+            self.__dict__.update(kwargs)
+            widgets.append(self)
+
+        def bind(self, **kwargs):
+            self.bindings.update(kwargs)
+
+        def setter(self, name):
+            return lambda _, value: setattr(self, name, value)
+
+        def add_widget(self, widget):
+            self.children.append(widget)
+
+        def open(self):
+            pass
+
+        def dismiss(self):
+            if "on_dismiss" in self.bindings:
+                self.bindings["on_dismiss"](self)
+
+        def enter(self, text):
+            self.text = text
+            if "text" in self.bindings:
+                self.bindings["text"](self, text)
+
+        def click(self):
+            if not self.disabled:
+                self.bindings["on_release"](self)
+
+    for name in ("BoxLayout", "ScrollView", "Label", "Popup", "Button", "TextInput"):
+        monkeypatch.setattr(installation_dialog, name, Widget)
+
+    def operation(*args, **kwargs):
+        calls.append((args, kwargs))
+        return True
+
+    # flow replaces _show_setup; use the actual function captured before the fixture.
+    show = _REAL_SHOW_SETUP
+    show(evidence, plan, lambda: None, lambda: None, lambda *_: None,
+         lambda: None, operation)
+    fields = {getattr(w, "hint_text", ""): w for w in widgets}
+    button = next(w for w in widgets if w.text == "Download exact release (no install)")
+    assert button.disabled
+    fields["Exact stable release (x.y.z)"].enter("0.40.18")
+    fields["Official asset: absolute file path"].enter("/fixture/asset")
+    ceiling = fields["Maximum download size (whole MiB)"]
+    ceiling.enter("0")
+    button.click()
+    assert not calls
+    ceiling.enter("2048")
+    assert not calls
+    button.click()
+    assert len(calls) == 1
+    assert calls[0][0][:2] == ("/fixture/asset", "0.40.18")
+    assert calls[0][1]["max_bytes"] == 2048 * 1024 * 1024
+    assert button.disabled
+    button.click()
+    assert len(calls) == 1
+    calls[0][1]["on_progress"]("Receiving 50%")
+    calls[0][0][2]("Not installed")
+    assert not button.disabled

@@ -19,6 +19,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 on_distribution=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
     scroll = ScrollView()
+    body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=8)
+    body.bind(minimum_height=body.setter("height"))
+    can_download = on_distribution is not None and installation.supports_distribution_download()
     detail = Label(
         text="\n\n".join((
             installation.installation_message(evidence), plan.instructions,
@@ -28,14 +31,17 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             "It does not establish server readiness or binary authenticity.",
             ("Optional: complete the OS step yourself, then enter the exact discovered CLI path "
              "and stable release version to confirm and verify the original plan." if on_resume else ""),
+            ("To download, enter an unused full official asset filename in an existing folder, "
+             "the exact release and your maximum download size in MiB. "
+             "The download button approves that transfer only, not installation." if can_download else ""),
         )), size_hint_y=None, halign="left", valign="top",
     )
     detail.bind(width=lambda obj, width: setattr(obj, "text_size", (width, None)))
     detail.bind(texture_size=lambda obj, size: setattr(obj, "height", size[1]))
-    scroll.add_widget(detail)
+    body.add_widget(detail)
+    scroll.add_widget(body)
     layout.add_widget(scroll)
     buttons = BoxLayout(size_hint_y=None, height=48, spacing=8)
-    can_download = on_distribution is not None and installation.supports_distribution_download()
     popup_height = 0.96 if can_download else (0.90 if on_distribution else (0.82 if on_resume else 0.65))
     popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, popup_height))
     open_button = Button(text="Official instructions", disabled=plan.status != "awaiting_user")
@@ -169,7 +175,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
 
         confirm.bind(on_release=confirm_release)
         advanced.add_widget(confirm)
-        layout.add_widget(advanced)
+        body.add_widget(advanced)
     popup.open()
 
 
@@ -325,9 +331,19 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     lambda *_: on_progress(message)
                     if active() and distribution_token is token else None, 0)
 
+            def finish(message):
+                nonlocal distribution_token
+                if distribution_token is token:
+                    distribution_token = None
+                    if getattr(owner, "_installation_distribution_token", None) is token:
+                        owner._installation_distribution_token = None
+                    if active():
+                        done(message)
+
             def work():
                 if not active():
                     token.cancel()
+                    Clock.schedule_once(lambda *_: finish(""), 0)
                     return
                 try:
                     if max_bytes is None:
@@ -349,16 +365,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     prefix = "File check failed" if max_bytes is None else "Download failed"
                     message = f"{prefix}: {exc}"
 
-                def finish(*_):
-                    nonlocal distribution_token
-                    if distribution_token is token:
-                        distribution_token = None
-                        if getattr(owner, "_installation_distribution_token", None) is token:
-                            owner._installation_distribution_token = None
-                        if active():
-                            done(message)
-
-                Clock.schedule_once(finish, 0)
+                Clock.schedule_once(lambda *_: finish(message), 0)
 
             worker(work)
             return True
