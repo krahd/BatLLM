@@ -64,3 +64,17 @@ def test_native_pair_refuses_dangling_archive_symlink(tmp_path):
         pytest.skip("symlinks unavailable")
     with pytest.raises(AcceptanceFailure, match="unexpected_archive_destination"):
         HARNESS["fresh_archive_destination"](destination, tmp_path)
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("release_metadata", "release_metadata"),
+    ("distribution_digest", "distribution_digest"),
+    ("timeout", "timeout"),
+    ("cancelled", "cancelled"),
+    ("unrecognised private content", "unknown"),
+    (["unhashable"], "unknown"),
+    (None, "unknown"),
+])
+def test_distribution_diagnostic_contains_only_allowlisted_code(code, expected):
+    error = SimpleNamespace(code=code, message="private response body")
+    assert HARNESS["distribution_failure_code"](error) == expected

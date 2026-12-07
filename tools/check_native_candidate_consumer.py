@@ -41,6 +41,18 @@ def verify_response(response, consumer_text, model, *, trim):
             "consumer_answer_mismatch")
 
 
+def distribution_failure_code(error):
+    """Return only known, content-free distribution diagnostics."""
+    code = getattr(error, "code", None)
+    known = {
+        "release_metadata", "release_asset", "distribution_path",
+        "distribution_exists", "distribution_exceeds_consent",
+        "distribution_transfer", "distribution_size", "distribution_digest",
+        "distribution_changed", "timeout", "cancelled",
+    }
+    return code if isinstance(code, str) and code in known else "unknown"
+
+
 def fresh_archive_destination(path, temp):
     """Require a new official asset in the already-resolved runner temp."""
     require(path.is_absolute() and path.parent == temp
@@ -77,7 +89,7 @@ def run(args, report):
     })
     # The workflow verifies the exact upstream checkout and installed wheel.
     upstream = runpy.run_path(str(source / "scripts" / "check_hosted_native_ollama.py"))
-    from modelito.runtime import RuntimeManager, DownloadProgress
+    from modelito.runtime import RuntimeManager, DownloadProgress, RuntimeOperationError
     from modelito._http_deadline import _direct_origin
 
     model_name = upstream["MODEL"]
@@ -87,17 +99,27 @@ def run(args, report):
     # Exercise the installed wheel's consent-bound public acquisition, not curl.
     # The exact release, unused destination and byte ceiling are fixed for this
     # disposable standard hosted runner. No system installation is performed.
-    acquired = preflight.download_installation_distribution(
-        plan, destination=artifact, release_version=upstream["RELEASE"],
-        max_bytes=1_648_243_083, confirmed=True, timeout=420,
-    )
+    try:
+        acquired = preflight.download_installation_distribution(
+            plan, destination=artifact, release_version=upstream["RELEASE"],
+            max_bytes=1_648_243_083, confirmed=True, timeout=420,
+        )
+    except RuntimeOperationError as exc:
+        raise AcceptanceFailure(
+            "official_acquisition:" + distribution_failure_code(exc)
+        ) from None
     require(acquired == upstream["ASSET_SHA256"]
             and artifact.stat().st_size == 1_648_243_083,
             "archive_acquisition_mismatch")
     report["public_distribution_acquisition"] = True
-    digest = preflight.validate_installation_distribution(
-        plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
-    )
+    try:
+        digest = preflight.validate_installation_distribution(
+            plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
+        )
+    except RuntimeOperationError as exc:
+        raise AcceptanceFailure(
+            "official_validation:" + distribution_failure_code(exc)
+        ) from None
     require(digest == upstream["ASSET_SHA256"], "archive_digest_mismatch")
     report["official_asset_sha256"] = digest
     install = root / "install"
