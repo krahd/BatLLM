@@ -41,6 +41,15 @@ def verify_response(response, consumer_text, model, *, trim):
             "consumer_answer_mismatch")
 
 
+def fresh_archive_destination(path, temp):
+    """Require a new official asset in the already-resolved runner temp."""
+    require(path.is_absolute() and path.parent == temp
+            and path.name == "ollama-linux-amd64.tar.zst"
+            and not path.exists() and not path.is_symlink(),
+            "unexpected_archive_destination")
+    return path
+
+
 def run(args, report):
     require(sys.platform == "linux" and platform.machine() == "x86_64"
             and os.environ.get("GITHUB_ACTIONS") == "true"
@@ -51,9 +60,7 @@ def run(args, report):
     root = temp / "batllm-native-pair"
     require(not root.exists(), "root_already_exists")
     source = args.modelito_source.resolve(strict=True)
-    artifact = args.archive.resolve(strict=True)
-    require(artifact.parent == temp and artifact.is_file()
-            and artifact.name == "ollama-linux-amd64.tar.zst", "unexpected_archive")
+    artifact = fresh_archive_destination(args.archive, temp)
     root.mkdir(mode=0o700)
     for name in ("home", "tmp", "models", "install", "app"):
         (root / name).mkdir(mode=0o700)
@@ -77,6 +84,17 @@ def run(args, report):
     preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
                                application_id="hosted-native-paired-consumer")
     plan = preflight.plan_installation()
+    # Exercise the installed wheel's consent-bound public acquisition, not curl.
+    # The exact release, unused destination and byte ceiling are fixed for this
+    # disposable standard hosted runner. No system installation is performed.
+    acquired = preflight.download_installation_distribution(
+        plan, destination=artifact, release_version=upstream["RELEASE"],
+        max_bytes=1_648_243_083, confirmed=True, timeout=420,
+    )
+    require(acquired == upstream["ASSET_SHA256"]
+            and artifact.stat().st_size == 1_648_243_083,
+            "archive_acquisition_mismatch")
+    report["public_distribution_acquisition"] = True
     digest = preflight.validate_installation_distribution(
         plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
     )

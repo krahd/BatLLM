@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-linux:
-    if: ${{ github.repository == 'krahd/BatLLM' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/native-paired-consumer-linux-20261207' }}
+    if: ${{ github.repository == 'krahd/BatLLM' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/native-paired-post85-20261207' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      MODELITO_CANDIDATE_REF: 93764896786caa97c484e9fe61966401ac7382fb
+      MODELITO_CANDIDATE_REF: 82130281e23c42e34e4bcc0eb674b987da2476eb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,12 +41,6 @@ jobs:
           "$RUNNER_TEMP/pair-venv/bin/python" -m pip install --no-deps --force-reinstall "$RUNNER_TEMP/pair-dist/"*.whl
           "$RUNNER_TEMP/pair-venv/bin/python" -I -m pip check
           "$RUNNER_TEMP/pair-venv/bin/python" -I _modelito_candidate/scripts/check_built_package.py
-      - name: Download pinned official distribution
-        run: |
-          set -euo pipefail
-          curl --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 420 --max-filesize 1648243083 \
-            'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst' \
-            --output "$RUNNER_TEMP/ollama-linux-amd64.tar.zst"
       - name: Verify actual paired consumer inference
         env:
           BATLLM_NATIVE_PAIR: ${{ runner.environment }}

@@ -41,3 +41,26 @@ def test_native_pair_compares_exact_research_and_trimmed_desktop():
 def test_native_pair_refuses_unverified_response(changes, code):
     with pytest.raises(AcceptanceFailure, match=code):
         verify_response(response(**changes), "M", "test:latest", trim=True)
+
+
+def test_native_pair_requires_fresh_exact_archive_destination(tmp_path):
+    destination = tmp_path / "ollama-linux-amd64.tar.zst"
+    check = HARNESS["fresh_archive_destination"]
+    assert check(destination, tmp_path) == destination
+    for invalid in (Path(destination.name), tmp_path / "other.tar.zst",
+                    tmp_path.parent / destination.name):
+        with pytest.raises(AcceptanceFailure, match="unexpected_archive_destination"):
+            check(invalid, tmp_path)
+    destination.write_bytes(b"existing")
+    with pytest.raises(AcceptanceFailure, match="unexpected_archive_destination"):
+        check(destination, tmp_path)
+
+
+def test_native_pair_refuses_dangling_archive_symlink(tmp_path):
+    destination = tmp_path / "ollama-linux-amd64.tar.zst"
+    try:
+        destination.symlink_to(tmp_path / "missing")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(AcceptanceFailure, match="unexpected_archive_destination"):
+        HARNESS["fresh_archive_destination"](destination, tmp_path)

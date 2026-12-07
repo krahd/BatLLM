@@ -71,7 +71,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      MODELITO_CANDIDATE_REF: 93764896786caa97c484e9fe61966401ac7382fb
+      MODELITO_CANDIDATE_REF: 82130281e23c42e34e4bcc0eb674b987da2476eb
       BATLLM_RUN_OLLAMA_SMOKE: "0"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
@@ -114,7 +114,7 @@ jobs:
           "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInspection, PreparedModel; assert callable(RuntimeManager.inspect) and callable(RuntimeManager.prepare); assert 'model_ready' in RuntimeInspection.__dataclass_fields__"
           "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeLifecycleInspection, RuntimeOwnership, RuntimeReceipt, RuntimeStartResult, RuntimeStopResult; assert all(callable(getattr(RuntimeManager, name, None)) for name in ('inspect_lifecycle', 'inspect_ownership', 'start', 'stop')); assert {'inspection', 'ownership'} <= RuntimeLifecycleInspection.__dataclass_fields__.keys(); assert RuntimeOwnership.__dataclass_fields__['shutdown_authority'].default == 'unknown'"
           "$VENV_PYTHON" -c "from modelito.resources import portable_model_variants, probe_local_resources; assert portable_model_variants(); assert callable(probe_local_resources)"
-          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInstallation, RuntimeInstallPlan; assert all(callable(getattr(RuntimeManager, n, None)) for n in ('inspect_installation', 'plan_installation', 'verify_installation', 'validate_installation_distribution', 'resume_installation'))"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInstallation, RuntimeInstallPlan; assert all(callable(getattr(RuntimeManager, n, None)) for n in ('inspect_installation', 'plan_installation', 'verify_installation', 'validate_installation_distribution', 'resume_installation', 'download_installation_distribution', 'handoff_installation_distribution'))"
           "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RunningModel, UnloadedModel, DeletedModel; assert all(callable(getattr(RuntimeManager, n, None)) for n in ('list_running_models', 'unload', 'delete'))"
           "$VENV_PYTHON" -c "from modelito import get_provider_capabilities; assert 'typed_chat' in get_provider_capabilities('openai-responses')"
       - name: Run full candidate consumer tests
