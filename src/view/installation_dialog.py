@@ -35,7 +35,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     scroll.add_widget(detail)
     layout.add_widget(scroll)
     buttons = BoxLayout(size_hint_y=None, height=48, spacing=8)
-    popup_height = 0.90 if on_distribution else (0.82 if on_resume else 0.65)
+    can_download = on_distribution is not None and installation.supports_distribution_download()
+    popup_height = 0.96 if can_download else (0.90 if on_distribution else (0.82 if on_resume else 0.65))
     popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, popup_height))
     open_button = Button(text="Official instructions", disabled=plan.status != "awaiting_user")
     verify_button = Button(text="Verify CLI", disabled=evidence.status != "candidate_found")
@@ -71,7 +72,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     layout.add_widget(buttons)
     if on_resume is not None:
         advanced = BoxLayout(orientation="vertical", size_hint_y=None,
-                             height=280 if on_distribution else 152, spacing=4)
+                             height=384 if can_download else (280 if on_distribution else 152), spacing=4)
         advanced.add_widget(Label(
             text="Optional exact-release check",
             size_hint_y=None, height=32,
@@ -91,9 +92,12 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 check.disabled = checking or not bool(artifact.text and version.text)
                 artifact.disabled = checking
                 version.disabled = checking
+            if can_download:
+                download.disabled = checking or not bool(artifact.text and version.text and ceiling.text)
+                ceiling.disabled = checking
 
         if on_distribution is not None:
-            artifact = TextInput(hint_text="Optional staged distribution: absolute file path",
+            artifact = TextInput(hint_text="Official asset: absolute file path",
                                  multiline=False)
             check = Button(text="Check file against official GitHub metadata", disabled=True)
             distribution_result = Label(text="File check does not verify OS signature or installed CLI.",
@@ -118,6 +122,30 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 if not on_distribution(artifact.text, version.text, finish_check):
                     finish_check("File check not started; use the current setup plan.")
 
+            if can_download:
+                ceiling = TextInput(hint_text="Maximum download size (whole MiB)", multiline=False)
+                download = Button(text="Download exact release (no install)", disabled=True)
+
+                def download_file(*_):
+                    nonlocal checking
+                    raw = ceiling.text.strip()
+                    if checking or not artifact.text or not version.text:
+                        return
+                    if not raw.isascii() or not raw.isdecimal() or len(raw) > 9 or int(raw) <= 0:
+                        distribution_result.text = "Enter a positive whole MiB download ceiling."
+                        return
+                    checking = True
+                    verify_button.disabled = True
+                    distribution_result.text = "Requesting official release metadata..."
+                    refresh()
+                    if not on_distribution(artifact.text, version.text, finish_check,
+                                           max_bytes=int(raw) * 1024 * 1024,
+                                           on_progress=lambda message: setattr(distribution_result, "text", message)):
+                        finish_check("Download not started; use the current setup plan.")
+
+                ceiling.bind(text=refresh)
+                download.bind(on_release=download_file)
+
             def selection_changed(*_):
                 distribution_result.text = "Selected file or release changed; check again."
                 refresh()
@@ -125,8 +153,12 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             artifact.bind(text=selection_changed)
             version.bind(text=selection_changed)
             check.bind(on_release=check_file)
-            for widget in (artifact, check, distribution_result):
-                advanced.add_widget(widget)
+            advanced.add_widget(artifact)
+            advanced.add_widget(check)
+            if can_download:
+                advanced.add_widget(ceiling)
+                advanced.add_widget(download)
+            advanced.add_widget(distribution_result)
 
         executable.bind(text=refresh)
         if on_distribution is None:
@@ -144,6 +176,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
 def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: True,
                   run_worker=None):
     """Freeze target and retire stale actions and results."""
+    previous_token = getattr(owner, "_installation_distribution_token", None)
+    if previous_token is not None:
+        previous_token.cancel()
     generation = getattr(owner, "_installation_generation", 0) + 1
     owner._installation_generation = generation
     try:
@@ -261,33 +296,65 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the explicitly selected CLI release...")
             worker(work)
 
-        def verify_distribution(artifact, release_version, done):
+        def verify_distribution(artifact, release_version, done, *, max_bytes=None, on_progress=None):
             nonlocal distribution_token
             if (not exact_resume or not installation.supports_distribution_verification()
                     or not artifact or not release_version or consumed
                     or distribution_token is not None or not active()):
                 return False
+            if max_bytes is not None and not installation.supports_distribution_download():
+                return False
             token = installation.distribution_cancellation()
             distribution_token = token
+            owner._installation_distribution_token = token
+            last_percent = -1
+
+            def progress(received, total):
+                nonlocal last_percent
+                if not active():
+                    token.cancel()
+                    return
+                if on_progress is None or total <= 0:
+                    return
+                percent = min(100, received * 100 // total)
+                if percent == last_percent:
+                    return
+                last_percent = percent
+                message = f"Receiving official asset: {percent}% ({received:,} / {total:,} bytes)."
+                Clock.schedule_once(
+                    lambda *_: on_progress(message)
+                    if active() and distribution_token is token else None, 0)
 
             def work():
                 if not active():
                     token.cancel()
                     return
                 try:
-                    digest = installation.validate_distribution(
-                        endpoint=endpoint, plan=plan, artifact=artifact,
-                        release_version=release_version, confirmed=True,
-                        cancellation=token, backend="modelito")
-                    message = (f"Release {release_version}: SHA-256 {digest}. "
-                               "Observed file only; OS signature and installed CLI unverified.")
+                    if max_bytes is None:
+                        digest = installation.validate_distribution(
+                            endpoint=endpoint, plan=plan, artifact=artifact,
+                            release_version=release_version, confirmed=True,
+                            cancellation=token, backend="modelito")
+                        message = (f"Release {release_version}: SHA-256 {digest}. "
+                                   "Observed file only; OS signature and installed CLI unverified.")
+                    else:
+                        digest = installation.download_distribution(
+                            endpoint=endpoint, plan=plan, destination=artifact,
+                            release_version=release_version, max_bytes=max_bytes,
+                            confirmed=True, cancellation=token, on_progress=progress,
+                            backend="modelito")
+                        message = (f"Release {release_version} staged: SHA-256 {digest}. "
+                                   "Not installed; complete the official OS step yourself.")
                 except (ValueError, TypeError, RuntimeError, OSError) as exc:
-                    message = f"File check failed: {exc}"
+                    prefix = "File check failed" if max_bytes is None else "Download failed"
+                    message = f"{prefix}: {exc}"
 
                 def finish(*_):
                     nonlocal distribution_token
                     if distribution_token is token:
                         distribution_token = None
+                        if getattr(owner, "_installation_distribution_token", None) is token:
+                            owner._installation_distribution_token = None
                         if active():
                             done(message)
 

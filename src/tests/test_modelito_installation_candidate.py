@@ -439,3 +439,98 @@ def test_cli_verification_budget_reaches_real_upstream(api, monkeypatch, exact_r
     expected = 2.0 if explicit_timeout else (60.0 if sys.platform == "darwin" else 15.0)
     assert result.status == "verified"
     assert calls == [(endpoint, executable, expected)]
+
+
+def test_download_bridge_explicit_budget_and_exact_plan(api, monkeypatch):
+    if not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = installation.plan_installation(endpoint=endpoint)
+    calls = []
+
+    def download(manager, selected, **kwargs):
+        calls.append((manager, selected, kwargs))
+        return "c" * 64
+
+    monkeypatch.setattr(api.RuntimeManager, "download_installation_distribution", download)
+    token = installation.distribution_cancellation()
+    args = dict(endpoint=endpoint, plan=plan, destination="/fixture/asset",
+                release_version="0.40.18", cancellation=token, on_progress=None)
+    with pytest.raises(ValueError, match="Confirm"):
+        installation.download_distribution(confirmed=False, max_bytes=100, **args)
+    for invalid in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="positive maximum"):
+            installation.download_distribution(confirmed=True, max_bytes=invalid, **args)
+    assert not calls
+    assert installation.download_distribution(confirmed=True, max_bytes=100, **args) == "c" * 64
+    assert calls[0][1] is plan
+    assert calls[0][2] == dict(destination="/fixture/asset", release_version="0.40.18",
+                               max_bytes=100, confirmed=True, cancellation=token,
+                               on_progress=None)
+
+
+def test_download_dialog_progress_and_explicit_resume(flow, monkeypatch):
+    if not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    flow.request()
+    _, plan, _, _, resume, _, check = flow.presented[0]
+    results, progress = [], []
+
+    def download(**kwargs):
+        flow.calls.append(("download", kwargs))
+        kwargs["on_progress"](25, 100)
+        kwargs["on_progress"](25, 100)
+        kwargs["on_progress"](100, 100)
+        return "c" * 64
+
+    monkeypatch.setattr(installation, "download_distribution", download)
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    assert check("/fixture/asset", "0.40.18", results.append,
+                 max_bytes=100, on_progress=progress.append)
+    call = flow.calls[-1][1]
+    assert call["plan"] is plan and call["confirmed"] is True
+    assert call["destination"] == "/fixture/asset" and call["max_bytes"] == 100
+    assert len(progress) == 2 and "25%" in progress[0] and "100%" in progress[1]
+    assert "Not installed" in results[0]
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "download"]
+    resume("/fixture/ollama", "0.40.18")
+    assert flow.calls[-1][0] == "resume"
+    assert flow.calls[-1][1]["plan"] is plan
+
+
+def test_download_supersession_cancels_running_token(flow, monkeypatch):
+    if not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    flow.request()
+    check = flow.presented[0][6]
+    results, progress = [], []
+
+    def download(**kwargs):
+        flow.request()
+        assert kwargs["cancellation"].cancelled
+        kwargs["on_progress"](1, 2)
+        return "c" * 64
+
+    monkeypatch.setattr(installation, "download_distribution", download)
+    assert check("/fixture/asset", "0.40.18", results.append,
+                 max_bytes=100, on_progress=progress.append)
+    assert not results and not progress
+
+
+def test_download_dialog_cancel_before_worker(flow, monkeypatch):
+    if not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, _, _, _, cancel, check = flow.presented[0]
+    results = []
+
+    def unexpected(**kwargs):
+        pytest.fail("cancelled operation must not acquire distribution")
+
+    monkeypatch.setattr(installation, "download_distribution", unexpected)
+    assert check("/fixture/asset", "0.40.18", results.append, max_bytes=100)
+    cancel()
+    workers.pop(0)()
+    assert not results

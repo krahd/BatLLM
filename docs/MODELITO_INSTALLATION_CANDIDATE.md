@@ -8,7 +8,17 @@ With the integrated Modelito #71 candidate, the same setup dialog also permits a
 
 The explicit CLI verification and exact-release resume each make one bounded probe (60 seconds on macOS, 15 seconds on other platforms); callers of the candidate Python bridge may supply their own explicit timeout. The real Intel macOS cold CLI check in Modelito #74 timed out at 15 seconds and passed with the 60-second budget. These budgets do not imply a retry or verify server readiness.
 
-The optional staged-distribution check accepts an absolute path to the exact platform asset and the selected stable release. Only the explicit check button fetches official release metadata and hashes the local file through Modelito. The dialog retains the original plan and separates the observed file digest from CLI version evidence, OS signatures and server readiness. It never downloads, extracts or launches an installer. Cancel retires the queued check and requests cancellation of a running check; stale results are not displayed.
+The optional staged-distribution check accepts an absolute path to the exact platform asset and the selected stable release. Only the explicit check button fetches official release metadata and hashes the local file through Modelito. The dialog retains the original plan and separates the observed file digest from CLI version evidence, OS signatures and server readiness. The check itself never downloads, extracts or launches an installer. Cancel retires the queued check and requests cancellation of a running check; stale results are not displayed.
+
+With the newer explicit download API, the same dialog accepts an unused absolute
+official asset path and an explicit whole-MiB ceiling. Clicking **Download exact
+release (no install)** approves that exact release, path and maximum size
+(1 MiB = 1,048,576 bytes). Modelito owns metadata, transport, size/digest,
+exclusive publication and cancellation; the UI displays observed byte progress
+and the returned staged digest, not an installation or OS-signature result.
+The existing explicit OS step and exact-version resume remain separate. Closing
+or superseding the setup cancels its pending operation. This does not select
+a release automatically or run an installer; native GUI acceptance remains open.
 
 Headless equivalents (with the checkout's `src` on PYTHONPATH):
 
