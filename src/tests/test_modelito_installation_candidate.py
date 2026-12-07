@@ -360,3 +360,49 @@ def test_distribution_bridge_consent_and_digest(api, monkeypatch):
     monkeypatch.setattr(api.RuntimeManager, "validate_installation_distribution", lambda *a, **k: "invalid")
     with pytest.raises(RuntimeError, match="incompatible distribution digest"):
         installation.validate_distribution(confirmed=True, **args)
+
+
+def test_distribution_bridge_maps_real_provider_failure(api, monkeypatch):
+    if not installation.supports_distribution_verification():
+        pytest.skip("requires exact-release distribution candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = installation.plan_installation(endpoint=endpoint)
+    def fail(*args, **kwargs):
+        raise api.RuntimeOperationError("fixture failure", code="distribution_digest")
+    monkeypatch.setattr(api.RuntimeManager, "validate_installation_distribution", fail)
+    with pytest.raises(RuntimeError, match="distribution_digest"):
+        installation.validate_distribution(endpoint=endpoint, plan=plan,
+                                           artifact="/fixture/distribution",
+                                           release_version="0.12.6", confirmed=True)
+
+
+def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypatch):
+    flow.request()
+    _, _, _, _, _, cancel, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    def cancelled_check(**kwargs):
+        cancel()
+        assert kwargs["cancellation"].cancelled
+        return "a" * 64
+    monkeypatch.setattr(installation, "validate_distribution", cancelled_check)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert not results
+
+
+def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, monkeypatch):
+    flow.request()
+    _, _, _, _, _, _, check = flow.presented[0]
+    if check is None:
+        pytest.skip("requires exact-release distribution candidate")
+    results = []
+    def failure(**kwargs):
+        raise RuntimeError("distribution_digest")
+    monkeypatch.setattr(installation, "validate_distribution", failure)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert results == ["File check failed: distribution_digest"]
+    monkeypatch.setattr(installation, "validate_distribution", lambda **kw: "b" * 64)
+    assert check("/fixture/distribution", "0.12.6", results.append)
+    assert len(results) == 2
+    assert "SHA-256 " + "b" * 64 in results[-1]

@@ -110,8 +110,12 @@ def validate_distribution(*, endpoint, plan, artifact, release_version, confirme
     _checked(plan, api.RuntimeInstallPlan, runtime)
     if plan.status != "awaiting_user":
         raise ValueError("Use the matching current local installation plan.")
-    digest = validate(plan, artifact=artifact, release_version=release_version,
-                      cancellation=cancellation)
+    try:
+        digest = validate(plan, artifact=artifact, release_version=release_version,
+                          cancellation=cancellation)
+    except api.RuntimeOperationError as exc:
+        # Upstream provider failures do not inherit RuntimeError.
+        raise RuntimeError(f"Distribution verification failed ({exc.code}).") from None
     if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise RuntimeError("Modelito returned incompatible distribution digest evidence.")
     return digest
