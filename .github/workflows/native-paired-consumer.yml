@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      MODELITO_CANDIDATE_REF: 82130281e23c42e34e4bcc0eb674b987da2476eb
+      MODELITO_CANDIDATE_REF: b5daace672e5d30e471ae393f11c52bf2612b86a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

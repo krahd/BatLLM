@@ -777,10 +777,38 @@ def test_actual_start_preparation_cancellation_leaves_service_running(candidate,
 
 
 def test_actual_unsupported_private_state_is_recoverable_without_fallback(candidate, monkeypatch, tmp_path):
-    monkeypatch.setattr("modelito._runtime_lifecycle._supports_private_state", lambda: False)
-    result = service.start_candidate_service(_request(tmp_path))
-    assert not result.ok and result.runtime.failure.code == "unsupported_permissions"
-    assert "Manage the service externally" in result.message
+    native = import_module("modelito._runtime_lifecycle")
+    refusals = []
+
+    if os.name == "nt":
+        # Windows has its own native guarded root, not the POSIX capability check.
+        def refuse_root(path, *, initialize):
+            assert initialize is True
+            refusals.append(path)
+            raise native.WindowsPrivateStateError("unverified_volume_root")
+
+        monkeypatch.setattr(native, "open_windows_private_root", refuse_root)
+        expected_code = "private_state"
+        expected_action = "Choose a private directory"
+    else:
+        def refuse_permissions():
+            refusals.append("permissions")
+            return False
+
+        monkeypatch.setattr(native, "_supports_private_state", refuse_permissions)
+        expected_code = "unsupported_permissions"
+        expected_action = "Manage the service externally"
+
+    monkeypatch.setattr(candidate.RuntimeManager, "_inspect",
+                        lambda *a, **kw: pytest.fail("runtime inspection after private-state refusal"))
+    request = _request(tmp_path)
+    result = service.start_candidate_service(request)
+    assert not result.ok and result.runtime.failure.code == expected_code
+    assert expected_action in result.message
+    assert refusals == ([str(request.target.state_dir)] if os.name == "nt" else ["permissions"])
+    assert result.runtime.cleanup == "not_needed"
+    assert result.preparation == "not_started"
+    assert not request.target.config_path.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Candidate private lifecycle state requires POSIX capability")
