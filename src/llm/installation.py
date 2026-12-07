@@ -4,6 +4,11 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import sys
+
+
+# Match the bounded native verification budgets, including macOS cold launch.
+CLI_VERIFICATION_TIMEOUT = 60.0 if sys.platform == "darwin" else 15.0
 
 from llm.downloads import candidate_download_endpoint
 
@@ -62,7 +67,8 @@ def plan_installation(*, endpoint, action="install", backend=None, runtime_facto
     return plan
 
 
-def verify_installation(*, endpoint, executable, timeout=5.0, backend=None, runtime_factory=None):
+def verify_installation(*, endpoint, executable, timeout=CLI_VERIFICATION_TIMEOUT,
+                        backend=None, runtime_factory=None):
     api, runtime = _runtime(endpoint, backend, runtime_factory)
     result = _checked(runtime.verify_installation(expected_executable=executable, timeout=timeout),
                       api.RuntimeInstallation, runtime)
@@ -122,7 +128,7 @@ def validate_distribution(*, endpoint, plan, artifact, release_version, confirme
 
 
 def resume_installation(*, endpoint, plan, executable, release_version, user_step_completed,
-                        timeout=5.0, backend=None, runtime_factory=None):
+                        timeout=CLI_VERIFICATION_TIMEOUT, backend=None, runtime_factory=None):
     """Resume the original, explicitly confirmed local plan; never replan."""
     if user_step_completed is not True:
         raise ValueError("Confirm completion of the user-mediated OS step explicitly.")
