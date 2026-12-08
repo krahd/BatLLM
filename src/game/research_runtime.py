@@ -74,27 +74,10 @@ class InvocationOutcome:
 
 
 def extract_response_text(response: Any) -> str:
-    """Extract text from strings, Modelito/Ollama objects, or dictionaries."""
-
-    if isinstance(response, Response):
-        return completed_answer_text(response)
-    if isinstance(response, str):
-        text = response
-    else:
-        text = ""
-        try:
-            text = response.message.content  # type: ignore[attr-defined]
-        except Exception:
-            if isinstance(response, Mapping):
-                message = response.get("message")
-                if isinstance(message, Mapping):
-                    text = str(message.get("content") or "")
-                elif isinstance(response.get("response"), str):
-                    text = str(response["response"])
-    text = str(text or "")
-    if not text.strip():
-        raise RuntimeError(f"Empty model response ({type(response).__name__}).")
-    return text
+    """Scripted trials return literal commands. Providers return typed responses."""
+    if isinstance(response, str) and response.strip():
+        return response
+    return completed_answer_text(response)
 
 
 class ScriptedClient:
@@ -133,15 +116,11 @@ class ModelitoChatClient:
 
     def __init__(
         self, *, host: str = "http://localhost", port: int = 11434,
-        typed_inference: bool = False, capture_reasoning: bool = False,
+        typed_inference: bool = True, capture_reasoning: bool = False,
         capture_diagnostics: bool = False,
     ):
-        endpoint = (
-            {"host": host, "port": port}
-            if typed_inference else {"host": f"{host.rstrip('/')}:{port}"}
-        )
         self._client = InferenceClient(
-            **endpoint, typed_inference=typed_inference,
+            host=host, port=port, typed_inference=typed_inference,
             capture_reasoning=capture_reasoning,
             capture_diagnostics=capture_diagnostics,
         )
@@ -164,13 +143,10 @@ class ModelitoChatClient:
     def chat(
         self, *, model: str, messages: list[dict[str, str]],
         options: dict[str, Any], stream: bool = False,
-    ) -> str | Response:
-        response = self._client.chat(
+    ) -> Response:
+        return self._client.chat(
             model=model, messages=messages, options=options, stream=stream,
         )
-        if isinstance(response, Response):
-            return response
-        return response["message"]["content"]
 
 
 class MediatedGameRuntime:

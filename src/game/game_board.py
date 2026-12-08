@@ -75,11 +75,6 @@ class GameBoard(Widget):
         Constructor. Initializes the GameBoard instance and schedules the
         render loop to update the UI at the configured frame rate.
         """
-        # Development-only process selection, like the management candidates.
-        # Read once for the board lifetime; do not persist it or affect research.
-        backend = os.environ.get("BATLLM_INFERENCE_BACKEND", "legacy")
-        if backend not in {"legacy", "modelito"}:
-            raise ValueError("BATLLM_INFERENCE_BACKEND must be 'legacy' or 'modelito'.")
         super().__init__(**kwargs)
 
         # Instance state (avoid class-level mutable defaults)
@@ -103,7 +98,7 @@ class GameBoard(Widget):
 
         # History + LLM connector
         self.history_manager = HistoryManager()
-        self.ollama_connector = OllamaConnector(typed_inference=backend == "modelito")
+        self.ollama_connector = OllamaConnector()
 
         # Keyboard handling
         self._keyboard = Window.request_keyboard(self._keyboard_closed, self, "text")
