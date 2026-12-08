@@ -24,6 +24,14 @@ This directory contains the maintained documentation for BatLLM. Each page has o
 ## Contributor documentation
 
 - [Contributing](CONTRIBUTING.md): development setup, architecture, configuration, tests, CI, packaging, release work, and troubleshooting.
+- [Hosted Modelito research candidate](MODELITO_HOSTED_CANDIDATE.md): explicit programmatic selection, consent and bounded headless invocation.
+- [Current local Modelito integration](MODELITO_INTEGRATION.md) covers default inference, management, timeouts and packaging.
+- [Typed Modelito candidate](MODELITO_TYPED_CANDIDATE.md): historical explicit development selection, response/diagnostic policy and paired upstream validation.
+- [Modelito download candidate](MODELITO_DOWNLOAD_CANDIDATE.md): historical explicit developer selection, verified progress/cancellation and the remaining release/removal gates.
+- [Modelito model operations candidate](MODELITO_MODEL_OPERATIONS_CANDIDATE.md): explicit shared-target confirmation and verified unload/deletion.
+- [Modelito readiness candidate](MODELITO_READINESS_CANDIDATE.md): historical explicit inventory/inspection/preparation selection, unchanged preference and lifecycle policies, and target-bound asynchronous work.
+- [Modelito lifecycle candidate](MODELITO_LIFECYCLE_CANDIDATE.md): historical independent local lifecycle selection, retained startup consent and warm-up policy, and truthful service-preservation outcomes.
+- [Modelito installation candidate](MODELITO_INSTALLATION_CANDIDATE.md): explicit discovery, setup guidance and CLI version evidence.
 - [Installation channels and mutable state](STATE_AND_INSTALLATION.md): where configuration and sessions are written in source, packaged, Homebrew, and test environments.
 - [Merged-main audit — 30 October 2026](MAIN_AUDIT_2026_10_30.md): Modelito 1.4.8 integration, full/live tests, native gameplay and replay, installation findings and targeted repairs.
 - [Post-merge adversarial audit](ADVERSARIAL_AUDIT_2026_10_26.md): remaining findings against merged main, with isolated reproductions and an upstream Modelito handoff.

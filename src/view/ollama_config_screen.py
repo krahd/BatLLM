@@ -5,18 +5,18 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import math
+import logging
 import subprocess
-import sys
 import threading
-import os
-from pathlib import Path
 from typing import Any
 
 from llm import service as ollama_service
+from llm import model_guidance, installation, model_operations
+from view import installation_dialog, model_mutation_dialog
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp
-from kivy.properties import ListProperty, StringProperty
+from kivy.properties import BooleanProperty, ListProperty, StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.gridlayout import GridLayout
@@ -26,6 +26,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.screenmanager import Screen
 
 from configs.app_config import config
+from util.ollama_helper import run_ollama_helper
 from util.utils import (
     show_confirmation_dialog,
     show_fading_alert,
@@ -34,30 +35,10 @@ from util.utils import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
 def _local_model_name(value: str) -> str:
     """Extract the name from a modelito name or an Ollama CLI table row."""
     fields = value.split()
     return fields[0] if fields else ""
-
-
-def _status_model_name(value: str) -> str:
-    """Resolve only an omitted tag for status comparisons, retaining registry ports."""
-    return value if ":" in value.rsplit("/", 1)[-1] else f"{value}:latest"
-
-
-def build_ollama_install_command(platform_name: str | None = None) -> list[str]:
-    """Return the platform-specific Ollama install command."""
-    command, _display = ollama_service.install_command_for_current_platform(platform_name)
-    return command
-
-
-def describe_ollama_install_command(platform_name: str | None = None) -> str:
-    """Return a human-readable description of the install command."""
-    _command, display = ollama_service.install_command_for_current_platform(platform_name)
-    return display
 
 
 class OllamaConfigScreen(Screen):
@@ -80,6 +61,8 @@ class OllamaConfigScreen(Screen):
     selected_remote_timeout_details = StringProperty(
         "Select a remote model to see its estimated timeout."
     )
+    download_in_progress = BooleanProperty(False)
+    download_cancellable = BooleanProperty(False)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -89,6 +72,15 @@ class OllamaConfigScreen(Screen):
         self._model_picker_popup = None
         self._managed_model_name: str | None = None
         self._selection_generation = 0
+        self._selection_cancellation = None
+        self._runtime_status_generation = 0
+        self._runtime_inventory_generation = 0
+        self._runtime_inventory_endpoint = None
+        self._download_generation = 0
+        self._download_cancellation = None
+        self._lifecycle_generation = 0
+        self._lifecycle_cancellation = None
+        self._lifecycle_workers = []
 
     def on_pre_enter(self, *_args):
         Window.unbind(on_key_down=self.handle_window_key_down)
@@ -98,6 +90,8 @@ class OllamaConfigScreen(Screen):
         self.refresh_local_models()
 
     def on_pre_leave(self, *_args):
+        installation_dialog.retire_setup(self)
+        self._model_mutation_generation = getattr(self, "_model_mutation_generation", 0) + 1
         Window.unbind(on_key_down=self.handle_window_key_down)
 
     def handle_window_key_down(self, _window, key, *_args):
@@ -115,9 +109,24 @@ class OllamaConfigScreen(Screen):
         switch_screen(self.manager, "settings", direction="right")
 
     def _llm_endpoint(self) -> tuple[str, int]:
-        url = str(config.get("llm", "url") or "http://localhost").rstrip("/")
-        port = int(config.get("llm", "port") or 11434)
-        return url, port
+        url = config.get("llm", "url")
+        port = config.get("llm", "port")
+        return ("http://localhost" if url is None else url, 11434 if port is None else port)
+
+    def _download_target(self, backend):
+        ollama_service.download_backend(backend)
+        raw = self._llm_endpoint()
+        return raw, ollama_service.candidate_download_endpoint(*raw)
+
+    def _readiness_target(self):
+        return ollama_service.candidate_readiness_endpoint(*self._llm_endpoint())
+
+    def _readiness_target_current(self, endpoint):
+        try:
+            return (ollama_service.readiness_backend() == "modelito"
+                    and self._readiness_target() == endpoint)
+        except (TypeError, ValueError):
+            return False
 
     def _chat_path(self) -> str:
         return str(config.get("llm", "path") or "/api/chat")
@@ -261,7 +270,9 @@ class OllamaConfigScreen(Screen):
             except Exception as exc:
                 self._set_status(f"Ollama operation failed: {exc}")
                 self._append_log(f"Ollama operation failed: {exc}")
-        threading.Thread(target=guarded_work, daemon=True).start()
+        worker = threading.Thread(target=guarded_work, daemon=True)
+        worker.start()
+        return worker
 
     def _schedule_ui_callback(self, callback):
         if callback is None:
@@ -352,28 +363,8 @@ class OllamaConfigScreen(Screen):
         popup.open()
 
     def _run_ollama_helper(self, action: str, *args: str) -> subprocess.CompletedProcess:
-        # Ensure the child Python process can import the local `llm` package by
-        # setting PYTHONPATH to include the repository `src` directory.
-        env = os.environ.copy()
-        src_path = str(ROOT / "src")
-        existing = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = src_path + (os.pathsep + existing if existing else "")
-        return subprocess.run(
-            [sys.executable, "-m", "llm.service", action, *args],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=900.0,
-            env=env,
-        )
+        return run_ollama_helper(action, *args)
 
-    def _run_ollama_command(self, *args: str) -> subprocess.CompletedProcess:
-        return ollama_service.run_ollama_command(*args, host=self._ollama_host())
-
-    def _ollama_host(self):
-        url, port = self._llm_endpoint()
-        return f"{url}:{port}"
 
     def _remember_served_model(self, model_name: str):
         model_name = model_name.strip()
@@ -384,294 +375,196 @@ class OllamaConfigScreen(Screen):
         config.set("llm", "last_served_model", model_name)
         config.save()
 
-    def _list_local_models_via_modelito(self) -> list[str]:
-        return list(dict.fromkeys(
-            _local_model_name(str(name))
-            for name in ollama_service.list_local_models()
-            if str(name).strip()
-        ))
-
-    def _list_remote_model_catalog_via_modelito(self) -> list[dict[str, str]]:
-        entries = []
-        for entry in ollama_service.list_remote_model_catalog():
-            display = entry.name
-            if entry.installed:
-                display = f"{display} (installed)"
-            entries.append({"name": entry.name, "display": display, "size": ""})
-        return entries
-
-    def _running_model_names_via_modelito(self) -> list[str]:
-        base_url, port = self._llm_endpoint()
-        host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
-        return ollama_service.running_model_names(host)
-
-    def _preload_model_via_modelito(self, model_name: str) -> dict[str, Any]:
-        base_url, port = self._llm_endpoint()
-        request_timeout = ollama_service.resolve_request_timeout(
-            self._llm_timeout_config(model_name),
-            model=model_name,
-        )
-        ollama_service.preload_model(base_url, port, model_name, timeout=request_timeout)
-        self._append_log(
-            f"modelito preload_model({base_url}, {port}, {model_name}, timeout={request_timeout:g})"
-        )
-        return {"ok": True}
-
-    def _stop_serving_model_via_modelito(self, model_name: str) -> dict[str, Any]:
-        base_url, port = self._llm_endpoint()
-        host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
-        proc = ollama_service.run_ollama_command("stop", model_name, host=host)
-        combined = ((proc.stdout or "") + (proc.stderr or "")).strip()
-        self._append_log(f"$ ollama stop {model_name}\n{combined or f'exit {proc.returncode}'}")
-        if proc.returncode != 0:
-            raise RuntimeError(combined or f"Failed to stop model {model_name}")
-        return {"ok": True}
-
-    def _ensure_model_serving_via_modelito(self, model_name: str) -> dict[str, Any]:
-        return self._ensure_model_serving(model_name)
-
-    def _pull_model_via_modelito(self, model_name: str):
-        for state in ollama_service.download_model_progress(
-            model_name, timeout=600.0
-        ):
-            status = state.message or state.phase or "working"
-            self._set_status(f"Pull {model_name}: {status}")
-            self._append_log(
-                f"modelito download_model_progress -> phase={state.phase} progress={state.progress} message={status}"
-            )
-
-    def _delete_model_via_modelito(self, model_name: str):
-        ok = ollama_service.delete_model(model_name)
-        self._append_log(f"modelito delete_model({model_name}) -> {ok}")
-        if not ok:
-            raise RuntimeError(f"Failed to delete model {model_name}")
-
-    def _collect_ollama_status(self) -> dict[str, Any]:
-        state = ollama_service.inspect_service_state()
-        base_url, port = self._llm_endpoint()
-        warmup_timeout = ollama_service.resolve_warmup_timeout(self._warmup_timeout_config())
-        snapshot: dict[str, Any] = {
-            "found": bool(state.get("installed")),
-            "version": str(state.get("version") or "unknown"),
-            "running": bool(state.get("running")),
-            "server_version": str(state.get("version") or ""),
-            "running_models": self._running_model_names_via_modelito() if state.get("running") else [],
-            "configured_model": str(state.get("configured_model") or config.get("llm", "model") or ""),
-            "endpoint": f"{base_url}:{port}",
-            "warmup_timeout": warmup_timeout,
-        }
-        self._append_log(
-            "modelito inspect_service_state -> "
-            f"installed={snapshot['found']} running={snapshot['running']} version={snapshot['version']}"
-        )
-        if snapshot["running_models"]:
-            self._append_log(
-                f"modelito running_model_names -> {', '.join(snapshot['running_models'])}"
-            )
-        return snapshot
-
-    def _format_status_report(self, snapshot: dict[str, Any]) -> str:
-        lines = []
-        configured_model = snapshot.get("configured_model") or "not set"
-
-        if not snapshot.get("found"):
-            lines.append("Ollama CLI: not found")
-            lines.append("Installed version: unavailable")
-            lines.append("Server status: not running")
-            lines.append(f"BatLLM model: {configured_model}")
-            lines.append(
-                f"Warmup timeout: {self._format_timeout_seconds(snapshot.get('warmup_timeout') or 0)}s")
-            return "\n".join(lines)
-
-        lines.append("Ollama CLI: found")
-        lines.append(f"Installed version: {snapshot.get('version') or 'unknown'}")
-        lines.append(
-            f"Warmup timeout: {self._format_timeout_seconds(snapshot.get('warmup_timeout') or 0)}s")
-
-        if snapshot.get("running"):
-            lines.append("Server status: running")
-            running_models = snapshot.get("running_models") or []
-            if running_models:
-                lines.append(f"Running models: {', '.join(running_models)}")
-            else:
-                lines.append("Running models: none currently loaded")
-
-            if configured_model != "not set":
-                loaded = any(_status_model_name(configured_model) == _status_model_name(name)
-                             for name in running_models)
-                suffix = "(running)" if loaded else "(configured, not currently running)"
-                lines.append(f"BatLLM model: {configured_model} {suffix}")
-            else:
-                lines.append("BatLLM model: not set")
-        else:
-            lines.append("Server status: not running")
-            lines.append(f"BatLLM model: {configured_model}")
-
-        return "\n".join(lines)
 
     def refresh_ollama_status(self):
-        self._set_status("Refreshing Ollama status...")
+        try:
+            ollama_service.readiness_backend()
+            self._refresh_runtime_status()
+            return
+        except Exception as exc:
+            self._runtime_status_generation += 1
+            self.status_details = "Runtime inspection unavailable."
+            self._set_status(f"Unable to inspect runtime: {exc}")
+            return
+
+    def _refresh_runtime_status(self):
+        endpoint = self._readiness_target()
+        operations_backend = model_operations.model_operations_backend()
+        model = str(config.get("llm", "model") or "").strip() or None
+        self._runtime_status_generation += 1
+        generation = self._runtime_status_generation
+        self._set_status("Inspecting Ollama protocol...")
+
+        def update(inspection=None, error=None, running=None, running_error=None):
+            try:
+                operations_current = model_operations.model_operations_backend() == operations_backend
+            except ValueError:
+                operations_current = False
+            if (generation != self._runtime_status_generation
+                    or not self._readiness_target_current(endpoint) or not operations_current
+                    or (str(config.get("llm", "model") or "").strip() or None) != model):
+                return
+            if error is not None:
+                self.status_text = f"Unable to inspect runtime: {error}"
+                self.status_details = f"Endpoint: {endpoint}\nRuntime inspection unavailable."
+                return
+            verified = inspection.verified_runtime is True
+            lines = [f"Endpoint: {endpoint}",
+                     f"Ollama protocol: {'verified' if verified else 'unverified'}",
+                     f"Server version: {inspection.version or 'unknown'}",
+                     "Installation: not inspected", "Ownership: unknown",
+                     "Model readiness: not tested"]
+            if running is None:
+                lines.append("Running models: unknown" + (f" ({running_error})" if running_error else ""))
+            elif running:
+                lines.append("Running models: " + ", ".join(entry.name for entry in running))
+            else:
+                lines.append("Running models: none reported")
+            if model:
+                presence = {True: "present", False: "absent", None: "unknown"}[inspection.model_present]
+                lines.append(f"BatLLM model: {model} ({presence})")
+                entry = inspection.installed_model
+                if entry and (entry.remote_model is not None or entry.remote_host is not None):
+                    lines.append("Remote model alias: unavailable in this local preparation flow")
+            if inspection.failure is not None:
+                lines.extend([inspection.failure.message, inspection.failure.action])
+                self.status_text = "Runtime inspection did not complete."
+            else:
+                self.status_text = "Ollama protocol verified." if verified else "Ollama protocol unverified."
+            self.status_details = "\n".join(lines)
 
         def work():
-            snapshot = self._collect_ollama_status()
-            self._set_status_details(self._format_status_report(snapshot))
-
-            if not snapshot.get("found"):
-                self._set_status("Ollama not found.")
-            elif snapshot.get("running"):
-                self._set_status("Ollama is running.")
-            else:
-                self._set_status("Ollama is installed but not running.")
+            try:
+                result = ollama_service.inspect_runtime(model, endpoint=endpoint, backend="modelito")
+            except Exception as exc:
+                Clock.schedule_once(lambda *_, message=str(exc): update(error=message), 0)
+                return
+            running, running_error = None, None
+            if result.verified_runtime is True:
+                try:
+                    running = model_operations.running_models(endpoint=endpoint, backend="modelito")
+                except Exception as exc:
+                    running_error = str(exc)
+            Clock.schedule_once(
+                lambda *_: update(inspection=result, running=running, running_error=running_error), 0)
 
         self._run_in_thread(work)
 
     def request_install_ollama(self):
-        self._set_status("Checking Ollama installation...")
+        try:
+            installation.installation_backend()
+            installation_dialog.request_setup(
+                self, get_endpoint=self._readiness_target,
+                set_status=lambda message: setattr(self, "status_text", message),
+                run_worker=self._run_in_thread)
+            return
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._set_status(str(exc))
+            return
 
-        def work():
-            snapshot = self._collect_ollama_status()
-            installed = bool(snapshot.get("found"))
-            title = "Reinstall Ollama" if installed else "Install Ollama"
-            message = (
-                "Ollama is already installed. Reinstall or update it using the official installer?"
-                if installed
-                else "Ollama is not installed. Install it now using the official Ollama installer?"
-            )
-            action_label = "Reinstalling" if installed else "Installing"
+    def cancel_lifecycle_operation(self):
+        """Retire callbacks and request bounded cleanup of a pending new child."""
+        self._lifecycle_generation += 1
+        if self._lifecycle_cancellation is not None:
+            self._lifecycle_cancellation.cancel()
+        self._lifecycle_cancellation = None
 
-            def on_confirm():
-                self._set_status(f"{action_label} Ollama...")
+    def pending_lifecycle_workers(self):
+        self._lifecycle_workers = [worker for worker in self._lifecycle_workers if worker.is_alive()]
+        return tuple(self._lifecycle_workers)
 
-                def install_work():
-                    try:
-                        install_args = ["--reinstall"] if installed else []
-                        proc = self._run_ollama_helper("install", *install_args)
-                    except FileNotFoundError as exc:
-                        self._set_status("Unable to launch the Ollama installer.")
-                        self._append_log(f"Installer launch failed: {exc}")
-                        Clock.schedule_once(
-                            lambda *_: show_fading_alert(
-                                "Install Ollama",
-                                "Unable to launch the Ollama installer command.",
-                                duration=2.0,
-                                fade_duration=1.0,
-                            ),
-                            0,
-                        )
-                        return
+    def _run_candidate_lifecycle(self, action):
+        self.cancel_lifecycle_operation()
+        try:
+            settings = config.as_dict().get("llm", {})
+            request = (ollama_service.lifecycle_start_request(config._path, llm=settings, backend="modelito")
+                       if action == "start" else None)
+            target = request.target if request is not None else ollama_service.lifecycle_target(
+                config._path, llm=settings, backend="modelito")
+            token = ollama_service.new_lifecycle_cancellation("modelito")
+        except Exception as exc:
+            self._set_status(f"Unable to {action} Ollama: {exc}")
+            return
+        self._lifecycle_cancellation = token
+        generation = self._lifecycle_generation
+        self._set_status(f"{'Starting' if action == 'start' else 'Assessing shutdown of'} Ollama at {target.endpoint}...")
 
-                    output = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
-                    command_text = "python -m llm.service install"
-                    if installed:
-                        command_text = f"{command_text} --reinstall"
-                    self._append_log(f"$ {command_text}\n{output or f'exit {proc.returncode}'}")
+        def current():
+            settings = config.as_dict().get("llm", {})
+            if request is not None:
+                return ollama_service.lifecycle_request_current(request, llm=settings, config_path=config._path)
+            return ollama_service.lifecycle_target_current(target, llm=settings, config_path=config._path)
 
-                    if proc.returncode == 0:
-                        self._set_status("Ollama download page opened.")
-                        Clock.schedule_once(
-                            lambda *_: show_fading_alert(
-                                "Install Ollama",
-                                output
-                                or (
-                                    "Download page opened. Complete the install, then refresh "
-                                    "the Ollama screen or restart BatLLM."
-                                ),
-                                duration=3.0,
-                                fade_duration=1.0,
-                            ),
-                            0,
-                        )
-                        return
-
-                    self._set_status("Ollama installer failed to launch.")
-                    Clock.schedule_once(
-                        lambda *_: show_fading_alert(
-                            "Install Ollama",
-                            output or "The Ollama install command returned a non-zero exit status.",
-                            duration=2.5,
-                            fade_duration=1.0,
-                        ),
-                        0,
-                    )
-
-                self._run_in_thread(install_work)
-
-            def on_cancel():
-                self._set_status("Install canceled.")
-                self._append_log(f"{title} canceled.")
-
-            Clock.schedule_once(
-                lambda *_: show_confirmation_dialog(title, message, on_confirm, on_cancel),
-                0,
-            )
-
-        self._run_in_thread(work)
-
-    def start_ollama(self):
-        self._set_status("Starting Ollama...")
-
-        def work():
-            warmup_timeout_config = getattr(
-                self,
-                "_warmup_timeout_config",
-                lambda: {"warmup_timeout": config.get("llm", "warmup_timeout")},
-            )
-            warmup_timeout = ollama_service.resolve_warmup_timeout(warmup_timeout_config())
-            proc = self._run_ollama_helper("start", "--warmup-timeout", f"{warmup_timeout:g}")
-            combined = f"{proc.stdout}\n{proc.stderr}".strip()
-            self._append_log(
-                f"$ python -m llm.service start --warmup-timeout {warmup_timeout:g}\n{combined or '(no output)'}"
-            )
-
-            if proc.returncode == 0:
-                configured_model = str(
-                    config.get("llm", "last_served_model") or config.get("llm", "model") or ""
-                ).strip()
-                self._managed_model_name = None
-                self._remember_served_model(configured_model)
-                self._set_status("Ollama started successfully.")
+        def finish(result=None, error=None):
+            if generation != self._lifecycle_generation or token.cancelled:
+                return
+            if not current():
+                self._set_status(f"Lifecycle result belongs to {target.endpoint}; configuration changed. "
+                                 "The selection was not saved.")
+                return
+            if error is not None:
+                self._set_status(f"Unable to {action} Ollama: {error}")
+                show_fading_alert(f"{action.title()} Ollama", error, duration=3.0)
+                return
+            self._managed_model_name = None
+            if action == "stop":
+                message = ollama_service.lifecycle_stop_message(result)
+                self._set_status(message)
+                receipt = result.ownership.receipt_status if result.ownership is not None else "unknown"
+                self._set_status_details(f"Endpoint: {target.endpoint}\n{message}\nReceipt: {receipt}")
+                return
+            if result.ok:
+                if not ollama_service.persist_lifecycle_start(request, result, preferences=config, cancellation=token):
+                    self._set_status("Startup completed, but the selection was not saved because configuration changed.")
+                    return
+                self._set_status(result.message)
                 self.refresh_ollama_status()
                 self.refresh_local_models()
                 return
-
-            self._set_status("Failed to start Ollama.")
-            msg = combined or "Unknown startup error"
-            Clock.schedule_once(
-                lambda *_: show_fading_alert("Start Ollama", msg, duration=2.5, fade_duration=1.0), 0
-            )
-
-            msg_lower = msg.lower()
-            if (
-                "command not found" in msg_lower
-                or "ollama: not found" in msg_lower
-                or "not recognized as an internal or external command" in msg_lower
-            ):
-                Clock.schedule_once(lambda *_: self.request_install_ollama(), 0)
-
-        self._run_in_thread(work)
-
-    def stop_ollama(self):
-        self._set_status("Stopping Ollama...")
+            self._set_status(result.message)
+            show_fading_alert("Start Ollama", result.message, duration=3.0)
+            if result.runtime.failure is not None and result.runtime.failure.code == "not_installed":
+                self.request_install_ollama()
 
         def work():
-            proc = self._run_ollama_helper("stop", "-v")
-            combined = f"{proc.stdout}\n{proc.stderr}".strip()
-            self._append_log(f"$ python -m llm.service stop -v\n{combined or '(no output)'}")
-
-            if proc.returncode == 0:
-                self._managed_model_name = None
-                self._set_status("Ollama stopped.")
-                self.refresh_ollama_status()
+            try:
+                if request is not None:
+                    result = ollama_service.start_candidate_service(request, cancellation=token)
+                    message = result.message
+                else:
+                    result = ollama_service.stop_candidate_service(target, cancellation=token)
+                    message = ollama_service.lifecycle_stop_message(result)
+                self._append_log(f"Lifecycle {action} at {target.endpoint}: {message}")
+                uncertain = request is not None and result.runtime.cleanup == "unknown"
+                logging.getLogger(__name__).log(logging.WARNING if uncertain else logging.INFO,
+                                               "Lifecycle %s at %s: %s", action, target.endpoint, message)
+            except Exception as exc:
+                Clock.schedule_once(lambda *_, message=str(exc): finish(error=message), 0)
                 return
+            Clock.schedule_once(lambda *_: finish(result=result), 0)
 
-            self._set_status("Stop command returned non-zero exit.")
-            Clock.schedule_once(
-                lambda *_: show_fading_alert(
-                    "Stop Ollama", combined or "Unknown stop error", duration=2.0, fade_duration=1.0
-                ), 0
-            )
+        self.pending_lifecycle_workers()
+        worker = self._run_in_thread(work)
+        if hasattr(worker, "join") and hasattr(worker, "is_alive"):
+            self._lifecycle_workers.append(worker)
 
-        self._run_in_thread(work)
+    def start_ollama(self):
+        try:
+            ollama_service.lifecycle_backend()
+            self._run_candidate_lifecycle("start")
+            return
+        except Exception as exc:
+            self._set_status(f"Unable to start Ollama: {exc}")
+            return
+
+    def stop_ollama(self):
+        try:
+            ollama_service.lifecycle_backend()
+            self._run_candidate_lifecycle("stop")
+            return
+        except Exception as exc:
+            self._set_status(f"Unable to stop Ollama: {exc}")
+            return
 
     def _current_model_entries(self, entries: list[dict[str, str]], model_names: list[str]):
         return entries if entries else [{"name": name, "display": name} for name in model_names]
@@ -715,36 +608,75 @@ class OllamaConfigScreen(Screen):
         )
 
     def refresh_local_models(self, on_complete=None):
+        try:
+            ollama_service.readiness_backend()
+            self._refresh_runtime_inventory(on_complete)
+            return
+        except Exception as exc:
+            self._runtime_inventory_generation += 1
+            self._clear_runtime_inventory()
+            self._set_status(f"Unable to list local models: {exc}")
+            return
+
+    def _clear_runtime_inventory(self):
+        self._runtime_inventory_endpoint = None
+        self._local_model_entries = []
+        self.local_models = []
+        self._set_local_selection("")
+
+    def _refresh_runtime_inventory(self, on_complete=None):
+        self._runtime_inventory_generation += 1
+        generation = self._runtime_inventory_generation
+        endpoint = self._readiness_target()
+        if self._runtime_inventory_endpoint != endpoint:
+            self._clear_runtime_inventory()
+        self._runtime_inventory_endpoint = endpoint
         self._set_status("Refreshing local models...")
+
+        def update(inventory=None, error=None):
+            if generation != self._runtime_inventory_generation:
+                return
+            if not self._readiness_target_current(endpoint):
+                self._clear_runtime_inventory()
+                return
+            if error is not None:
+                self._clear_runtime_inventory()
+                self.status_text = f"Unable to list local models: {error}"
+                return
+            else:
+                names = list(inventory.models)
+                self._local_model_entries = [{"name": name, "display": name} for name in names]
+                self.local_models = names
+                current = _local_model_name(
+                    self.selected_local_model or str(config.get("llm", "model") or ""))
+                self._set_local_selection(current if current in names else (names[0] if names else ""))
+                self.status_text = f"Loaded {len(names)} local model(s) at {endpoint}."
+                if inventory.remote_models:
+                    self.status_text += f" Excluded {len(inventory.remote_models)} remote alias(es)."
+            if on_complete is not None:
+                on_complete()
 
         def work():
             try:
-                names = self._list_local_models_via_modelito()
-
-                def update(*_):
-                    self._local_model_entries = [{"name": name, "display": name} for name in names]
-                    self.local_models = names
-                    current = _local_model_name(
-                        self.selected_local_model or str(config.get("llm", "model") or ""))
-                    self._set_local_selection(
-                        current if current in names else (names[0] if names else ""))
-                    self._set_status(f"Loaded {len(names)} local model(s).")
-                    models_text = ", ".join(names) if names else "none"
-                    self._append_log(
-                        f"modelito list_local_models\nLoaded local models: {models_text}"
-                    )
-                    self._schedule_ui_callback(on_complete)
-
-                Clock.schedule_once(update, 0)
+                result = ollama_service.inspect_inventory(endpoint=endpoint, backend="modelito")
             except Exception as exc:
-                self._set_status(f"Unable to list local models: {exc}")
-                self._append_log(f"Local model refresh failed\n{exc}")
-                self._schedule_ui_callback(on_complete)
+                Clock.schedule_once(lambda *_, message=str(exc): update(error=message), 0)
+                return
+            Clock.schedule_once(lambda *_: update(inventory=result), 0)
 
         self._run_in_thread(work)
 
     def refresh_remote_models(self, on_complete=None):
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        generation = self._remote_catalogue_generation
         self._set_status("Refreshing remote model list...")
+
+        def current():
+            return generation == self._remote_catalogue_generation
+
+        def complete():
+            if current() and on_complete is not None:
+                on_complete()
 
         def work():
             try:
@@ -766,6 +698,8 @@ class OllamaConfigScreen(Screen):
                 names = [entry["name"] for entry in entries]
 
                 def update(*_):
+                    if not current():
+                        return
                     self._remote_model_entries = entries
                     self._remote_model_display_map = {
                         entry["name"]: entry["display"] for entry in entries
@@ -779,70 +713,19 @@ class OllamaConfigScreen(Screen):
                     self._append_log(
                         f"modelito list_remote_model_catalog\nLoaded {len(names)} remote models"
                     )
-                    self._schedule_ui_callback(on_complete)
+                    self._schedule_ui_callback(complete)
 
                 Clock.schedule_once(update, 0)
             except Exception as exc:
-                self._set_status(f"Unable to load remote models: {exc}")
-                self._append_log(f"Remote model refresh failed\n{exc}")
-                self._schedule_ui_callback(on_complete)
+                def failed(*_, message=str(exc)):
+                    if current():
+                        self._set_status(f"Unable to load remote models: {message}")
+                        self._append_log(f"Remote model refresh failed\n{message}")
+                        self._schedule_ui_callback(complete)
+                Clock.schedule_once(failed, 0)
 
         self._run_in_thread(work)
 
-    def _get_running_model_names(self) -> list[str]:
-        base_url, port = self._llm_endpoint()
-        host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
-        try:
-            return ollama_service.running_model_names(host)
-        except Exception:
-            return []
-
-    def _preload_model(self, model_name: str):
-        base_url, port = self._llm_endpoint()
-        request_timeout = ollama_service.resolve_request_timeout(
-            self._llm_timeout_config(model_name),
-            model=model_name,
-        )
-        ollama_service.preload_model(
-            base_url,
-            port,
-            model_name,
-            timeout=request_timeout,
-        )
-        payload = {"ok": True, "model": model_name, "timeout": request_timeout}
-        self._append_log(f"modelito preload_model\n{json.dumps(payload)}")
-        return payload
-
-    def _stop_serving_model(self, model_name: str):
-        base_url, port = self._llm_endpoint()
-        host = f"{base_url.removeprefix('http://').removeprefix('https://')}:{port}"
-        proc = ollama_service.run_ollama_command("stop", model_name, host=host)
-        combined = ((proc.stdout or "") + (proc.stderr or "")).strip()
-        self._append_log(f"$ ollama stop {model_name}\n{combined or f'exit {proc.returncode}'}")
-        if proc.returncode != 0:
-            raise RuntimeError(combined or f"Failed to stop model {model_name}")
-        return {"ok": True}
-
-    def _ensure_model_serving(self, model_name: str):
-        base_url, port = self._llm_endpoint()
-        request_timeout = ollama_service.resolve_request_timeout(
-            self._llm_timeout_config(model_name),
-            model=model_name,
-        )
-        try:
-            if not ollama_service.server_is_up(base_url, port):
-                raise RuntimeError("Start Ollama before selecting a model")
-            if model_name not in self._list_local_models_via_modelito():
-                raise RuntimeError(f"Model {model_name} is not available locally")
-            ollama_service.preload_model(
-                base_url, port, model_name, timeout=request_timeout)
-        except Exception as exc:
-            self._append_log(f"Model readiness check failed for {model_name}: {exc}")
-            raise RuntimeError(str(exc)) from exc
-        self._append_log(
-            f"modelito preload_model\nmodel={model_name} ready timeout={request_timeout:g}"
-        )
-        return {"ready": True}
 
     def set_model_from_selection(self):
         model = _local_model_name(self.selected_local_model)
@@ -853,11 +736,31 @@ class OllamaConfigScreen(Screen):
 
         self._selection_generation = getattr(self, "_selection_generation", 0) + 1
         generation = self._selection_generation
-        self._set_status(f"Loading model: {model}")
+        previous = getattr(self, "_selection_cancellation", None)
+        if previous is not None:
+            previous.cancel()
+        self._selection_cancellation = None
+        target = cancellation = request_timeout = None
+        try:
+            ollama_service.readiness_backend()
+            target = self._readiness_target()
+            request_timeout = ollama_service.resolve_request_timeout(
+                self._llm_timeout_config(model), model=model)
+            cancellation = ollama_service.new_readiness_cancellation("modelito")
+            self._selection_cancellation = cancellation
+        except Exception as exc:
+            self._set_status(f"Unable to prepare model: {exc}")
+            show_fading_alert("Use Selected", str(exc), duration=2.0, fade_duration=1.0)
+            return
+        self._set_status(f"Loading model: {model}" + (f" at {target}" if target is not None else ""))
         self._append_log(f"Selected BatLLM model: {model}")
 
         def finish(*_args):
             if generation != self._selection_generation:
+                return
+            self._selection_cancellation = None
+            if target is not None and not self._readiness_target_current(target):
+                self._set_status("Prepared the previous endpoint; model selection was not saved.")
                 return
             try:
                 config.set("llm", "model", model)
@@ -874,6 +777,9 @@ class OllamaConfigScreen(Screen):
         def failed(message):
             if generation != self._selection_generation:
                 return
+            self._selection_cancellation = None
+            if target is not None and not self._readiness_target_current(target):
+                return
             self._set_status(f"Failed to serve model: {model}")
             self._append_log(f"Failed to serve model {model}: {message}")
             show_fading_alert("Use Selected", message, duration=2.0, fade_duration=1.0)
@@ -882,13 +788,37 @@ class OllamaConfigScreen(Screen):
             if generation != self._selection_generation:
                 return
             try:
-                self._ensure_model_serving(model)
+                ollama_service.prepare_model(
+                    model, endpoint=target, timeout=request_timeout,
+                    backend="modelito", cancellation=cancellation)
             except Exception as exc:
                 Clock.schedule_once(lambda *_, message=str(exc): failed(message), 0)
                 return
             Clock.schedule_once(finish, 0)
 
         self._run_in_thread(work)
+
+
+    def open_small_model_selector(self):
+        """Offer exact tags without claiming live availability or changing gameplay."""
+        choices = model_guidance.small_model_choices()
+        if not choices:
+            self._set_status("Small model guidance unavailable; enter a model name instead.")
+            return
+        # A previously queued discovery must not reopen a different picker.
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        self._append_log(model_guidance.guidance_note(choices))
+        self._show_model_picker(
+            title="Small model options (estimates only)",
+            entries=[{"name": choice.name, "display": choice.display} for choice in choices],
+            selected_value=self.selected_remote_model,
+            on_select=self._select_small_model,
+        )
+
+    def _select_small_model(self, model_name):
+        self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
+        self._select_remote_model(model_name)
+        self._set_status("Model tag selected for download. Download Selected asks for confirmation.")
 
     def enter_remote_model_name(self):
         """Make confirmed downloads available when catalogue discovery is unsupported."""
@@ -898,6 +828,7 @@ class OllamaConfigScreen(Screen):
             except ValueError as exc:
                 show_fading_alert("Model name", str(exc), duration=2.0)
                 return
+            self._remote_catalogue_generation = getattr(self, "_remote_catalogue_generation", 0) + 1
             self._set_remote_selection(model)
             self._set_status("Model name entered. Download Selected asks for confirmation.")
         show_text_input_dialog(on_confirm=choose, title="Download model by name",
@@ -1004,18 +935,61 @@ class OllamaConfigScreen(Screen):
             self._set_status(f"No saved timeout override for {model}.")
             self._append_log(f"No model timeout override to clear: {model}")
 
-    def _pull_model(self, model_name: str):
-        for state in ollama_service.download_model_progress(model_name, timeout=600.0):
+    def _post_download_update(self, generation, *, status=None, log=None, finished=False,
+                              completed=False, refresh=False, refresh_endpoint=None):
+        """Retire queued updates when cancellation supersedes their operation."""
+        def update(*_):
+            if generation != self._download_generation:
+                return
+            if status is not None:
+                self.status_text = status
+            if log:
+                entry = f"[{datetime.now().strftime('%H:%M:%S')}] {log.strip()}"
+                self.output_log = f"{self.output_log}\n\n{entry}" if self.output_log else entry
+            if completed or finished:
+                self.download_cancellable = False
+                self._download_cancellation = None
+            if finished:
+                self.download_in_progress = False
+            if refresh and (refresh_endpoint is None or self._llm_endpoint() == refresh_endpoint):
+                self.refresh_local_models()
+        Clock.schedule_once(update, 0)
+
+    def cancel_active_download(self):
+        """Stop the candidate client operation without claiming server cancellation."""
+        token = self._download_cancellation
+        if token is None:
+            return False
+        self._download_generation += 1
+        self._download_cancellation = None
+        self.download_in_progress = False
+        self.download_cancellable = False
+        token.cancel()
+        message = "Download cancelled. Server download status is unknown."
+        self.status_text = message
+        self._append_log(message)
+        return True
+
+    def _pull_model(self, model_name: str, *, backend=None, cancellation=None, generation=None,
+                    timeout=600.0, endpoint=None):
+        backend = ollama_service.download_backend(backend)
+        (base_url, port) = self._download_target(backend)[0] if endpoint is None else endpoint
+        last = {}
+        for state in ollama_service.download_model_progress(
+                model_name, timeout=timeout, url=base_url, port=port,
+                backend=backend, cancellation=cancellation):
             status = state.message or state.phase or state.error or "working"
-            self._set_status(f"Pull {model_name}: {status}")
-            event = {
-                "model": state.model,
-                "phase": state.phase,
-                "message": state.message,
-                "progress": state.progress,
-                "error": state.error,
-            }
-            self._append_log(f"modelito download_model_progress\n{json.dumps(event)}")
+            last = ollama_service.download_state_event(state)
+            log = f"download_model_progress\n{json.dumps(last)}"
+            if generation is None:
+                self._set_status(f"Pull {model_name}: {status}")
+                self._append_log(log)
+            else:
+                self._post_download_update(
+                    generation, status=f"Pull {model_name}: {status}", log=log,
+                    completed=last.get("verified") is True,
+                )
+        return last
 
     def request_pull_selected_model(self):
         model = self.selected_remote_model.strip()
@@ -1023,36 +997,61 @@ class OllamaConfigScreen(Screen):
             show_fading_alert("Pull Model", "Select a remote model first.",
                               duration=1.5, fade_duration=1.0)
             return
+        try:
+            backend = ollama_service.download_backend()
+            endpoint, endpoint_label = self._download_target(backend)
+        except ValueError as exc:
+            self._set_status(f"Download failed: {exc}")
+            return
 
         def on_confirm():
-            self._set_status(f"Downloading model: {model}")
-            self._append_log(f"Confirmed download for model: {model}")
+            if self.download_in_progress:
+                return
+            try:
+                cancellation = ollama_service.new_download_cancellation(backend)
+            except Exception as exc:
+                self._set_status(f"Download failed: {exc}")
+                self._append_log(f"Download failed for {model}: {exc}")
+                return
+            self._download_generation += 1
+            generation = self._download_generation
+            self._download_cancellation = cancellation
+            self.download_in_progress = True
+            self.download_cancellable = cancellation is not None
+            self._post_download_update(
+                generation, status=f"Downloading model: {model}",
+                log=f"Confirmed download for model: {model} at {endpoint_label}",
+            )
 
             def work():
                 try:
-                    self._pull_model(model)
-                    self._set_status(f"Model downloaded: {model}")
-                    self._append_log(f"Model downloaded: {model}")
-                    self.refresh_local_models()
+                    result = self._pull_model(model, backend=backend,
+                                              cancellation=cancellation, generation=generation,
+                                              endpoint=endpoint)
+                    if result.get("verified") is not True:
+                        raise RuntimeError("Download ended without verified completion.")
+                    message = f"Model downloaded: {model}"
+                    message += f" at {endpoint_label}"
+                    self._post_download_update(generation, status=message, log=message,
+                                               finished=True, refresh=True, refresh_endpoint=endpoint)
+                except ollama_service.DownloadCancelled as exc:
+                    self._post_download_update(generation, status=str(exc), log=str(exc), finished=True)
                 except Exception as exc:
-                    self._set_status(f"Download failed: {exc}")
-                    self._append_log(f"Download failed for {model}: {exc}")
+                    self._post_download_update(
+                        generation, status=f"Download failed: {exc}",
+                        log=f"Download failed for {model}: {exc}", finished=True,
+                    )
 
             self._run_in_thread(work)
 
         show_confirmation_dialog(
             "Download Model",
-            f"Download model '{model}' now?",
+            f"Download model '{model}' using Ollama at {endpoint_label} now?",
             on_confirm=on_confirm,
             on_cancel=lambda: (self._set_status("Download canceled."),
                                self._append_log(f"Download canceled: {model}")),
         )
 
-    def _delete_model(self, model_name: str):
-        deleted = ollama_service.delete_model(model_name)
-        self._append_log(f"modelito delete_model\n{model_name} -> {deleted}")
-        if not deleted:
-            raise RuntimeError(f"Failed to delete model {model_name}")
 
     def request_delete_selected_model(self):
         model = self.selected_local_model.strip()
@@ -1061,31 +1060,28 @@ class OllamaConfigScreen(Screen):
                               duration=1.5, fade_duration=1.0)
             return
 
-        def on_confirm():
-            self._set_status(f"Deleting model: {model}")
-            self._append_log(f"Confirmed delete for model: {model}")
-
-            def work():
-                try:
-                    if model == self._managed_model_name:
-                        self._managed_model_name = None
-                    self._delete_model(model)
-                    if self._remove_model_timeout_override(model):
-                        self._append_log(
-                            f"Removed model timeout override for deleted model: {model}")
-                    self._set_status(f"Model deleted: {model}")
-                    self._append_log(f"Model deleted: {model}")
-                    self.refresh_local_models()
-                except Exception as exc:
-                    self._set_status(f"Delete failed: {exc}")
-                    self._append_log(f"Delete failed for {model}: {exc}")
-
-            self._run_in_thread(work)
-
-        show_confirmation_dialog(
-            "Delete Model",
-            f"Delete local model '{model}'? This cannot be undone.",
-            on_confirm=on_confirm,
-            on_cancel=lambda: (self._set_status("Delete canceled."),
-                               self._append_log(f"Delete canceled: {model}")),
+        try:
+            model_operations.model_operations_backend()
+        except ValueError as exc:
+            self._set_status(str(exc))
+            return
+        def verified(result):
+            message = f"Model tag absent: {result.model} at {result.endpoint}"
+            try:
+                if model == self._managed_model_name:
+                    self._managed_model_name = None
+                if self._remove_model_timeout_override(model):
+                    self._append_log(f"Removed timeout override for deleted model: {model}")
+            except Exception as exc:
+                self._append_log(f"{message}; preference cleanup failed: {exc}")
+                self._set_status(f"{message}; preference cleanup failed.")
+                return
+            self._set_status(message)
+            self.refresh_local_models()
+        model_mutation_dialog.request_mutation(
+            self, operation="delete", model=model, get_endpoint=self._readiness_target,
+            set_status=self._set_status, on_verified=verified,
+            context_current=lambda: self.selected_local_model.strip() == model,
+            run_worker=self._run_in_thread,
         )
+        return

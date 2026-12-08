@@ -10,6 +10,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from modelito import Response
 
 from configs.app_config import SHIPPED_CONFIG_PATH, AppConfig, config, load_config_data
 from game.ollama_connector import OllamaConnector
@@ -73,7 +74,9 @@ def test_retrieve_copies_selected_prompt_into_editor() -> None:
 def editor(monkeypatch):
     # The editor sets minimum window dimensions at import time.
     monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
-    return import_module("configs.configurator")
+    module = import_module("configs.configurator")
+    monkeypatch.setattr(module, "info_popup", lambda title, message: pytest.fail(f"{title}: {message}"))
+    return module
 
 
 def test_configurator_first_run_does_not_write_a_user_config(editor, tmp_path) -> None:
@@ -143,7 +146,7 @@ def test_request_sends_rendered_system_instructions(monkeypatch) -> None:
     connector = _connector(monkeypatch, independent=True)
     calls = []
     connector.client = SimpleNamespace(
-        chat=lambda **kwargs: calls.append(kwargs) or {"message": {"content": "M"}}
+        chat=lambda **kwargs: calls.append(kwargs) or Response(text="M", status="completed")
     )
 
     connector.send_prompt_to_llm_sync(1, user_text="advance", game_state={})

@@ -20,6 +20,16 @@ For normal play you also need:
 
 BatLLM can open the official Ollama download page and can manage the configured local service from **Settings → Ollama Config**.
 
+In **Settings → Ollama Config**, **Small model options**
+offers a short list of exact, dated catalogue tags. The standalone configurator
+has the same list under **Small models**. These are download-size estimates,
+not RAM requirements, a quality ranking or verified availability. Local host
+memory is shown separately from the configured serving host; model-store space
+is unknown until its actual path can be established. You can still use the
+ordinary catalogue or enter any model name manually. Selecting a tag does not
+download it or change the gameplay model; the existing download confirmation
+and **Use Selected** action remain separate.
+
 > [!CAUTION]
 > The Ollama controls affect the real local installation. Starting or stopping the service, downloading a model, deleting a model, or changing the selected model can affect other Ollama-based tools on the same machine.
 
@@ -167,7 +177,7 @@ The analyzer can:
 - reconstruct the board from the saved rules and ordered plays;
 - show prompts, raw responses, parsed commands, state changes, model metadata, and replay warnings.
 
-**Refresh** updates Recent Sessions and the current file-list directory. It keeps an existing selection and refreshes its preview; a deleted selection is cleared. Long previews and recent-file summaries can be scrolled.
+**Refresh** updates Recent Sessions and the current file-list directory. It keeps an existing selection and refreshes its preview; a deleted selection is cleared. Long previews and recent-file summaries can be scrolled. If the saved-session folder is unavailable, browse another folder or retry Refresh. Recent Sessions omits missing and non-regular entries; the analyser refuses to open directories and other non-regular files.
 
 The user-facing analyzer supports the current BatLLM session schema v2. Older top-level list exports are rejected rather than replayed approximately.
 

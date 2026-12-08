@@ -137,17 +137,26 @@ class GameBoard(Widget):
         Starts a new game by resetting game state and initializing bots.
         Notifies the history manager to start tracking the new game.
         """
+        # Prepare the next connector before changing the active game: a
+        # strict configuration or missing capability can reject construction.
+        # Copy only the explicitly selected policy, never history, client or
+        # retained diagnostics. The environment is not re-read on New Game.
+        next_connector = self.ollama_connector
+        if self.games_started > 0:
+            next_connector = OllamaConnector(
+                typed_inference=self.ollama_connector.typed_inference,
+                capture_reasoning=self.ollama_connector.capture_reasoning,
+                capture_diagnostics=self.ollama_connector.capture_diagnostics,
+            )
+
         replacing_game = self.history_manager.current_game is not None
         if replacing_game:
             self.history_manager.end_game(self)
 
         self._game_generation += 1
         reset_executor()
-        # A running request can outlive its retired executor. Every transition
-        # after the initial game gets a distinct connector so obsolete work can
-        # mutate only retired history, including normal completed-game restarts.
-        if self.games_started > 0:
-            self.ollama_connector = OllamaConnector()
+        # Obsolete work can mutate only the retired connector and history.
+        self.ollama_connector = next_connector
         self.current_turn = 0
         self.current_round = 0
         self.shuffled_bots = None
@@ -846,7 +855,7 @@ class GameBoard(Widget):
         parts = [f"Game {self.games_started}"]
         parts.append(f"Round {self.current_round}")
         parts.append(f"Turn {self.current_turn}")
-        game_title_label.text = "[size=30]   " + " > ".join(parts) + "[/size]"
+        game_title_label.text = " > ".join(parts)
 
 
 

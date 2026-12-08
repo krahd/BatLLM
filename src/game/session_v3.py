@@ -25,6 +25,7 @@ from game.trace_contract import (
     utc_now_iso,
 )
 from game.replay_engine import validate_state_map
+from util.paths import repo_path
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -144,7 +145,7 @@ def _require_content_mode(
 
 @lru_cache(maxsize=1)
 def _schema_validator():
-    root = Path(__file__).resolve().parents[2]
+    root = repo_path()
     path = root / "src/assets/batllm-session-v3.schema.json"
     if not path.exists():
         path = root / "research/urucon2026/schema/batllm-session-v3.schema.json"

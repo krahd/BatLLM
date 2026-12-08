@@ -4,6 +4,73 @@
 
 ## Unreleased
 
+### Modelito 1.5.1 integration — 8 December 2026
+
+- Migrated gameplay, research, console streaming and conversation chat to typed responses.
+- Routed downloads, installation, readiness, inventory and local lifecycle through Modelito, with endpoint and digest checks before mutations.
+- Removed the direct Python Ollama SDK dependency. Retained the application timeout catalogue after measuring the source and wheel differences. [Integration contract](MODELITO_INTEGRATION.md)
+
+### Modelito model operations candidate — 4 December 2026
+
+- delegated explicit model deletion and standalone unload to typed Modelito operations after target-bound confirmation;
+- retained published dependency defaults and separate native acceptance gates.
+
+### Modelito installation candidate — 4 December 2026
+
+- delegated local installation discovery, user-mediated setup plans and explicit CLI version verification to Modelito #36;
+- shared the guarded setup interaction across management interfaces and exposed distinct headless outcomes;
+- retained published defaults and separate native installation, signature and readiness gates.
+
+### Modelito lifecycle candidate — 4 December 2026
+
+- added independent explicit lifecycle selection for application startup/quit,
+  the main configuration screen, helper CLI and standalone service adapter;
+- delegated direct local inspection, start/attach and provenance to Modelito,
+  preserving installation consent and the already-running no-warm-up branch;
+- captured endpoint, model, readiness backend, timeouts and preference destination
+  before work, and saved only a current successful preparation;
+- reported preserved services and unknown shutdown authority without claiming
+  termination; standalone confirmed model unload retains its separate meaning;
+- retained worker handles and bounded quit-time waits for cancelled startup
+  cleanup, with explicit uncertainty when cleanup remains incomplete; and
+- verified the combined candidate and published 1.4.9 baseline, preserving
+  default selections and the native, Windows ACL, release and removal gates.
+
+### Modelito readiness candidate — 4 December 2026
+
+- added separate explicit inventory, protocol inspection and model preparation
+  selection through Modelito; existing dependency defaults remain unchanged;
+- preserved model/preference timing and standalone Set/Run behaviour, captured
+  endpoint/model/timeout before asynchronous work, and retired stale results;
+- cleared obsolete model choices after target changes or failed inventory;
+- verified the combined candidate and published dependency baseline, with
+  independent review and separate native/release/removal gates.
+
+### Modelito download candidate — 4 December 2026
+
+- added explicit development selection of Modelito's native download runtime
+  through the shared service and both management interfaces;
+- preserved per-layer/unknown progress and required verified endpoint inventory
+  before success, with active cancellation and stale callback retirement;
+- bound model, backend and endpoint before confirmation so later configuration
+  changes cannot redirect an accepted operation;
+- rejected malformed endpoint inputs before normalisation and remote/cloud
+  aliases before claiming local download success; and
+- retained the named legacy path and published default pending release activation
+  and its explicit removal. Default A4 remains open.
+
+### Typed Modelito inference candidate — 4 December 2026
+
+- added explicit typed inference selection for desktop and research consumers,
+  returning Modelito's exact Response and checking completion before parsing;
+- preserved both retry policies, histories, command grammar, experimental
+  modes, cancellation rollback and standard v2/v3 exports;
+- separated optional readable reasoning and latest-response diagnostics, with
+  capture rejected under redacted/hashed research profiles;
+- tested the actual native HTTP path against loopback fixtures and the published
+  1.4.9 baseline; added CI against an exact upstream candidate revision; and
+- retained current release pins and defaults pending native/release acceptance.
+
 ### Modelito consumer audit — 30 November 2026
 
 - verified the published Modelito 1.4.9 dependency through BatLLM's strict
