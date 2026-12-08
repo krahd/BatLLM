@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from importlib import import_module
+from modelito import resources
 
 
 @dataclass(frozen=True)
@@ -12,21 +12,6 @@ class ModelChoice:
     name: str
     display: str
     evidence: str
-
-
-def _resource_api():
-    try:
-        return import_module("modelito.resources")
-    except ModuleNotFoundError as exc:
-        if exc.name == "modelito.resources":
-            return None
-        raise
-
-
-def has_model_guidance() -> bool:
-    """Older published Modelito versions retain their existing selection UI."""
-    api = _resource_api()
-    return api is not None and callable(getattr(api, "portable_model_variants", None))
 
 
 def _format_bytes(value: int | None) -> str:
@@ -39,11 +24,8 @@ def _format_bytes(value: int | None) -> str:
 
 def small_model_choices() -> tuple[ModelChoice, ...]:
     """Read a static curated snapshot; no network, selection or state mutation."""
-    api = _resource_api()
-    if api is None or not callable(getattr(api, "portable_model_variants", None)):
-        return ()
     choices = []
-    for variant in api.portable_model_variants():
+    for variant in resources.portable_model_variants():
         size = _format_bytes(variant.artifact_size_estimate)
         date = variant.observed_on or "date unknown"
         source = variant.source_url or "source unknown"
@@ -57,10 +39,7 @@ def small_model_choices() -> tuple[ModelChoice, ...]:
 
 def host_resource_note() -> str:
     """Observe this computer only; never assume the configured server is local."""
-    api = _resource_api()
-    if api is None or not callable(getattr(api, "probe_local_resources", None)):
-        return "This computer's memory is not assessed. Serving model-store space is unknown."
-    snapshot = api.probe_local_resources()
+    snapshot = resources.probe_local_resources()
     available = _format_bytes(snapshot.available_memory_bytes)
     total = _format_bytes(snapshot.total_memory_bytes)
     return (

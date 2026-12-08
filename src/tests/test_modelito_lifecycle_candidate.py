@@ -34,9 +34,7 @@ def candidate(monkeypatch):
     if not all(hasattr(api.RuntimeManager, name) for name in ("inspect_lifecycle", "inspect_ownership", "start", "stop")):
         pytest.skip("Requires the explicitly installed Modelito lifecycle candidate")
     monkeypatch.setenv("BATLLM_LIFECYCLE_BACKEND", "modelito")
-    for name in ("start_detached_ollama_serve", "wait_until_ready", "run_ollama_command",
-                 "_record_owned_server", "_ownership_path", "_management_client"):
-        monkeypatch.setattr(service, name, lambda *a, **kw: pytest.fail("legacy lifecycle fallback"))
+    assert not hasattr(service, "_record_owned_server")
     return api
 
 
@@ -112,7 +110,7 @@ def fake_runtime(candidate, monkeypatch):
             pytest.fail("Lifecycle does not request an independent inventory")
 
     monkeypatch.setattr(candidate, "RuntimeManager", Runtime)
-    monkeypatch.setattr(service, "ollama_installed", lambda: True)
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: SimpleNamespace(status="candidate_found"))
     state.runtime = Runtime
     return state
 
@@ -125,16 +123,6 @@ def _llm(**changes):
 
 def _request(tmp_path, **changes):
     return service.lifecycle_start_request(tmp_path / "config.yaml", llm=_llm(**changes))
-
-
-def test_default_selection_is_independent_and_never_imports_candidate(monkeypatch):
-    monkeypatch.setenv("BATLLM_DOWNLOAD_BACKEND", "modelito")
-    monkeypatch.setenv("BATLLM_READINESS_BACKEND", "modelito")
-    monkeypatch.setattr(lifecycle, "_candidate_api", lambda: pytest.fail("candidate import"))
-    assert service.lifecycle_backend() == "legacy"
-    assert service.new_lifecycle_cancellation() is None
-    with pytest.raises(ValueError, match="explicit Modelito lifecycle"):
-        service.lifecycle_target(llm={})
 
 
 @pytest.mark.parametrize("selected", ["", "auto", "MODELITO", True, []])
@@ -150,7 +138,7 @@ def test_invalid_selection_precedes_config_network_or_process_work(monkeypatch, 
 def test_missing_api_is_explicit_without_fallback(monkeypatch):
     monkeypatch.setattr(lifecycle.importlib, "import_module",
                         lambda _name: (_ for _ in ()).throw(ImportError("missing")))
-    monkeypatch.setattr(service, "start_detached_ollama_serve", lambda *a: pytest.fail("legacy fallback"))
+    assert not hasattr(service, "start_detached_ollama_serve")
     with pytest.raises(lifecycle.LifecycleCandidateUnavailable, match="No legacy fallback"):
         service.lifecycle_target(llm=_llm(), backend="modelito")
 
@@ -190,29 +178,18 @@ def test_explicit_startup_timeout_is_strict(fake_runtime, tmp_path, invalid):
     assert fake_runtime.calls == []
 
 
-@pytest.mark.parametrize("readiness_backend", ["legacy", "modelito"])
-def test_start_preserves_independent_warmup_and_timeout_policy(fake_runtime, monkeypatch, tmp_path,
-                                                             readiness_backend):
-    monkeypatch.setenv("BATLLM_READINESS_BACKEND", readiness_backend)
-    legacy = []
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: legacy.append((a, k)))
+def test_start_preserves_warmup_and_timeout_policy(fake_runtime, tmp_path):
     request = _request(tmp_path)
     token = service.new_lifecycle_cancellation()
     result = service.start_candidate_service(request, cancellation=token)
     assert result.ok and result.preparation == "ready"
     start = next(call for call in fake_runtime.calls if call[0] == "start")
     assert start == ("start", request.target.endpoint, 13.0, 3.0, token)
-    if readiness_backend == "legacy":
-        assert legacy == [(("http://localhost", 11434, "served"), {"timeout": 41.0})]
-        assert not any(call[0] == "prepare" for call in fake_runtime.calls)
-    else:
-        assert legacy == []
-        assert ("prepare", request.target.endpoint, "served", 41.0, token) in fake_runtime.calls
+    assert ("prepare", request.target.endpoint, "served", 41.0, token) in fake_runtime.calls
     assert not request.target.config_path.exists()
 
 
 def test_start_without_a_model_does_not_warm_or_change_preferences(fake_runtime, monkeypatch, tmp_path):
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: pytest.fail("warm-up"))
     result = service.start_candidate_service(_request(tmp_path, model="", last_served_model=""))
     assert result.ok and result.preparation == "not_requested"
     assert "no model was requested" in result.message
@@ -224,7 +201,6 @@ def test_failed_start_preserves_cleanup_evidence_and_never_warms(fake_runtime, c
                                                               tmp_path, disposition, cleanup):
     fake_runtime.start, fake_runtime.cleanup = disposition, cleanup
     fake_runtime.failure = candidate.RuntimeFailure("launch", "Start failed.", "Inspect the endpoint.")
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: pytest.fail("warm-up"))
     result = service.start_candidate_service(_request(tmp_path))
     assert not result.ok and result.runtime.cleanup == cleanup
     assert ("unverified" if cleanup == "unknown" else "stopped during cleanup") in result.message
@@ -250,10 +226,10 @@ def test_cancellation_between_start_and_warmup_does_not_claim_server_shutdown(fa
     assert [call[0] for call in fake_runtime.calls] == ["construct", "start"]
 
 
-def test_cancellation_during_legacy_preparation_retires_result_after_existing_deadline(fake_runtime,
+def test_cancellation_during_preparation_retires_result_after_existing_deadline(fake_runtime,
                                                                                    monkeypatch, tmp_path):
     token = service.new_lifecycle_cancellation()
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: token.cancel())
+    fake_runtime.after_prepare = token.cancel
     result = service.start_candidate_service(_request(tmp_path), cancellation=token)
     assert not result.ok and result.preparation == "cancelled"
     assert "server preparation status is unknown" in result.message
@@ -263,7 +239,7 @@ def test_inspection_does_not_treat_unknown_installation_as_missing(fake_runtime,
     fake_runtime.reachable, fake_runtime.protocol = False, False
     fake_runtime.ownership_failure = candidate.RuntimeFailure(
         "unsupported_permissions", "Private state unsupported.", "Manage the service externally.")
-    monkeypatch.setattr(service, "ollama_installed", lambda: pytest.fail("installation probe"))
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: pytest.fail("installation probe"))
     result = service.inspect_lifecycle(_request(tmp_path).target)
     assert result.installed is None
     assert result.ownership.failure.code == "unsupported_permissions"
@@ -271,7 +247,7 @@ def test_inspection_does_not_treat_unknown_installation_as_missing(fake_runtime,
 
 def test_unreachable_supported_target_retains_separate_installation_probe(fake_runtime, monkeypatch, tmp_path):
     fake_runtime.reachable, fake_runtime.protocol = False, False
-    monkeypatch.setattr(service, "ollama_installed", lambda: False)
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: SimpleNamespace(status="not_found"))
     result = service.inspect_lifecycle(_request(tmp_path).target)
     assert result.installed is False
     assert [call[0] for call in fake_runtime.calls] == ["construct", "inspect", "ownership"]
@@ -306,7 +282,6 @@ def test_headless_start_uses_explicit_candidate_and_persists_only_success(fake_r
     path = tmp_path / "custom.yaml"
     settings = _llm(last_served_model="")
     path.write_text(yaml.safe_dump({"llm": settings}))
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: None)
     assert service.start_service(path, backend="modelito") == 0
     assert yaml.safe_load(path.read_text())["llm"]["last_served_model"] == "configured"
 
@@ -315,7 +290,7 @@ def test_headless_start_cannot_save_over_changed_target(fake_runtime, monkeypatc
     path = tmp_path / "custom.yaml"
     path.write_text(yaml.safe_dump({"llm": _llm()}))
     changed = yaml.safe_dump({"llm": _llm(port=22444, last_served_model="newer")})
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: path.write_text(changed))
+    fake_runtime.after_prepare = lambda: path.write_text(changed)
     assert service.start_service(path) == 1
     assert path.read_text() == changed
 
@@ -379,7 +354,6 @@ def _app(monkeypatch):
     monkeypatch.setattr(module, "show_confirmation_dialog", lambda *a: confirmations.append(a))
     monkeypatch.setattr(module, "show_fading_alert", lambda *a, **k: alerts.append(a))
     monkeypatch.setattr(app, "_refresh_ollama_screen", lambda: None)
-    monkeypatch.setattr(service, "inspect_service_state", lambda *a: pytest.fail("legacy inspection"))
     monkeypatch.setattr(service, "start_service", lambda *a, **k: pytest.fail("legacy startup"))
     monkeypatch.setattr(service, "stop_service", lambda *a, **k: pytest.fail("legacy shutdown"))
     return app, workers, callbacks, confirmations, alerts
@@ -390,13 +364,13 @@ def test_screen_start_freezes_target_model_timeout_and_config_destination(fake_r
     before = config._path.read_bytes()
     screen, workers, callbacks = _screen(monkeypatch)
     warmed = []
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: warmed.append((a, kw)))
     screen.start_ollama()
     config.set("llm", "port", 22555)
     config.set("llm", "last_served_model", "newer")
     config.set("llm", "model_timeouts", {"served": 99})
     workers[0]()
-    assert warmed == [(("http://localhost", 11434, "served"), {"timeout": 41.0})]
+    assert [call[1:4] for call in fake_runtime.calls if call[0] == "prepare"] == [
+        ("http://localhost:11434", "served", 41.0)]
     callbacks[0](0)
     assert config._path.read_bytes() == before
     assert config.get("llm", "last_served_model") == "newer"
@@ -406,7 +380,6 @@ def test_screen_start_freezes_target_model_timeout_and_config_destination(fake_r
 def test_screen_start_saves_captured_model_only_after_successful_callback(fake_runtime, monkeypatch):
     _configure(last_served_model="")
     screen, workers, callbacks = _screen(monkeypatch)
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: None)
     screen.start_ollama()
     workers[0]()
     assert config.get("llm", "last_served_model") == ""
@@ -421,7 +394,6 @@ def test_screen_superseded_start_cancels_old_token_and_cannot_persist(fake_runti
     _configure(last_served_model="")
     screen, workers, callbacks = _screen(monkeypatch)
     warmed = []
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: warmed.append(a[2]))
     screen.start_ollama()
     previous_token = screen._lifecycle_cancellation
     config.set("llm", "model", "newer")
@@ -431,14 +403,13 @@ def test_screen_superseded_start_cancels_old_token_and_cannot_persist(fake_runti
     workers[1]()
     callbacks[1](0)
     callbacks[0](0)
-    assert warmed == ["newer"]
+    assert [call[2] for call in fake_runtime.calls if call[0] == "prepare"] == ["newer"]
     assert config.get("llm", "last_served_model") == "newer"
 
 
 def test_screen_failed_preflight_retires_pending_start(fake_runtime, monkeypatch):
     _configure()
     screen, workers, callbacks = _screen(monkeypatch)
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: pytest.fail("cancelled warm-up"))
     screen.start_ollama()
     token = screen._lifecycle_cancellation
     config.set("llm", "url", "http://localhost?secret=value")
@@ -483,8 +454,7 @@ def test_stop_retires_pending_start_without_claiming_its_child_was_stopped(fake_
 def test_app_startup_does_not_warm_an_already_running_service(fake_runtime, monkeypatch):
     _configure()
     app, workers, callbacks, confirmations, alerts = _app(monkeypatch)
-    monkeypatch.setattr(service, "ollama_installed", lambda: pytest.fail("local CLI not needed"))
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: pytest.fail("implicit warm-up"))
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: pytest.fail("local CLI not needed"))
     before = config._path.read_bytes()
     app._run_startup_ollama_flow()
     workers[0]()
@@ -516,7 +486,6 @@ def test_app_auto_start_preserves_preferred_model_and_separate_warmup(fake_runti
     fake_runtime.reachable, fake_runtime.protocol, fake_runtime.start = False, False, "started"
     app, workers, callbacks, confirmations, alerts = _app(monkeypatch)
     warmed = []
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: warmed.append((a, kw)))
     app._run_startup_ollama_flow()
     workers[0]()
     callbacks[0](0)
@@ -524,7 +493,7 @@ def test_app_auto_start_preserves_preferred_model_and_separate_warmup(fake_runti
     workers[1]()
     assert config.get("llm", "last_served_model") == ""
     callbacks[1](0)
-    assert warmed == [(("http://localhost", 11434, "configured"), {"timeout": 29.0})]
+    assert any(call[:4] == ("prepare", "http://localhost:11434", "configured", 29.0) for call in fake_runtime.calls)
     assert config.get("llm", "last_served_model") == "configured"
     assert alerts == []
 
@@ -532,38 +501,12 @@ def test_app_auto_start_preserves_preferred_model_and_separate_warmup(fake_runti
 def test_app_installation_remains_explicit_and_does_not_auto_launch_browser(fake_runtime, monkeypatch):
     _configure()
     fake_runtime.reachable, fake_runtime.protocol = False, False
-    monkeypatch.setattr(service, "ollama_installed", lambda: False)
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: SimpleNamespace(status="not_found"))
     app, workers, callbacks, confirmations, alerts = _app(monkeypatch)
-    installations = []
-    monkeypatch.setattr(service, "install_service", lambda: installations.append(True) or (0, "Complete the installer."))
     app._run_startup_ollama_flow()
     workers[0]()
     callbacks[0](0)
-    assert installations == [] and confirmations[0][0] == "Install Ollama"
-    confirmations[0][2]()
-    assert installations == []
-    workers[1]()
-    callbacks[1](0)
-    assert installations == [True]
-    assert "Complete the installer" in alerts[0][1]
-    assert not any(call[0] == "start" for call in fake_runtime.calls)
-
-
-def test_app_completed_installation_rechecks_then_preserves_start_confirmation(fake_runtime, monkeypatch):
-    _configure()
-    config.set("ui", "auto_start_ollama", False)
-    fake_runtime.reachable, fake_runtime.protocol = False, False
-    installed = []
-    monkeypatch.setattr(service, "ollama_installed", lambda: bool(installed))
-    monkeypatch.setattr(service, "install_service", lambda: installed.append(True) or (0, "Installed."))
-    app, workers, callbacks, confirmations, _alerts = _app(monkeypatch)
-    app._run_startup_ollama_flow()
-    workers[0]()
-    callbacks[0](0)
-    confirmations[0][2]()
-    workers[1]()
-    callbacks[1](0)
-    assert [item[0] for item in confirmations] == ["Install Ollama", "Start Ollama"]
+    assert len(workers) == 1 and confirmations[0][0] == "Install Ollama"
     assert not any(call[0] == "start" for call in fake_runtime.calls)
 
 
@@ -597,7 +540,7 @@ def test_app_unexpected_empty_start_error_remains_a_failure_message(fake_runtime
     before = config._path.read_bytes()
     app, workers, callbacks, _confirmations, alerts = _app(monkeypatch)
     monkeypatch.setattr(service, "start_candidate_service", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError()))
-    app._start_ollama_in_background()
+    app._start_candidate_ollama_in_background()
     workers[0]()
     callbacks[0](0)
     assert alerts == [("Start Ollama", "Ollama startup failed.")]
@@ -610,13 +553,13 @@ def test_app_quit_cancels_pending_start_and_reports_preserved_service(fake_runti
     config.set("ui", "stop_ollama_on_exit", should_stop)
     config.set("ui", "auto_stop_ollama", False)
     app, workers, callbacks, _confirmations, _alerts = _app(monkeypatch)
-    app._start_ollama_in_background()
+    app._start_candidate_ollama_in_background()
     token = app._lifecycle_cancellation
     with caplog.at_level(logging.INFO):
         app.on_stop()
     assert token.cancelled
     workers[0]()
-    callbacks[0](0)
+    assert not callbacks
     assert not any(call[0] == "prepare" for call in fake_runtime.calls)
     assert any(call[0] == "stop" for call in fake_runtime.calls) is should_stop
     if should_stop:
@@ -626,7 +569,9 @@ def test_app_quit_cancels_pending_start_and_reports_preserved_service(fake_runti
 @pytest.fixture
 def editor(monkeypatch):
     monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
-    return import_module("configs.configurator")
+    module = import_module("configs.configurator")
+    monkeypatch.setattr(module, "info_popup", lambda title, message: pytest.fail(f"{title}: {message}"))
+    return module
 
 
 def test_standalone_service_stop_reports_preservation_as_non_success(fake_runtime, editor):
@@ -635,21 +580,6 @@ def test_standalone_service_stop_reports_preservation_as_non_success(fake_runtim
     assert result["ok"] is False and result["disposition"] == "external_left_running"
     assert result["endpoint"] == "http://127.0.0.1:22555"
     assert "remains running" in result["message"]
-
-
-def test_standalone_visible_stop_remains_confirmed_model_unload(fake_runtime, editor, monkeypatch):
-    actions, confirmations = [], []
-    client = editor.OllamaClient("http://127.0.0.1", 22555)
-    monkeypatch.setattr(service, "stop_model", lambda name, **kw: actions.append((name, kw)))
-    monkeypatch.setattr(editor, "show_confirmation_dialog", lambda *a: confirmations.append(a))
-    monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **kw: SimpleNamespace(start=target))
-    monkeypatch.setattr(editor.Clock, "schedule_once", lambda fn, *a: fn(0))
-    panel = SimpleNamespace(spinner=SimpleNamespace(text="shared"), output=SimpleNamespace(text=""), stop_fn=client.stop)
-    editor.LocalModelsPanel.stop(panel)
-    assert actions == [] and confirmations[0][0] == "Unload Model"
-    confirmations[0][2]()
-    assert actions == [("shared", {"url": "http://127.0.0.1", "port": 22555})]
-    assert fake_runtime.calls == []
 
 
 @pytest.mark.parametrize("raw_port", [False, 0, "11434"])
@@ -667,7 +597,6 @@ def test_actual_headless_attach_warmup_and_stop_preserve_external_server(candida
 
     monkeypatch.setenv("BATLLM_READINESS_BACKEND", "modelito")
     monkeypatch.setattr("modelito.ollama_service._spawn_ollama_serve", lambda *a: pytest.fail("process launch"))
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: pytest.fail("legacy warm-up"))
     with _wire() as peer:
         path = tmp_path / "preferences.yaml"
         path.write_text(yaml.safe_dump({"llm": _llm(url="http://127.0.0.1", port=peer.port,
@@ -833,7 +762,7 @@ def test_startup_cannot_skip_local_start_because_an_ambient_proxy_reports_succes
         monkeypatch.setattr("urllib.request.proxy_bypass", lambda _host: False)
         _configure(url="http://127.0.0.1", port=port)
         app, workers, callbacks, confirmations, alerts = _app(monkeypatch)
-        monkeypatch.setattr(service, "ollama_installed", lambda: False)
+        monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: SimpleNamespace(status="not_found"))
         app._run_startup_ollama_flow()
         workers[0]()
         callbacks[0](0)
@@ -846,7 +775,7 @@ def test_direct_running_startup_remains_distinct_from_ownership_capability(candi
     from tests.test_modelito_readiness_candidate import _wire
 
     monkeypatch.setattr("modelito._runtime_lifecycle._supports_private_state", lambda: False)
-    monkeypatch.setattr(service, "ollama_installed", lambda: pytest.fail("installation probe"))
+    monkeypatch.setattr(service.installation, "inspect_installation", lambda **_: pytest.fail("installation probe"))
     with _wire() as peer:
         _configure(url="http://127.0.0.1", port=peer.port)
         app, workers, callbacks, confirmations, alerts = _app(monkeypatch)
@@ -883,7 +812,7 @@ def test_quit_waits_for_pending_candidate_child_cleanup_before_returning(fake_ru
     app, _workers, _callbacks, _confirmations, _alerts = _app(monkeypatch)
     if surface == "main":
         monkeypatch.setattr(app, "_run_in_thread", app.__class__._run_in_thread.__get__(app))
-        app._start_ollama_in_background()
+        app._start_candidate_ollama_in_background()
         pending = app._lifecycle_workers
     else:
         screen, _workers, _callbacks = _screen(monkeypatch)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import importlib
 import math
-import os
+from llm.endpoint import runtime_backend
 import threading
 import time
 from collections.abc import Mapping
@@ -77,11 +77,7 @@ class LifecycleStartOutcome:
 
 
 def lifecycle_backend(backend: str | None = None) -> str:
-    """Select lifecycle only; do not change any other operation's backend."""
-    selected = os.environ.get("BATLLM_LIFECYCLE_BACKEND", "legacy") if backend is None else backend
-    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
-        raise ValueError("BATLLM_LIFECYCLE_BACKEND must be 'legacy' or 'modelito'.")
-    return selected
+    return runtime_backend("BATLLM_LIFECYCLE_BACKEND", backend)
 
 
 def _candidate_api():
@@ -102,8 +98,7 @@ def _candidate_api():
 
 
 def new_lifecycle_cancellation(backend=None):
-    if lifecycle_backend(backend) == "legacy":
-        return None
+    lifecycle_backend(backend)
     return _candidate_api().CancellationToken()
 
 
@@ -149,8 +144,7 @@ def _configuration(llm, config_path):
 
 def lifecycle_target(config_path=None, *, llm=None, url=None, port=None, backend=None):
     """Validate raw preferences before lossy legacy endpoint normalisation."""
-    if lifecycle_backend(backend) != "modelito":
-        raise ValueError("This operation requires the explicit Modelito lifecycle backend.")
+    lifecycle_backend(backend)
     settings, path = _configuration(llm, config_path)
     raw_url = settings.get("url", "http://localhost") if url is None else url
     raw_port = settings.get("port", 11434) if port is None else port
@@ -176,15 +170,14 @@ def lifecycle_start_request(config_path=None, *, llm=None, warmup_timeout=None, 
     """Freeze model, endpoint, destination and both independent timeout policies."""
     from llm import service
 
-    if lifecycle_backend(backend) != "modelito":
-        raise ValueError("This operation requires the explicit Modelito lifecycle backend.")
+    lifecycle_backend(backend)
     settings, path = _configuration(llm, config_path)
     target = lifecycle_target(path, llm=settings, backend="modelito")
     configured = _model(settings.get("model"))
     last_served = _model(settings.get("last_served_model"))
     model = last_served or configured
     selected_readiness = readiness.readiness_backend()
-    if selected_readiness == "modelito" and model:
+    if model:
         # Fail before launching if independently selected preparation is missing.
         readiness._candidate_api()  # pylint: disable=protected-access
     try:
@@ -238,7 +231,7 @@ def lifecycle_failure_message(failure):
 
 def inspect_lifecycle(target, *, timeout=5.0, cancellation=None, runtime_factory=None):
     """Read direct lifecycle evidence; installation discovery is a separate seam."""
-    from llm import service
+    from llm import installation
 
     api, runtime = _runtime(target, runtime_factory)
     try:
@@ -252,7 +245,11 @@ def inspect_lifecycle(target, *, timeout=5.0, cancellation=None, runtime_factory
     if (inspection.reachable is False and ownership.failure is None
             and ownership.receipt_status in {"absent", "stale"}
             and ownership.process_running is not True):
-        installed = service.ollama_installed()
+        evidence = installation.inspect_installation(endpoint=target.endpoint, runtime_factory=runtime_factory)
+        if evidence.status in {"candidate_found", "verified"}:
+            installed = True
+        elif evidence.status == "not_found":
+            installed = False
     return LifecycleInspection(inspection, ownership, installed)
 
 
@@ -267,8 +264,6 @@ def _start_failure_message(result):
 
 def start_candidate_service(request, *, cancellation=None, runtime_factory=None):
     """Start/attach explicitly, then apply the separately selected warm-up policy."""
-    from llm import service
-
     api, runtime = _runtime(request.target, runtime_factory)
     result = _checked(runtime.start(timeout=request.startup_timeout, cancellation=cancellation,
                                     cleanup_timeout=3.0), api.RuntimeStartResult, runtime)
@@ -282,13 +277,9 @@ def start_candidate_service(request, *, cancellation=None, runtime_factory=None)
         return LifecycleStartOutcome(result, "", "not_requested",
                                      f"Ollama is {verb} at {result.endpoint}; no model was requested.")
     try:
-        if request.readiness_backend == "modelito":
-            readiness.prepare_model(request.model, endpoint=request.target.endpoint,
-                                    timeout=request.model_timeout, backend="modelito",
-                                    cancellation=cancellation, runtime_factory=lambda **_kwargs: runtime)
-        else:
-            service.preload_model(request.target.url, request.target.port, request.model,
-                                  timeout=request.model_timeout)
+        readiness.prepare_model(request.model, endpoint=request.target.endpoint,
+                                timeout=request.model_timeout, backend="modelito",
+                                cancellation=cancellation, runtime_factory=lambda **_kwargs: runtime)
         if cancellation is not None and cancellation.cancelled:
             raise readiness.ReadinessCancelled("Preparation cancelled.")
     except (api.RuntimeCancelledError, readiness.ReadinessCancelled):

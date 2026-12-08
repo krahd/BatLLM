@@ -30,9 +30,7 @@ def candidate(monkeypatch):
     if not all(hasattr(api.RuntimeManager, name) for name in ("inspect", "prepare")):
         pytest.skip("Requires the explicitly installed Modelito readiness candidate")
     monkeypatch.setenv("BATLLM_READINESS_BACKEND", "modelito")
-    for name in ("_management_client", "preload_model", "server_is_up", "list_local_models",
-                 "run_ollama_command", "start_service", "stop_service", "install_service"):
-        monkeypatch.setattr(service, name, lambda *a, **kw: pytest.fail("legacy runtime fallback"))
+    assert not hasattr(service, "_management_client")
     return api
 
 
@@ -81,7 +79,9 @@ def fake_runtime(candidate, monkeypatch):
 @pytest.fixture
 def editor(monkeypatch):
     monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
-    return import_module("configs.configurator")
+    module = import_module("configs.configurator")
+    monkeypatch.setattr(module, "info_popup", lambda title, message: pytest.fail(f"{title}: {message}"))
+    return module
 
 
 def _screen(monkeypatch, *, url="http://first.example", port=12345):
@@ -123,15 +123,6 @@ def _inventory_panel(editor, app, surface, updates):
     return panel, spinner
 
 
-def test_selector_is_independent_and_defaults_do_not_import_candidate(monkeypatch):
-    monkeypatch.setenv("BATLLM_DOWNLOAD_BACKEND", "modelito")
-    monkeypatch.setattr(readiness, "_candidate_api", lambda: pytest.fail("implicit candidate import"))
-    assert service.readiness_backend() == "legacy"
-    assert service.new_readiness_cancellation() is None
-    with pytest.raises(ValueError, match="explicit Modelito readiness"):
-        service.prepare_model("tiny", endpoint="http://example:1234")
-
-
 @pytest.mark.parametrize("backend", ["", "auto", "MODELITO", True, []])
 def test_unknown_readiness_selection_fails_before_work(monkeypatch, backend):
     monkeypatch.setattr(readiness, "_candidate_api", lambda: pytest.fail("candidate imported"))
@@ -143,7 +134,6 @@ def test_missing_api_has_no_legacy_fallback(monkeypatch):
     def missing(_name):
         raise ImportError("not installed")
     monkeypatch.setattr(readiness.importlib, "import_module", missing)
-    monkeypatch.setattr(service, "preload_model", lambda *a, **kw: pytest.fail("legacy fallback"))
     with pytest.raises(readiness.ReadinessCandidateUnavailable, match="No legacy fallback"):
         service.prepare_model("tiny", endpoint="http://example:1234", backend="modelito")
 
@@ -207,7 +197,6 @@ def test_main_failure_preserves_existing_preferences(fake_runtime, monkeypatch):
 
 def test_read_only_main_inspection_never_claims_loaded_or_owned(fake_runtime, monkeypatch):
     screen = _screen(monkeypatch)
-    monkeypatch.setattr(service, "inspect_service_state", lambda: pytest.fail("installation probe"))
     monkeypatch.setattr(screen, "_run_in_thread", lambda fn: fn())
     monkeypatch.setattr("view.ollama_config_screen.Clock.schedule_once", lambda fn, *a: fn(0))
     before = config._path.read_bytes()

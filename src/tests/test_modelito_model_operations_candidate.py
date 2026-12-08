@@ -62,7 +62,7 @@ def runtime(api):
 
 
 def test_default_legacy_and_invalid_selectors():
-    assert operations.model_operations_backend() == "legacy"
+    assert operations.model_operations_backend() == "modelito"
     with pytest.raises(ValueError):
         operations.model_operations_backend("auto")
 

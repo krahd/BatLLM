@@ -7,7 +7,7 @@ adds no transport, process, retry or preference-writing implementation.
 from __future__ import annotations
 
 import importlib
-import os
+from llm.endpoint import runtime_backend
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -43,11 +43,7 @@ class PreparedInventory:
 
 
 def readiness_backend(backend: str | None = None) -> str:
-    """Select only inventory, inspection and explicit model preparation."""
-    selected = os.environ.get("BATLLM_READINESS_BACKEND", "legacy") if backend is None else backend
-    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
-        raise ValueError("BATLLM_READINESS_BACKEND must be 'legacy' or 'modelito'.")
-    return selected
+    return runtime_backend("BATLLM_READINESS_BACKEND", backend)
 
 
 def candidate_readiness_endpoint(url: str, port: int) -> str:
@@ -83,14 +79,12 @@ def _candidate_api():
 
 
 def new_readiness_cancellation(backend: str | None = None):
-    if readiness_backend(backend) == "legacy":
-        return None
+    readiness_backend(backend)
     return _candidate_api().CancellationToken()
 
 
 def _runtime(endpoint, backend, runtime_factory):
-    if readiness_backend(backend) != "modelito":
-        raise ValueError("This operation requires the explicit Modelito readiness backend.")
+    readiness_backend(backend)
     api = _candidate_api()
     factory = runtime_factory or api.RuntimeManager
     return api, factory(provider="ollama", endpoint=endpoint, application_id="batllm")

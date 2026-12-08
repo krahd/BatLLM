@@ -10,6 +10,7 @@ import sys
 from types import MappingProxyType, SimpleNamespace
 import zipfile
 
+from modelito import Response
 import pytest
 
 from configs.app_config import AppConfig, config
@@ -50,7 +51,9 @@ def test_research_package_excludes_local_poster_state(tmp_path, monkeypatch):
 @pytest.fixture
 def editor(monkeypatch):
     monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
-    return import_module("configs.configurator")
+    module = import_module("configs.configurator")
+    monkeypatch.setattr(module, "info_popup", lambda title, message: pytest.fail(f"{title}: {message}"))
+    return module
 
 
 def _temporary_settings():
@@ -76,7 +79,7 @@ def test_temporary_settings_survive_incidental_saves_without_becoming_defaults(m
     config.save()
     _temporary_settings()
     connector = OllamaConnector()
-    monkeypatch.setattr(connector.client, "chat", lambda **k: {"message": {"content": "M"}})
+    monkeypatch.setattr(connector.client, "chat", lambda **k: Response(text="M", status="completed"))
     connector.send_prompt_to_llm_sync(1, user_text="advance", game_state={})
     config.set("llm", "model_timeouts", {"test": 70})
     config.save()
@@ -119,7 +122,7 @@ def test_ui_mode_changes_reset_history_before_building_header(monkeypatch, mode_
     config.set("game", "independent_contexts", True)
     connector = OllamaConnector()
     calls = []
-    monkeypatch.setattr(connector.client, "chat", lambda **k: calls.append(deepcopy(k)) or {"message": {"content": "M"}})
+    monkeypatch.setattr(connector.client, "chat", lambda **k: calls.append(deepcopy(k)) or Response(text="M", status="completed"))
     monkeypatch.setattr(connector, "_get_system_instructions_text",
                         lambda: f"modes:{connector.augmenting_prompt}:{connector.independent_contexts}")
     connector.send_prompt_to_llm_sync(1, user_text="old prompt", game_state={})
@@ -227,62 +230,6 @@ def test_editor_uses_its_real_deadline(editor, wire_server):
         client.run_once("test", "move")
 
 
-def test_editor_management_keeps_explicit_endpoint_and_owned_shutdown(editor, monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(service, "_ownership_path", lambda _host: tmp_path / "no-owned-service")
-    monkeypatch.setattr(service._MODELITO, "stop_service", lambda **k: pytest.fail("unsafe shutdown"))
-    def sdk(**kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(delete=lambda name: calls.append(name),
-                               generate=lambda **k: calls.append(k))
-    monkeypatch.setattr(service, "_management_client", sdk)
-    client = editor.OllamaClient("http://explicit", 12345)
-    assert client.stop()["ok"]
-    assert client.delete_model("test")["ok"]
-    assert client.stop("test")["ok"]
-    assert calls[0] == {"url": "http://explicit", "port": 12345}
-    assert calls[2] == {"url": "http://explicit", "port": 12345}
-    assert calls[-1]["keep_alive"] == 0
-
-
-def test_editor_unload_and_delete_use_explicit_endpoint_at_wire_level(editor, wire_server, monkeypatch):
-    port, requests, _behaviour = wire_server
-    monkeypatch.setattr(service, "load_llm_config", lambda: pytest.fail("independent discovery"))
-    client = editor.OllamaClient("http://127.0.0.1", port)
-    assert client.stop("test")["ok"]
-    assert client.delete_model("test")["ok"]
-    assert requests[0][0] == "/api/generate"
-    assert requests[0][1]["keep_alive"] == 0
-    assert requests[0][1]["stream"] is False
-    assert requests[1] == ("/api/delete", {"model": "test"})
-
-
-def test_editor_delete_waits_for_confirmation_and_cancel_has_no_effect(editor, monkeypatch):
-    actions, confirmations = [], []
-    monkeypatch.setattr(editor, "show_confirmation_dialog", lambda *a, **k: confirmations.append(a[2]))
-    monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **k: SimpleNamespace(start=target))
-    monkeypatch.setattr(editor.Clock, "schedule_once", lambda f, *a: f(0))
-    panel = SimpleNamespace(spinner=SimpleNamespace(text="test"), output=SimpleNamespace(text=""),
-                            refresh=lambda: None, delete_fn=lambda name: actions.append(name))
-    editor.LocalModelsPanel.delete(panel)
-    assert actions == []  # Leaving the confirmation unanswered/cancelling cannot delete.
-    confirmations[0]()
-    assert actions == ["test"]
-
-
-def test_editor_model_unload_requires_confirmation(editor, monkeypatch):
-    actions, confirmations = [], []
-    monkeypatch.setattr(editor, "show_confirmation_dialog", lambda *a: confirmations.append(a[2]))
-    monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **k: SimpleNamespace(start=target))
-    monkeypatch.setattr(editor.Clock, "schedule_once", lambda f, *a: f(0))
-    panel = SimpleNamespace(spinner=SimpleNamespace(text="shared"), output=SimpleNamespace(text=""),
-                            stop_fn=lambda name: actions.append(name))
-    editor.LocalModelsPanel.stop(panel)
-    assert actions == []
-    confirmations[0]()
-    assert actions == ["shared"]
-
-
 def test_editor_console_cancel_never_stops_models_or_service(editor):
     panel = SimpleNamespace(_stop_flag=False,
                             app_ref=SimpleNamespace(_stop_models=lambda *a: pytest.fail("service mutation")))
@@ -296,14 +243,17 @@ def test_console_cancellation_closes_iterator_and_retires_pending_output(editor,
                             model_spinner=SimpleNamespace(text="test"),
                             prompt=SimpleNamespace(text="prompt"), output=SimpleNamespace(text=""),
                             _append=output.append)
-    def stream(*_args):
-        try:
-            yield "queued before stop"
+    class Stream:
+        def __iter__(self):
+            yield editor.AnswerDelta(0, "queued before stop")
             editor.ConsolePanel.stop(panel)
-            yield "arrived after stop"
-        finally:
-            closed.append(True)
-    panel.app_ref = SimpleNamespace(ollama=SimpleNamespace(stream_generate=stream))
+            yield editor.AnswerDelta(1, "arrived after stop")
+
+        def close(self):
+            if not closed:
+                closed.append(True)
+
+    panel.app_ref = SimpleNamespace(ollama=SimpleNamespace(stream_generate=lambda *_: Stream()))
     monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **k: SimpleNamespace(start=target))
     monkeypatch.setattr(editor.Clock, "schedule_once", lambda f, *a: callbacks.append(f))
     editor.ConsolePanel.generate(panel)
@@ -316,24 +266,13 @@ def test_console_cancellation_closes_iterator_and_retires_pending_output(editor,
 
 def test_editor_streaming_uses_same_explicit_native_transport(editor, wire_server):
     port, requests, _behaviour = wire_server
-    assert list(editor.OllamaClient("http://127.0.0.1", port, timeout=0.5)
-                .stream_generate("test", "move", num_predict=12)) == ["M"]
+    _behaviour["body"]["done_reason"] = "stop"
+    with editor.OllamaClient("http://127.0.0.1", port, timeout=0.5).stream_generate(
+            "test", "move", num_predict=12) as stream:
+        assert [event.text for event in stream if event.kind == "answer_delta"] == ["M"]
+        assert stream.response.status == "completed"
     assert requests[0][1]["stream"] is True
     assert requests[0][1]["options"]["num_predict"] == 12
-
-
-def test_editor_manual_download_waits_for_confirmation(editor, monkeypatch):
-    actions, confirmations = [], []
-    monkeypatch.setattr(editor, "show_confirmation_dialog", lambda *a: confirmations.append(a[2]))
-    monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **k: SimpleNamespace(start=target))
-    monkeypatch.setattr(editor.Clock, "schedule_once", lambda f, *a: f(0))
-    panel = SimpleNamespace(model_name=SimpleNamespace(text="registry/model:tag"),
-                            spinner=SimpleNamespace(text="(refresh)"), output=SimpleNamespace(text=""),
-                            pull_fn=lambda name, **k: actions.append(name), _append=lambda _s: None)
-    editor.RemoteModelsPanel.pull(panel)
-    assert actions == []
-    confirmations[0]()
-    assert actions == ["registry/model:tag"]
 
 
 def test_selection_does_not_unload_a_persisted_model(monkeypatch):
@@ -342,8 +281,8 @@ def test_selection_does_not_unload_a_persisted_model(monkeypatch):
     assert screen._managed_model_name is None
     monkeypatch.setattr(screen, "_run_in_thread", lambda fn: fn())
     monkeypatch.setattr("view.ollama_config_screen.Clock.schedule_once", lambda f, *a: f(0))
-    monkeypatch.setattr(screen, "_ensure_model_serving", lambda _n: None)
-    monkeypatch.setattr(screen, "_stop_serving_model", lambda _n: pytest.fail("implicit unload"))
+    monkeypatch.setattr(service, "prepare_model", lambda *a, **kw: None)
+    monkeypatch.setattr("modelito.runtime.RuntimeManager.unload", lambda *a, **kw: pytest.fail("implicit unload"))
     monkeypatch.setattr(screen, "refresh_local_models", lambda: None)
     monkeypatch.setattr(screen, "refresh_ollama_status", lambda: None)
     screen.selected_local_model = "new"
@@ -358,7 +297,7 @@ def test_stale_selection_completion_cannot_overwrite_latest_choice(monkeypatch):
     monkeypatch.setattr("view.ollama_config_screen.Clock.schedule_once", lambda f, *a: completions.append(f))
     monkeypatch.setattr(screen, "_set_status", lambda _s: None)
     monkeypatch.setattr(screen, "_append_log", lambda _s: None)
-    monkeypatch.setattr(screen, "_ensure_model_serving", lambda _n: None)
+    monkeypatch.setattr(service, "prepare_model", lambda *a, **kw: None)
     monkeypatch.setattr(screen, "refresh_local_models", lambda: None)
     monkeypatch.setattr(screen, "refresh_ollama_status", lambda: None)
     screen.selected_local_model = "older"
@@ -373,15 +312,16 @@ def test_stale_selection_completion_cannot_overwrite_latest_choice(monkeypatch):
     assert AppConfig(path=config._path).get("llm", "model") == "newer"
 
 
-def test_missing_startup_model_reports_failure_without_pulling(monkeypatch):
-    commands = []
-    monkeypatch.setattr(service, "load_llm_config", lambda _p: {"model": "missing", "url": "http://test", "port": 123})
-    monkeypatch.setattr(service, "server_is_up", lambda *a: True)
-    monkeypatch.setattr(service, "run_ollama_command", lambda *a, **k: commands.append(a) or SimpleNamespace(returncode=0, stdout="ok", stderr=""))
-    monkeypatch.setattr(service, "preload_model", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP 404")))
+def test_missing_startup_model_reports_failure_without_pulling(monkeypatch, tmp_path):
+    from modelito.runtime import RuntimeManager, RuntimeStartResult
+    path = tmp_path / "config.yaml"
+    path.write_text("llm:\n  model: missing\n")
+    monkeypatch.setattr(RuntimeManager, "start", lambda runtime, **kw: RuntimeStartResult(
+        "ollama", runtime.endpoint, "batllm", "test", "attached"))
+    monkeypatch.setattr(RuntimeManager, "prepare", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("HTTP 404")))
+    monkeypatch.setattr(RuntimeManager, "download", lambda *a, **kw: pytest.fail("unconfirmed pull"))
     monkeypatch.setattr(service, "save_last_served_model", lambda *a: pytest.fail("model was not ready"))
-    assert service.start_service() == 1
-    assert commands == [("--version",)]
+    assert service.start_service(path) == 1
 
 
 def test_catalogue_unavailability_is_explicit_and_manual_entry_does_not_download(monkeypatch):
@@ -452,20 +392,20 @@ def test_extracted_research_package_generates_and_verifies_without_checkout(tmp_
 
 
 def test_catalogue_uses_configured_endpoint_and_preserves_ui_entry_shape(monkeypatch):
-    from types import SimpleNamespace
-    entries = [SimpleNamespace(name="foo", installed=True)]
+    from modelito.ollama_service import RemoteModelCatalogEntry
+    entries = [RemoteModelCatalogEntry("foo", "foo"), RemoteModelCatalogEntry("bar", "bar")]
     calls = []
-    monkeypatch.setattr(service, "load_llm_config",
-                        lambda: {"url": "http://localhost", "port": 12345})
+    monkeypatch.setattr(service, "load_config_data",
+                        lambda: {"llm": {"url": "http://localhost", "port": 12345}})
     def catalogue(**kwargs):
         calls.append(kwargs)
         return entries
     monkeypatch.setattr(service._MODELITO, "list_remote_model_catalog", catalogue)
-    assert service.list_remote_model_catalog() == entries
-    assert calls == [{"host": "http://localhost", "port": 12345, "timeout": 30.0}]
-    screen = OllamaConfigScreen()
-    assert screen._list_remote_model_catalog_via_modelito() == [
-        {"name": "foo", "display": "foo (installed)", "size": ""}]
+    monkeypatch.setattr(service, "inspect_inventory", lambda **kw: calls.append(kw) or
+                        SimpleNamespace(models=("foo:latest",), remote_models=("bar",)))
+    assert [entry.installed for entry in service.list_remote_model_catalog()] == [True, False]
+    assert calls == [{"include_installed": False, "timeout": 30.0},
+                     {"endpoint": "http://localhost:12345", "timeout": 30.0}]
 
 
 def test_remote_selector_shows_discovered_models(monkeypatch):

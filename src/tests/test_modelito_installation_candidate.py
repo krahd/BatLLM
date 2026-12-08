@@ -29,7 +29,7 @@ def api(monkeypatch):
 
 def test_installation_default_and_invalid(monkeypatch):
     monkeypatch.delenv("BATLLM_INSTALLATION_BACKEND", raising=False)
-    assert installation.installation_backend() == "legacy"
+    assert installation.installation_backend() == "modelito"
     with pytest.raises(ValueError):
         installation.installation_backend("invalid")
 

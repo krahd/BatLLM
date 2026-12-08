@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import importlib
-import os
+from llm.endpoint import runtime_backend
 import re
 import sys
 
@@ -18,10 +18,7 @@ class InstallationCandidateUnavailable(RuntimeError):
 
 
 def installation_backend(backend=None):
-    selected = os.environ.get("BATLLM_INSTALLATION_BACKEND", "legacy") if backend is None else backend
-    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
-        raise ValueError("BATLLM_INSTALLATION_BACKEND must be 'legacy' or 'modelito'.")
-    return selected
+    return runtime_backend("BATLLM_INSTALLATION_BACKEND", backend)
 
 
 def installation_target(settings):
@@ -32,8 +29,7 @@ def installation_target(settings):
 
 
 def _runtime(endpoint, backend, runtime_factory):
-    if installation_backend(backend) != "modelito":
-        raise ValueError("Installation evidence requires the explicit Modelito backend.")
+    installation_backend(backend)
     try:
         api = importlib.import_module("modelito.runtime")
     except ImportError:
