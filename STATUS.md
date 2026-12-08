@@ -1,6 +1,6 @@
 # BatLLM project status
 
-Last updated: 2026-12-08 17:30
+Last updated: 2026-12-08 17:32
 
 BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. The application uses published Modelito 1.5.2. The current public BatLLM release predates this migration.
 
@@ -8,6 +8,7 @@ BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players p
 
 - Ollama is the default desktop provider. OpenAI Responses uses an editable model, masked in-memory key, optional macOS Keychain save/load and explicit consent for each move. The connection test looks up model access. Hosted play makes one attempt with a 256-output-token limit and storage disabled. Failed moves show the sanitised OpenAI code and distinguish temporary rate limits, exhausted quota and spending limits.
 - Desktop gameplay uses completed typed answers. BatLLM owns prompts, parsing, turn execution, timeout policy, retries and rollback. Research captures exact answer text and emits verifiable v3 traces. The graphical game writes v2 sessions. The built-in and standalone Game Analyzer read saved games.
+- The configurator captures its console generation endpoint, prompt and timeout before queueing work; replacing configuration retires its provisional output and closes any active stream.
 - Both model-management interfaces use Modelito for installation discovery, readiness, inventory, downloads, service lifecycle and digest-confirmed mutations. Setup requires the complete pinned installation API before offering actions. Installing, downloading and deleting require separate consent. Startup can use a verified remote endpoint. Service control requires an eligible local origin and private state.
 - Configuration defaults ship under `src/configs/`. Preferences, sessions and Modelito runtime state live in the platform user directory or `BATLLM_HOME`. Older checkout sessions are copied without overwriting existing files. Older service receipts remain user data and confer no authority on the new manager.
 - `src/game/` contains gameplay, replay, persistence and research. `src/llm/` maps application settings to the provider and runtime. `src/view/` and `src/configs/configurator.py` provide the two management interfaces. BatLLM retains its parameter-size timeout catalogue and the existing per-model and global override precedence. [Migration contract and measurements](docs/MODELITO_INTEGRATION.md)
@@ -26,7 +27,7 @@ python tools/check_docs.py
 
 Tests isolate application state and use loopback fixtures. The full runner can start an actual local service and requires maintainer intent. The 1.5.0 pin-only baseline passed 879 non-live tests and four core checks. After the migration, the 1.5.1 wheel passed 813 full-suite tests with five skips, plus the four core checks. The existing Ollama service remained running. Apple Silicon native play produced two real model commands, saved a v2 session and reopened it in the analyser. The three frozen macOS binaries passed their boot, resource and helper checks. The packaged game played a loopback fixture and the standalone analyser opened its saved file. The macOS platform-bundle upgrade preserved the previous profile, session and service receipt byte for byte. On hosted Linux and Windows, private Ollama installations served typed desktop and research calls and a graphical game. The standalone analyser reopened each saved session. The Windows runner verified the official archive and native CLI signature. On a disposable Apple Silicon runner, the generated Homebrew formula passed installation, its formula test and removal.
 
-The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-2024-07-18`, executed the returned `M` and changed the bot’s position. This live check used Modelito 1.5.1. A synthetic 429 on the published 1.5.2 wheel displayed `insufficient_quota` and billing guidance in the native command history. The masked key field, model and actions fit at 800 × 600 and 1024 × 768. A disposable macOS Keychain test covered storing, reading and replacing a synthetic key. The public 1.5.2 wheel passed four core checks and 833 non-live tests with seven skips.
+The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-2024-07-18`, executed the returned `M` and changed the bot’s position. This live check used Modelito 1.5.1. A synthetic 429 on the published 1.5.2 wheel displayed `insufficient_quota` and billing guidance in the native command history. The masked key field, model and actions fit at 800 × 600 and 1024 × 768. A disposable macOS Keychain test covered storing, reading and replacing a synthetic key. The public 1.5.2 wheel passed four core checks and 833 non-live tests with seven skips on the initial diagnostics branch.
 
 ## Open verification and release work
 
@@ -35,4 +36,4 @@ The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-20
 - Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
 - Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live OpenAI gameplay from a packaged BatLLM application remains unverified. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-Last updated: 2026-12-08 17:30
+Last updated: 2026-12-08 17:32
