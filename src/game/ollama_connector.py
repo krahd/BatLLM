@@ -8,13 +8,15 @@ from util.utils import _maybe_float, _maybe_int
 from util.paths import resolve_repo_relative
 from configs.app_config import config
 from game.replay_engine import GameplaySettingsSnapshot
+from llm.desktop_provider import openai_error_message
 from llm import service as ollama_service
 from llm.chat import Client, completed_answer_text, ModelResponseNotExecutable
 
 import json
 
 from typing import Any, Dict, List, Optional
-from modelito.exceptions import ModelitoProviderError, ModelitoTimeoutError
+from modelito.exceptions import (ModelitoBadResponseError, ModelitoConnectionError,
+                                 ModelitoModelMismatchError, ModelitoProviderError, ModelitoTimeoutError)
 from copy import deepcopy
 
 Message = Dict[str, str]  # {"role": "system"|"user"|"assistant", "content": str}
@@ -52,6 +54,10 @@ class LLMRequestError(RuntimeError):
     def __init__(self, message: str, original_exception: BaseException | None = None):
         super().__init__(message)
         self.original_exception = original_exception
+
+
+class OpenAIMoveError(LLMRequestError):
+    """Content-free hosted diagnostic suitable for the player’s command history."""
 
 
 class OllamaConnector:
@@ -522,21 +528,22 @@ class OpenAIGameConnector(OllamaConnector):
         try:
             response = approved_client.chat(model=self.selected_model, messages=history,
                                             options=invocation["options"])
+            return completed_answer_text(response).strip()
+        except ModelResponseNotExecutable as exc:
+            known = ("incomplete", "refused", "tool_call", "no_answer")
+            status = exc.status if exc.status in known else "invalid_response"
+            raise OpenAIMoveError(f"OpenAI returned no executable answer ({status}).") from None
         except TIMEOUT_EXCEPTIONS:
-            raise LLMRequestError("OpenAI timed out. The request may have been charged.") from None
+            raise OpenAIMoveError("OpenAI timed out. The request may have been charged.") from None
         except ModelitoProviderError as exc:
-            details = {
-                401: "Check your API key.", 403: "Check this key’s permissions.",
-                404: "Check the model ID and your project’s access.",
-                429: "Check your project’s rate limits and available quota.",
-                402: "Check billing for your OpenAI project.",
-            }
-            status = exc.http_status
-            if type(status) is int and 100 <= status <= 599:
-                raise LLMRequestError(f"OpenAI returned HTTP {status}. "
-                                      + details.get(status, "The request failed.")) from None
-            raise LLMRequestError("OpenAI rejected the request.") from None
+            raise OpenAIMoveError(openai_error_message(exc.http_status, exc.provider_code)) from None
+        except ModelitoModelMismatchError:
+            raise OpenAIMoveError(
+                "OpenAI returned a different model ID. Enter an exact dated model in Settings."
+            ) from None
+        except ModelitoBadResponseError:
+            raise OpenAIMoveError("OpenAI returned an unsupported response.") from None
+        except ModelitoConnectionError:
+            raise OpenAIMoveError("Could not connect to OpenAI.") from None
         except Exception:
-            # A provider error can contain request details. Only this message enters history.
-            raise LLMRequestError("OpenAI request failed. Check model access and billing.") from None
-        return completed_answer_text(response).strip()
+            raise OpenAIMoveError("The OpenAI request failed.") from None

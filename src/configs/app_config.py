@@ -36,7 +36,7 @@ DEFAULTS = {
     },
     "llm": {
         "provider": "ollama",
-        "openai_model": "gpt-4o-mini",
+        "openai_model": "gpt-4o-mini-2024-07-18",
         "last_served_model": "",
         "timeout": None,
         "model_timeouts": {},

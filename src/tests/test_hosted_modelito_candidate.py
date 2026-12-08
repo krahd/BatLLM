@@ -42,7 +42,8 @@ def runtime(selected, **overrides):
 
 
 @contextmanager
-def wire(hosted, monkeypatch, *, status=200, answer=" M \n", incomplete=False):
+def wire(hosted, monkeypatch, *, status=200, answer=" M \n", incomplete=False,
+         error=None, response_model=MODEL):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,7 +54,7 @@ def wire(hosted, monkeypatch, *, status=200, answer=" M \n", incomplete=False):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append((self.path, self.headers.get("Authorization"), payload))
             body = {
-                "object": "response", "id": "resp_fixture", "model": MODEL,
+                "object": "response", "id": "resp_fixture", "model": response_model,
                 "status": "incomplete" if incomplete else "completed",
                 "output": [
                     {"type": "reasoning", "id": "rs_fixture",
@@ -65,6 +66,8 @@ def wire(hosted, monkeypatch, *, status=200, answer=" M \n", incomplete=False):
             }
             if incomplete:
                 body["incomplete_details"] = {"reason": "max_output_tokens"}
+            if error is not None:
+                body = {"error": error}
             data = json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

@@ -45,7 +45,9 @@ from kivy.uix.widget import Widget
 from configs.app_config import config
 from game.bot import Bot
 from game.history_manager import HistoryManager
-from game.ollama_connector import LLMRequestError, LLMTimeoutError, OllamaConnector, OpenAIGameConnector
+from game.ollama_connector import (
+    LLMRequestError, LLMTimeoutError, OllamaConnector, OpenAIGameConnector, OpenAIMoveError,
+)
 from game.ollama_singleton import reset_executor
 from game.prompt_store import PromptStore
 from game.replay_engine import GameplaySettingsSnapshot, resolve_shot
@@ -719,7 +721,7 @@ class GameBoard(Widget):
         """Finish a provider failure deterministically without stalling the turn."""
         if token is not None and not self.callback_token_is_current(token):
             return
-        bot.finish_turn_with_error(str(exc))
+        bot.finish_turn_with_error(str(exc), show_detail=isinstance(exc, OpenAIMoveError))
 
     def _resolve_bot_timeout(
         self,

@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 40
     env:
       PAIR_PYTHON: ${{ matrix.os == 'windows-latest' && 'Scripts/python.exe' || 'bin/python' }}
-      MODELITO_CANDIDATE_REF: ecc2f07f9041e6b12cb23b165bfa7ff46e55101d
+      MODELITO_CANDIDATE_REF: 814c6ff439f6d040be4119905959f4dc8b8b0c46
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

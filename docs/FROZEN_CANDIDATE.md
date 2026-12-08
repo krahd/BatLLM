@@ -8,14 +8,14 @@ channels.
 
 The build machine must have the maintained Python 3.10–3.12 application
 dependencies installed, including **the public pinned Modelito wheel**, and
-the optional frozen-build tool. The builder requires the wheel whose SHA-256 matches the committed publication pin, compares installed package files (including data) with that wheel before importing Modelito, and verifies the import and callable `Client`. The hash pin comes from the actual v1.5.1 [publishing job](https://github.com/krahd/modelito/actions/runs/48142137520/job/147746358838). This is package provenance checking, not attestation of the entire build environment. Use a fresh build environment, install without compiling bytecode, and do not import Modelito before verification. A cached `.pyc` can override the verified source even with `-B`, so existing cache files are rejected, not deleted. Run the builder and its PyInstaller subprocesses in isolated no-bytecode-write mode:
+the optional frozen-build tool. The builder requires the wheel whose SHA-256 matches the committed publication pin, compares installed package files (including data) with that wheel before importing Modelito, and verifies the import and callable `Client`. The hash pin comes from the actual v1.5.2 [publishing job](https://github.com/krahd/modelito/actions/runs/48186470948/job/147903678861). This is package provenance checking, not attestation of the entire build environment. Use a fresh build environment, install without compiling bytecode, and do not import Modelito before verification. A cached `.pyc` can override the verified source even with `-B`, so existing cache files are rejected, not deleted. Run the builder and its PyInstaller subprocesses in isolated no-bytecode-write mode:
 
 ```sh
 python -m pip download --require-hashes --no-deps --only-binary=:all: -r packaging/frozen/requirements-modelito.txt --dest /new/wheel-directory
-python -m pip install --no-compile -r requirements.txt /new/wheel-directory/modelito-1.5.1-py3-none-any.whl
+python -m pip install --no-compile -r requirements.txt /new/wheel-directory/modelito-1.5.2-py3-none-any.whl
 python -m pip install --no-compile -r packaging/frozen/requirements-build.txt
 python -I -B tools/build_frozen_candidate.py --output /new/unused/directory
-python -I -B tools/build_frozen_candidate.py --output /new/unused/directory --allow-build --modelito-wheel /new/wheel-directory/modelito-1.5.1-py3-none-any.whl
+python -I -B tools/build_frozen_candidate.py --output /new/unused/directory --allow-build --modelito-wheel /new/wheel-directory/modelito-1.5.2-py3-none-any.whl
 ```
 
 These are build-environment commands, **not** steps a student must perform to

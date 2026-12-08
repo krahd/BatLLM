@@ -1,6 +1,6 @@
 # Local Modelito integration
 
-The integration branch uses the published Modelito 1.5.1 wheel in ordinary installations, Homebrew resolution and frozen builds. The wheel digest is recorded in [the packaging lock](../packaging/frozen/requirements-modelito.txt). Main and the previously released BatLLM packages have their own dependency pins.
+The integration branch uses the published Modelito 1.5.2 wheel in ordinary installations, Homebrew resolution and frozen builds. The wheel digest is recorded in [the packaging lock](../packaging/frozen/requirements-modelito.txt). Main and the previously released BatLLM packages have their own dependency pins.
 
 Desktop, research, the standalone conversation CLI and the configurator use typed inference. Completed answers alone enter game parsing and conversation history. Desktop strips surrounding whitespace and research keeps the exact answer. An Ollama desktop timeout can trigger one retry. An OpenAI desktop move uses the typed Responses client, one explicit confirmation and one attempt. Research retains its explicit attempt limit and privacy profiles. The console displays provisional answer fragments, checks the terminal response and closes the stream on cancellation. Readable reasoning is opt-in. Session formats remain v2 and v3.
 

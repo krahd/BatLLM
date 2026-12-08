@@ -35,13 +35,15 @@ and **Use Selected** action remain separate.
 
 ## Playing through OpenAI
 
-1. Open **Settings → Gameplay provider** and choose **OpenAI**. Enter a Responses-compatible model ID available to your OpenAI project and paste the key into the masked **OpenAI API key** field.
+1. Open **Settings → Gameplay provider** and choose **OpenAI**. Enter an exact Responses-compatible model ID available to your OpenAI project, such as `gpt-4o-mini-2024-07-18`, and paste the key into the masked **OpenAI API key** field.
 2. Use **Test connection** to check model access. This sends an authenticated model lookup to OpenAI. It sends no player prompt and grants no gameplay consent.
 3. Choose **Set Temporarily** for this run or **Set as Defaults** to remember the provider and model. The key stays in memory. On macOS, **Save to Keychain** writes or replaces the “BatLLM OpenAI” password. **Load from Keychain** retrieves it on a later run. You can remove the item in Keychain Access. BatLLM excludes credentials from configuration and saved games.
 4. Submit both players’ prompts as usual. For each bot action, **Send one move** authorises one request to the displayed model. The request includes that bot’s prompt, system instructions, the active conversation history and any augmented game state. OpenAI may retain the input and charge for input and output. BatLLM requests at most 256 output tokens with storage disabled. A timeout can still incur a charge.
 5. **Cancel round** declines the request and restores the board and conversation to the start of the round. An approved request that fails records an error for that move. BatLLM makes a single attempt.
 
 ![OpenAI selected in Game Settings, with the masked API key and connection and Keychain controls](screenshots/openai-settings.png)
+
+If a request fails, the player’s command history shows `ERR` and a sanitised diagnostic. For example, `rate_limit_exceeded` means to wait before sending another move. `insufficient_quota` means to check credits and spending limits. A project or API key spending-limit code identifies which limit to review. If OpenAI supplies only HTTP 429, BatLLM leaves the cause unspecified. A model identity mismatch means the returned ID differed from the requested ID. Enter the dated ID in Settings. [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes)
 
 The provider is selected at round start. Switching between Ollama and OpenAI starts a fresh conversation for the new provider.
 

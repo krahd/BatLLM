@@ -64,12 +64,25 @@ def test_test_connection_checks_exact_model_without_generating(monkeypatch):
     response.json.return_value = {"id": MODEL}
     assert "Connected" in desktop_provider.check_model_access(MODEL, KEY)
     conn.get.assert_called_once_with("https://api.openai.com/v1/models/" + MODEL,
-                                    headers={"Authorization": "Bearer " + KEY}, allow_redirects=False, timeout=10)
+                                    headers={"Authorization": "Bearer " + KEY}, allow_redirects=False, timeout=10, stream=True)
     assert not conn.trust_env
     conn.post.assert_not_called()
     response.status_code = 401
-    response.text = KEY
+    response.iter_content.return_value = [b"invalid"]
     assert "Access denied" in desktop_provider.check_model_access(MODEL, KEY)
+
+
+def test_model_lookup_and_gameplay_share_safe_billing_details(monkeypatch):
+    session = MagicMock()
+    monkeypatch.setattr(desktop_provider.requests, "Session", lambda: session)
+    response = session.__enter__.return_value.get.return_value.__enter__.return_value
+    response.status_code = 429
+    raw = json.dumps({"error": {"code": "project_spend_limit_exceeded", "message": KEY}}).encode()
+    response.iter_content.return_value = [raw[:12], raw[12:]]
+    detail = desktop_provider.check_model_access(MODEL, KEY)
+    assert "project_spend_limit_exceeded" in detail and "spending limit" in detail and KEY not in detail
+    response.iter_content.return_value = [raw, b" " * 8192]
+    assert "did not identify" in desktop_provider.check_model_access(MODEL, KEY)
 
 
 def _start_round(monkeypatch):
@@ -149,6 +162,51 @@ def test_hosted_error_is_one_attempt_without_secrets_or_fallback(monkeypatch, st
         assert f"HTTP {status}" in board.bots[0].last_llm_response
         assert KEY not in board.bots[0].last_llm_response
         assert "move bot 1" not in repr(board.ollama_connector.snapshot_histories())
+
+
+@pytest.mark.parametrize(("code", "message"), [
+    ("rate_limit_exceeded", "Temporary rate limit"),
+    ("insufficient_quota", "available credits and spending limits"),
+    ("credit_balance_exhausted", "Prepaid credits are exhausted"),
+    ("billing_hard_limit_reached", "billing spending limit"),
+    ("project_spend_limit_exceeded", "project spending limit"),
+    ("api_key_spend_limit_exceeded", "API key spending limit"),
+    (KEY, "did not identify"),
+])
+def test_error_reaches_player_and_saved_play(monkeypatch, tmp_path, code, message):
+    with wire(_responses_transport, monkeypatch, status=429, error={"code": code, "message": KEY}) as calls:
+        board, scheduled, dialogs = _start_round(monkeypatch)
+        visible = []
+        monkeypatch.setattr(board, "add_text_to_home_screen_cmd_history",
+                            lambda bot, text: visible.append((bot, text)))
+        bot = board.bots[0]
+        before = (bot.x, bot.y)
+        dialogs[0][2]()
+        scheduled.pop(0)(0)
+        assert len(calls) == 1 and before == (bot.x, bot.y)
+        assert any(b == bot.id and "ERR" in text and message in text for b, text in visible)
+        assert KEY not in repr(visible)
+        # A saved turn contains one play from each bot.
+        dialogs[1][2]()
+        scheduled.pop(0)(0)
+        assert len(calls) == 2
+        dest = tmp_path / "failed.json"
+        board.history_manager.save_session(dest)
+        play = json.loads(dest.read_text())["games"][0]["rounds"][0]["turns"][0]["plays"][0]
+        assert play["cmd"] == "ERR" and message in play["llm_response"]
+        if code != KEY:
+            assert code in play["llm_response"]
+        assert KEY not in dest.read_text()
+
+
+def test_different_returned_model_explains_how_to_fix_settings(monkeypatch):
+    with wire(_responses_transport, monkeypatch, response_model="another-model") as calls:
+        board, scheduled, dialogs = _start_round(monkeypatch)
+        dialogs[0][2]()
+        scheduled.pop(0)(0)
+        assert len(calls) == 1 and board.bots[0].last_cmd == "ERR"
+        assert "exact dated model" in board.bots[0].last_llm_response
+
 
 def test_reopened_openai_profile_requires_a_key_before_round_start(monkeypatch):
     config.set("llm", "provider", "openai")

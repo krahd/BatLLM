@@ -25,6 +25,7 @@ from kivy.graphics import (
 
 from kivy.properties import NumericProperty, ObjectProperty
 from kivy.uix.widget import Widget
+from kivy.utils import escape_markup
 
 from configs.app_config import config
 from game.bullet import Bullet
@@ -402,13 +403,14 @@ class Bot(Widget):
         # Finish Play, let the board know we ready for the next turn.
         self.board_widget.on_bot_llm_interaction_complete(self)
 
-    def finish_turn_with_error(self, raw_response: str, command: str = "ERR"):
+    def finish_turn_with_error(self, raw_response: str, command: str = "ERR", *, show_detail: bool = False):
         """Finish a turn without executing gameplay when the model could not return a usable command."""
         self.last_llm_response = raw_response
         self.last_cmd = command
         self.board_widget.add_cmd_to_home_screen_cmd_history(
             self.id,
-            markup(self.last_cmd, color="#FF0000", bold=True),
+            markup(self.last_cmd, color="#FF0000", bold=True)
+            + (f" {escape_markup(raw_response)}" if show_detail else ""),
         )
         self.ready_for_next_turn = True
         self.board_widget.on_bot_llm_interaction_complete(self)
