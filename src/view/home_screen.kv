@@ -576,11 +576,10 @@
                             font_size: "20sp"
                             text: "[b]BatLLM[/b]"
 
+                            id: header_label
                             size_hint_x: 1 if game_header.orientation == "vertical" else None
-                            width: dp(100) if game_header.orientation == "horizontal" else self.width
+                            width: dp(100) if game_header.orientation == "horizontal" else max(dp(1), game_header.width - dp(16))
                             size_hint_y: 1
-                            
-                            id: header_label                                 
                             markup: True
 
                             halign: "left"

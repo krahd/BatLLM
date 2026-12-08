@@ -66,6 +66,11 @@ def test_board_title_adapts_to_available_width(width, orientation, expected_heig
     widget = SimpleNamespace(width=width)
     assert _value("game_header", "orientation", self=widget) == orientation
     assert _value("game_header", "height", self=widget) == expected_height
+    header = SimpleNamespace(width=width, orientation=orientation)
+    assert _value("header_label", "size_hint_x", game_header=header) == (
+        1 if orientation == "vertical" else None)
+    assert _value("header_label", "width", game_header=header) == (
+        width - 16 if orientation == "vertical" else 100)
     source = (_ROOT / "game" / "game_board.py").read_text(encoding="utf-8")
     assert 'game_title_label.text = " > ".join(parts)' in source
 
