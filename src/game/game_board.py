@@ -860,7 +860,7 @@ class GameBoard(Widget):
         parts = [f"Game {self.games_started}"]
         parts.append(f"Round {self.current_round}")
         parts.append(f"Turn {self.current_turn}")
-        game_title_label.text = "[size=30]   " + " > ".join(parts) + "[/size]"
+        game_title_label.text = " > ".join(parts)
 
 
 
