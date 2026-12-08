@@ -253,7 +253,10 @@ def test_console_cancellation_closes_iterator_and_retires_pending_output(editor,
             if not closed:
                 closed.append(True)
 
-    panel.app_ref = SimpleNamespace(ollama=SimpleNamespace(stream_generate=lambda *_: Stream()))
+    client = editor.OllamaClient("http://example", 12345)
+    monkeypatch.setattr(client, "_prepare_generation",
+                        lambda *_: (client.readiness_target(), Stream))
+    panel.app_ref = SimpleNamespace(ollama=client)
     monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **k: SimpleNamespace(start=target))
     monkeypatch.setattr(editor.Clock, "schedule_once", lambda f, *a: callbacks.append(f))
     editor.ConsolePanel.generate(panel)
@@ -262,6 +265,72 @@ def test_console_cancellation_closes_iterator_and_retires_pending_output(editor,
         callback(0)
     assert output == []
     assert closed == [True]
+
+
+@pytest.mark.parametrize("change", ["queued_replacement", "stream_replacement", "queued_endpoint", "timeout", "unchanged"])
+def test_console_generation_is_bound_to_the_original_request(editor, monkeypatch, change):
+    workers, callbacks, calls, closed, output = [], [], [], [], []
+    client = editor.OllamaClient("http://first.example", 12345, timeout=17)
+    app = SimpleNamespace(ollama=client)
+    panel = SimpleNamespace(
+        app_ref=app, _gen_thread=None, _stop_flag=False,
+        model_spinner=SimpleNamespace(text="test", values=["test"]),
+        prompt=SimpleNamespace(text="prompt"), output=SimpleNamespace(text=""),
+        _inventory_endpoint=client.readiness_target(), _inventory_generation=1,
+        _append=output.append,
+    )
+    panel.stop = lambda: editor.ConsolePanel.stop(panel)
+    panel._invalidate_inventory = lambda: editor.ConsolePanel._invalidate_inventory(panel)
+    app.console_panel = panel
+
+    def replace():
+        editor.BatLLMConfigApp._update_ollama_from_cfg(
+            app, {"llm": {"url": "http://second.example", "port": 23456, "timeout": 41}}
+        )
+
+    class Stream:
+        def __iter__(self):
+            yield editor.AnswerDelta(0, "before")
+            if change == "stream_replacement":
+                replace()
+            yield editor.AnswerDelta(1, "after")
+
+        def close(self):
+            if not closed:
+                closed.append(True)
+
+    class Chat:
+        def __init__(self, endpoint):
+            self.endpoint = endpoint
+
+        def stream_events(self, **kwargs):
+            calls.append((self.endpoint, kwargs))
+            return Stream()
+
+    monkeypatch.setattr(editor, "ChatClient", Chat)
+    monkeypatch.setattr(editor.threading, "Thread", lambda *, target, **kw:
+                        SimpleNamespace(start=lambda: workers.append(target)))
+    monkeypatch.setattr(editor.Clock, "schedule_once", lambda fn, *a: callbacks.append(fn))
+    editor.ConsolePanel.generate(panel)
+    if change == "queued_replacement":
+        replace()
+    elif change == "queued_endpoint":
+        client.port = 23456
+    elif change == "timeout":
+        client.timeout = 41
+    workers[0]()
+    for callback in callbacks:
+        callback(0)
+
+    if change in ("queued_replacement", "queued_endpoint"):
+        assert not calls and not output and not closed
+    else:
+        assert calls == [("http://first.example:12345", {
+            "model": "test", "messages": [{"role": "user", "content": "prompt"}],
+            "options": {"timeout": 17},
+        })]
+        assert closed == [True]
+        assert output == ([] if change == "stream_replacement" else ["before", "after"])
 
 
 def test_editor_streaming_uses_same_explicit_native_transport(editor, wire_server):

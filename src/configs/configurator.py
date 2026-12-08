@@ -193,9 +193,18 @@ class OllamaClient:
                                          options=self._options(model, num_predict))
         return completed_answer_text(result)
 
+    def _prepare_generation(self, model, prompt, num_predict=None):
+        endpoint = self.readiness_target()
+        request = partial(
+            ChatClient(endpoint).stream_events, model=model,
+            messages=[{"role": "user", "content": prompt}],
+            options=self._options(model, num_predict),
+        )
+        return endpoint, request
+
     def stream_generate(self, model, prompt, num_predict=None):
-        return ChatClient(self.readiness_target()).stream_events(model=model, messages=[{"role": "user", "content": prompt}],
-                                       options=self._options(model, num_predict))
+        _, request = self._prepare_generation(model, prompt, num_predict)
+        return request()
 
     def stop(self, model=None, *, backend=None, cancellation=None, runtime_factory=None):
         if model is not None:
@@ -796,22 +805,31 @@ class ConsolePanel(BoxLayout):
         prompt = self.prompt.text.strip()
         if not prompt:
             return info_popup('Generate', 'Enter prompt')
+        client = self.app_ref.ollama
+        try:
+            endpoint, request = client._prepare_generation(model, prompt)
+        except Exception as exc:
+            return info_popup('Error', str(exc))
         self.output.text = ''
         self._stop_flag = False
         cancelled = threading.Event()
         self._cancel_generation = cancelled
+
         def current():
-            return self._cancel_generation is cancelled and not cancelled.is_set()
+            return (self._cancel_generation is cancelled and not cancelled.is_set()
+                    and _readiness_target_current(self.app_ref, client, endpoint))
 
         def work():
             stream = None
             try:
-                stream = self.app_ref.ollama.stream_generate(model, prompt)
+                if not current():
+                    return
+                stream = request()
                 self._active_stream = stream
-                if cancelled.is_set():
+                if not current():
                     return
                 for event in stream:
-                    if cancelled.is_set():
+                    if not current():
                         break
                     if isinstance(event, ChatFinished):
                         completed_answer_text(event.response)
@@ -997,7 +1015,11 @@ class BatLLMConfigApp(App):
             11434 if raw_port is None else raw_port, llm.get("timeout"), llm.get("model_timeouts"))
         for name in ("local_panel", "console_panel"):
             panel = getattr(self, name, None)
-            if panel is not None and getattr(panel, "_inventory_endpoint", None) is not None:
+            if panel is None:
+                continue
+            if name == "console_panel" and getattr(panel, "_cancel_generation", None) is not None:
+                panel.stop()
+            if getattr(panel, "_inventory_endpoint", None) is not None:
                 panel._inventory_generation = getattr(panel, "_inventory_generation", 0) + 1
                 panel._invalidate_inventory()
     def request_install_ollama(self):
