@@ -1,9 +1,4 @@
-"""Candidate typed-inference checks through real local Modelito HTTP calls.
-
-The published dependency remains supported; candidate checks skip only if its
-explicit ChatOptions entry point is unavailable. They must all run with the
-Modelito candidate installed before selecting typed inference in production.
-"""
+"""Typed Modelito inference through real BatLLM entry points and loopback HTTP."""
 from copy import deepcopy
 import json
 
@@ -29,8 +24,6 @@ from tests.test_trace_contract import initial_state, rules
 
 @pytest.fixture
 def typed_candidate():
-    if not hasattr(modelito, "ChatOptions"):
-        pytest.skip("Typed inference requires the explicit Modelito candidate")
     assert modelito.OllamaProvider.supports_typed_chat is True
 
 
@@ -76,20 +69,6 @@ def _runtime(port, **options):
     )
 
 
-def test_typed_selection_requires_explicit_modelito_capability(monkeypatch):
-    monkeypatch.delattr(modelito, "ChatOptions", raising=False)
-    with pytest.raises(RuntimeError, match="no legacy fallback"):
-        Client("http://localhost", typed_inference=True)
-    assert Client("http://localhost").typed_inference is False
-
-
-def test_desktop_startup_refuses_missing_selected_candidate(monkeypatch):
-    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
-    monkeypatch.delattr(modelito, "ChatOptions", raising=False)
-    with pytest.raises(RuntimeError, match="no legacy fallback"):
-        _build_board(monkeypatch)
-
-
 @pytest.mark.parametrize("completed", [False, True])
 def test_desktop_opt_in_survives_new_game_without_fallback(
     typed_candidate, wire_server, monkeypatch, completed,
@@ -104,7 +83,7 @@ def test_desktop_opt_in_survives_new_game_without_fallback(
     behaviour["body"] = _completed("M", done_reason="length")
     with pytest.raises(LLMRequestError, match="status=incomplete"):
         retired.send_prompt_to_llm_sync(1, user_text="old", game_state={})
-    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "legacy")
+    monkeypatch.delenv("BATLLM_INFERENCE_BACKEND", raising=False)
     if completed:
         board.end_game()
     board.start_new_game()
@@ -174,8 +153,8 @@ def test_failed_new_game_preflight_preserves_active_game(
     {"capture_reasoning": True}, {"capture_diagnostics": True},
 ])
 def test_capture_requires_typed_selection(options):
-    with pytest.raises(ValueError, match="require typed inference"):
-        Client("http://localhost", **options)
+    with pytest.raises(ValueError, match="requires typed Modelito inference"):
+        Client("http://localhost", typed_inference=False, **options)
 
 
 @pytest.mark.parametrize("factory", [
@@ -382,16 +361,6 @@ def test_typed_ipv6_and_proxy_prefix_preserve_separate_port(typed_candidate, mon
     client._prepare("test", [], None)
     assert captured["host"] == "http://[::1]/proxy"
     assert captured["port"] == 11434
-
-
-def test_typed_streaming_is_explicitly_deferred(typed_candidate, wire_server):
-    port, requests, _behaviour = wire_server
-    client = Client(f"http://127.0.0.1:{port}", typed_inference=True)
-    with pytest.raises(NotImplementedError, match="streaming"):
-        client.chat(model="test", messages=[], stream=True)
-    with pytest.raises(NotImplementedError, match="streaming"):
-        list(client.stream_text(model="test", messages=[]))
-    assert requests == []
 
 
 @pytest.mark.parametrize("independent", [False, True])

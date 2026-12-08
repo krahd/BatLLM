@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from modelito import Response
 
 from configs.app_config import config
 from game.bot import Bot
@@ -196,7 +197,7 @@ def test_ollama_connector_retries_once_after_timeout(monkeypatch) -> None:
         calls["count"] += 1
         if calls["count"] == 1:
             raise TimeoutError("slow model")
-        return SimpleNamespace(message=SimpleNamespace(content="M"))
+        return Response(text="M", status="completed")
 
     monkeypatch.setattr(
         "game.ollama_connector.Client",
@@ -316,6 +317,7 @@ def test_connector_recreates_client_when_timeout_or_host_changes(monkeypatch) ->
             host=kwargs.get("host"),
             timeout=kwargs.get("timeout"),
             marker=len(created_clients),
+            port=kwargs["port"],
         )
         created_clients.append(client)
         return client
@@ -341,7 +343,7 @@ def test_connector_recreates_client_when_timeout_or_host_changes(monkeypatch) ->
     overrides[("llm", "url")] = "http://127.0.0.1"
     connector.load_options()
 
-    assert connector.client.host == "http://127.0.0.1:11434"
+    assert (connector.client.host, connector.client.port) == ("http://127.0.0.1", 11434)
     assert len(created_clients) == 3
 
 
@@ -727,7 +729,7 @@ def test_manual_new_game_finalises_old_bots_before_replacement(monkeypatch) -> N
 def test_new_game_replaces_connector_history_generation(monkeypatch) -> None:
     monkeypatch.delenv("BATLLM_INFERENCE_BACKEND", raising=False)
     board, _scheduled_once, _history_log = _build_board(monkeypatch)
-    assert board.ollama_connector.typed_inference is False
+    assert board.ollama_connector.typed_inference is True
     # Changing the process environment does not alter the running board.
     monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
     retired_connector = board.ollama_connector
@@ -736,7 +738,7 @@ def test_new_game_replaces_connector_history_generation(monkeypatch) -> None:
     board.start_new_game()
 
     assert board.ollama_connector is not retired_connector
-    assert board.ollama_connector.typed_inference is False
+    assert board.ollama_connector.typed_inference is True
     assert board.ollama_connector._history_shared == []
     retired_connector._history_shared.append(
         {"role": "assistant", "content": "late"}

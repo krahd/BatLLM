@@ -11,6 +11,7 @@ _REQUIRED_RESOURCES = (
     "src/view/home_screen.kv",
     "src/view/analyzer_load_screen.kv",
     "src/assets/images/checkbox_on.png",
+    "src/assets/ollama_remote_timeout_catalog.json",
     "src/assets/batllm-session-v3.schema.json",
 )
 
@@ -28,7 +29,11 @@ def verify_frozen_bundle(*, check_helper: bool = False) -> int:
         return 4
     # Check the actual embedded provider. No inference or network is attempted.
     try:
+        from importlib.resources import files
         from modelito import Client
+        if not files("modelito").joinpath("data", "ollama_remote_timeout_catalog.json").is_file():
+            print("Bundled Modelito timeout data is missing.", file=sys.stderr)
+            return 8
     except ImportError:
         return 5
     if not callable(Client):

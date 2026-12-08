@@ -1,18 +1,13 @@
-"""Application mapping for the explicitly selected Modelito download candidate.
-
-The published dependency baseline remains on the named legacy service path.
-This module owns selection and presentation only, never HTTP, SDK or process
-operations. The temporary selector must be removed with the verified migration.
-"""
+"""Bound application downloads, cancellation and progress presentation."""
 
 from __future__ import annotations
 
 import importlib
-import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from llm.endpoint import runtime_backend
+from llm.endpoint import runtime_endpoint as candidate_download_endpoint
 
 
 class DownloadCandidateUnavailable(RuntimeError):
@@ -56,30 +51,7 @@ class DownloadState:
 
 
 def download_backend(backend: str | None = None) -> str:
-    """Resolve an operation-scoped opt-in; never persist it in user preferences."""
-    selected = os.environ.get("BATLLM_DOWNLOAD_BACKEND", "legacy") if backend is None else backend
-    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
-        raise ValueError("BATLLM_DOWNLOAD_BACKEND must be 'legacy' or 'modelito'.")
-    return selected
-
-
-def candidate_download_endpoint(url: str, port: int) -> str:
-    """Reject unsupported configuration before legacy URL normalisation loses it."""
-    from modelito.ollama_service import endpoint_url
-
-    if not isinstance(url, str) or not url or any(char.isspace() for char in url):
-        raise ValueError("Download URL must be a non-empty HTTP(S) endpoint without whitespace.")
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        raise ValueError("Download port must be an integer from 1 to 65535.")
-    try:
-        parsed = urlsplit(url if "://" in url else f"http://{url}")
-        if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
-            raise ValueError
-        if (parsed.port is not None and not 1 <= parsed.port <= 65535) or parsed.netloc.endswith(":"):
-            raise ValueError
-        return endpoint_url(url, port, "")
-    except ValueError:
-        raise ValueError("Download URL must be an HTTP(S) endpoint without credentials, query or fragment.") from None
+    return runtime_backend("BATLLM_DOWNLOAD_BACKEND", backend)
 
 
 def _candidate_api():
@@ -104,19 +76,14 @@ def _candidate_api():
 
 
 def new_download_cancellation(backend: str | None = None):
-    """Return the upstream token only for an explicitly selected candidate."""
-    if download_backend(backend) == "legacy":
-        return None
+    """Create the cancellation token for the captured download."""
+    download_backend(backend)
     return _candidate_api().CancellationToken()
 
 
 def download_state_event(state) -> dict[str, Any]:
-    """Keep the baseline event shape and expose candidate metadata explicitly."""
-    if isinstance(state, DownloadState):
-        return asdict(state)
-    return {name: getattr(state, name) for name in (
-        "model", "phase", "message", "progress", "error",
-    )}
+    """Convert verified progress to its display fields."""
+    return asdict(state)
 
 
 def candidate_download_progress(

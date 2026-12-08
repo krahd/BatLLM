@@ -3,6 +3,8 @@ name: Frozen candidate build (manual, no publication)
 on:
   pull_request:
     paths:
+      - "src/**"
+      - "requirements.txt"
       - "tools/build_frozen_candidate.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
@@ -29,7 +31,7 @@ permissions:
 
 jobs:
   candidate:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/frozen-modelito-provenance-20261206') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0') }}
     name: "${{ matrix.os }} frozen candidate"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -75,6 +77,40 @@ jobs:
           python -I -B tools/build_frozen_candidate.py \
             --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build \
             --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl
+
+      - name: Probe the native macOS renderer with the unmodified Kivy wheel
+        id: renderer
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          KIVY_WINDOW: sdl2
+          KCFG_GRAPHICS_MULTISAMPLES: "0"
+        run: |
+          result=0
+          env -u KIVY_NO_CONSOLELOG python -I -c 'from kivy.core.window import Window; raise SystemExit(0 if Window else 78)' > "$RUNNER_TEMP/kivy-display.log" 2>&1 || result=$?
+          if [[ "$result" == 78 ]] && grep -Fq 'Failed creating OpenGL pixel format' "$RUNNER_TEMP/kivy-display.log"; then
+            echo "unavailable=true" >> "$GITHUB_OUTPUT"
+            echo "The installed Kivy wheel could not obtain an accelerated OpenGL pixel format. Frozen GUI acceptance requires a physical Mac." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$result" != 0 ]]; then
+            cat "$RUNNER_TEMP/kivy-display.log"
+            exit "$result"
+          fi
+
+      - name: Exercise packaged game, analyser and helper on a native display
+        if: steps.renderer.outputs.unavailable != 'true'
+        shell: bash
+        env:
+          KIVY_WINDOW: sdl2
+          KCFG_GRAPHICS_MULTISAMPLES: "0"
+        run: |
+          command=(python tools/check_frozen_windows.py "${{ runner.temp }}/batllm-frozen-candidate/apps")
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a "${command[@]}"
+          elif [[ "$RUNNER_OS" == "Windows" ]]; then
+            KIVY_GL_BACKEND=angle_sdl2 "${command[@]}"
+          else
+            "${command[@]}"
+          fi
 
       - name: Verify candidate files without launching a native GUI
         shell: bash

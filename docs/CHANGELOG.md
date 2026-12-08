@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Modelito 1.5.1 integration — 8 December 2026
+
+- Migrated gameplay, research, console streaming and conversation chat to typed responses.
+- Routed downloads, installation, readiness, inventory and local lifecycle through Modelito, with endpoint and digest checks before mutations.
+- Removed the direct Python Ollama SDK dependency. Retained the application timeout catalogue after measuring the source and wheel differences. [Integration contract](MODELITO_INTEGRATION.md)
+
 ### Modelito model operations candidate — 4 December 2026
 
 - delegated explicit model deletion and standalone unload to typed Modelito operations after target-bound confirmation;

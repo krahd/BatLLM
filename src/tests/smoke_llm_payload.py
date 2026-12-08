@@ -5,15 +5,13 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
-from urllib.error import URLError
-from urllib.request import urlopen
 
 import pytest
 import yaml
 
 from llm import service as ollama_service
-from modelito import Message, OllamaProvider
-from modelito import ollama_service as modelito_ollama_service
+from llm.chat import Client, completed_answer_text
+from llm.endpoint import runtime_endpoint
 
 ROOT = Path(__file__).resolve().parents[2]
 # Allow overriding the config used by smoke tests via env var for CI/local flexibility
@@ -56,41 +54,21 @@ def _invoke_with_timeout_guard(
 
 def _summarize_once(llm: dict, prompt: str) -> str:
     timeout = _resolve_chat_timeout(llm)
-    provider = OllamaProvider(
-        host=str(llm["url"]).rstrip("/"),
-        port=int(llm["port"]),
-        model=str(llm["model"]),
-        timeout=timeout,
-        strict=True,
-    )
-    return _invoke_with_timeout_guard(
-        lambda: provider.summarize(
-            [Message(role="user", content=prompt)],
-            settings={"timeout": timeout},
-        ),
+    client = Client(llm["url"], port=llm["port"], timeout=timeout)
+    response = _invoke_with_timeout_guard(
+        lambda: client.chat(model=llm["model"], messages=[{"role": "user", "content": prompt}],
+                            options={"timeout": timeout}),
         timeout=timeout,
         description=f"chat request for model '{llm['model']}'",
     )
-
-
-def _version_endpoint_responds(llm: dict) -> bool:
-    url = f"{str(llm['url']).rstrip('/')}:{int(llm['port'])}/api/version"
-    try:
-        with urlopen(url, timeout=5.0) as response:
-            return 200 <= int(response.status) < 300
-    except (OSError, URLError, TimeoutError):
-        return False
+    return completed_answer_text(response)
 
 
 def test_ollama_health_endpoint_responds() -> None:
-    state = modelito_ollama_service.inspect_service_state(str(CONFIG_PATH))
-
-    if state.get("running") is True:
-        # Mock-only CI runs can report running=True with installed=False and no version.
-        assert state.get("version") or state.get("installed") is False
-        return
-
-    assert _version_endpoint_responds(_load_llm_config())
+    llm = _load_llm_config()
+    evidence = ollama_service.inspect_runtime(endpoint=runtime_endpoint(llm["url"], llm["port"]))
+    assert evidence.verified_runtime is True, evidence.failure
+    assert evidence.version
 
 
 def test_ollama_chat_returns_non_empty_content() -> None:

@@ -23,20 +23,17 @@ def explicit_backend(monkeypatch):
 
 
 @pytest.fixture
-def candidate(monkeypatch):
-    try:
-        api = import_module("modelito.runtime")
-    except ImportError:
-        pytest.skip("Requires the explicitly installed Modelito runtime candidate")
-    monkeypatch.setenv("BATLLM_DOWNLOAD_BACKEND", "modelito")
-    monkeypatch.setattr(service, "_management_client", lambda **kw: pytest.fail("legacy SDK fallback"))
+def candidate():
+    api = import_module("modelito.runtime")
     return api
 
 
 @pytest.fixture
 def editor(monkeypatch):
     monkeypatch.setattr("kivy.core.window.Window", SimpleNamespace(), raising=False)
-    return import_module("configs.configurator")
+    module = import_module("configs.configurator")
+    monkeypatch.setattr(module, "info_popup", lambda title, message: pytest.fail(f"{title}: {message}"))
+    return module
 
 
 @contextmanager
@@ -135,28 +132,8 @@ def _clock_now(monkeypatch, editor):
     monkeypatch.setattr(editor.Clock, "schedule_once", lambda callback, *a: callback(0))
 
 
-def test_default_is_named_legacy_and_keeps_published_event_shape(monkeypatch):
-    calls = []
-    monkeypatch.setattr(downloads, "_candidate_api", lambda: pytest.fail("implicit candidate selection"))
-    events = [SimpleNamespace(status="pulling", completed=1, total=2)]
-
-    def client(**kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(pull=lambda name, stream: iter(events))
-
-    monkeypatch.setattr(service, "_management_client", client)
-    states = list(service.download_model_progress("tiny", timeout=12, url="http://explicit", port=2345))
-    assert service.download_backend() == "legacy"
-    assert service.new_download_cancellation() is None
-    assert service.download_state_event(states[0]) == {
-        "model": "tiny", "phase": "pulling", "message": "pulling", "progress": 0.5, "error": None,
-    }
-    assert calls == [{"timeout": 12, "url": "http://explicit", "port": 2345}]
-
-
 @pytest.mark.parametrize("backend", ["auto", "", "MODELITO", True, []])
 def test_unknown_backend_fails_before_any_work(monkeypatch, backend):
-    monkeypatch.setattr(service, "_management_client", lambda **kw: pytest.fail("SDK called"))
     monkeypatch.setattr(downloads, "_candidate_api", lambda: pytest.fail("candidate imported"))
     with pytest.raises(ValueError, match="BACKEND"):
         list(service.download_model_progress("tiny", backend=backend))
@@ -171,7 +148,6 @@ def test_explicit_candidate_missing_api_has_no_fallback(monkeypatch):
         return original(name)
 
     monkeypatch.setattr(downloads.importlib, "import_module", missing)
-    monkeypatch.setattr(service, "_management_client", lambda **kw: pytest.fail("SDK fallback"))
     with pytest.raises(downloads.DownloadCandidateUnavailable, match="No legacy fallback"):
         list(service.download_model_progress("tiny", backend="modelito", url="http://explicit", port=2345))
 
@@ -191,7 +167,6 @@ def test_explicit_candidate_missing_api_has_no_fallback(monkeypatch):
 ])
 def test_candidate_rejects_lossy_endpoint_configuration_before_work(monkeypatch, url, port):
     monkeypatch.setattr(downloads, "_candidate_api", lambda: pytest.fail("runtime created before preflight"))
-    monkeypatch.setattr(service, "_management_client", lambda **kw: pytest.fail("SDK fallback"))
     with pytest.raises(ValueError) as failure:
         list(service.download_model_progress("tiny", backend="modelito", url=url, port=port))
     assert "private" not in str(failure.value)
@@ -488,7 +463,7 @@ def test_confirmed_operation_keeps_original_endpoint_backend_and_model(candidate
             panel.pull()
             app.ollama = editor.OllamaClient(second.url, second.port)
             panel.model_name.text = "different"
-        monkeypatch.setenv("BATLLM_DOWNLOAD_BACKEND", "legacy")
+        monkeypatch.delenv("BATLLM_DOWNLOAD_BACKEND", raising=False)
         assert len(confirmations) == 1
         assert f"{first.url}:{first.port}" in confirmations[0][0]
         assert first.requests == second.requests == []

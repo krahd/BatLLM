@@ -10,17 +10,7 @@ from view.ollama_config_screen import OllamaConfigScreen
 
 @pytest.fixture
 def resources_api():
-    if not model_guidance.has_model_guidance():
-        pytest.skip("Requires the Modelito resource-guidance candidate")
     return import_module("modelito.resources")
-
-
-def test_published_dependency_without_guidance_keeps_manual_selection(monkeypatch):
-    monkeypatch.setattr(model_guidance, "_resource_api", lambda: None)
-    assert not model_guidance.has_model_guidance()
-    assert not OllamaConfigScreen.has_small_model_choices()
-    assert model_guidance.small_model_choices() == ()
-    assert "unknown" in model_guidance.host_resource_note()
 
 
 def test_exact_tags_and_dated_estimates_are_projected_without_probing(resources_api, monkeypatch):
@@ -78,15 +68,6 @@ def test_main_guidance_requires_explicit_tag_choice(resources_api, monkeypatch):
     pickers[0]["on_select"](first["name"])
     assert selected == [first["name"]]
     assert "asks for confirmation" in statuses[-1]
-
-
-def test_main_missing_capability_has_no_implicit_action(monkeypatch):
-    monkeypatch.setattr(model_guidance, "_resource_api", lambda: None)
-    statuses = []
-    screen = SimpleNamespace(_set_status=statuses.append,
-                             _show_model_picker=lambda **kw: pytest.fail("picker opened"))
-    OllamaConfigScreen.open_small_model_selector(screen)
-    assert "unavailable" in statuses[0]
 
 
 def test_standalone_guidance_preserves_manual_entry_and_does_not_pull(resources_api, monkeypatch):

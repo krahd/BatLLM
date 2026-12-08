@@ -21,9 +21,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     scroll = ScrollView()
     body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=8)
     body.bind(minimum_height=body.setter("height"))
-    can_download = on_distribution is not None and installation.supports_distribution_download()
-    can_handoff = (on_distribution is not None and plan.platform.startswith("win")
-                   and installation.supports_distribution_handoff())
+    can_download = on_distribution is not None
+    can_handoff = can_download and plan.platform.startswith("win")
     detail = Label(
         text="\n\n".join((
             installation.installation_message(evidence), plan.instructions,
@@ -47,7 +46,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     scroll.add_widget(body)
     layout.add_widget(scroll)
     buttons = BoxLayout(size_hint_y=None, height=48, spacing=8)
-    popup_height = 0.96 if can_download else (0.90 if on_distribution else (0.82 if on_resume else 0.65))
+    popup_height = 0.96 if can_download else (0.82 if on_resume else 0.65)
     popup = Popup(title="Ollama setup", content=layout, size_hint=(0.82, popup_height))
     open_button = Button(text="Official instructions", disabled=plan.status != "awaiting_user")
     verify_button = Button(text="Verify CLI", disabled=evidence.status != "candidate_found")
@@ -83,7 +82,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     layout.add_widget(buttons)
     if on_resume is not None:
         advanced = BoxLayout(orientation="vertical", size_hint_y=None,
-                             height=(384 if can_download else (280 if on_distribution else 152))
+                             height=(384 if can_download else 152)
                              + (64 if can_handoff else 0), spacing=4)
         advanced.add_widget(Label(
             text="Optional exact-release check",
@@ -242,8 +241,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
     retire_setup(owner)
     generation = owner._installation_generation
     try:
-        if installation.installation_backend() != "modelito":
-            raise ValueError("Modelito installation was not explicitly selected.")
+        installation.installation_backend()
         endpoint = get_endpoint()
     except (ValueError, TypeError, RuntimeError) as exc:
         set_status(f"Unable to inspect installation: {exc}")
@@ -276,7 +274,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         distribution_token = None
         verified_selection = None
         handoff_selection = None
-        exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
+        awaiting_user = plan.status == "awaiting_user"
 
         def cancel_dialog():
             nonlocal cancelled
@@ -299,25 +297,21 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             if (plan.status != "awaiting_user" or not plan.instructions_url
                     or guide_opened or consumed or not active()):
                 return
-            if not exact_resume and not take():
-                return
             guide_opened = True
 
             def work():
-                if not active() or (exact_resume and consumed):
+                if not active() or consumed:
                     return
                 try:
                     opened = webbrowser.open(plan.instructions_url)
                 except Exception:
                     opened = False
                 message = (
-                    ("Official instructions opened. Complete the OS step, then confirm the exact version here."
-                     if exact_resume else
-                     "Official instructions opened. Complete installation, then use Setup to verify the CLI.")
+                    "Official instructions opened. Complete the OS step, then confirm the exact version here."
                     if opened else f"Open {plan.instructions_url} manually. Installation is not verified."
                 )
                 Clock.schedule_once(
-                    lambda *_: set_status(message) if active() and (not exact_resume or not consumed) else None, 0
+                    lambda *_: set_status(message) if active() and not consumed else None, 0
                 )
             worker(work)
 
@@ -341,7 +335,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def resume(executable, release_version):
-            if (not exact_resume or not executable or not release_version
+            if (not awaiting_user or not executable or not release_version
                     or (handoff_selection is not None and handoff_selection[1] != release_version)
                     or not take()):
                 return
@@ -364,15 +358,11 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         def verify_distribution(artifact, release_version, done, *, max_bytes=None,
                                 on_progress=None, on_observed=None, handoff=False):
             nonlocal distribution_token, verified_selection, handoff_selection
-            if (not exact_resume or not installation.supports_distribution_verification()
-                    or not artifact or not release_version or consumed
+            if (not awaiting_user or not artifact or not release_version or consumed
                     or distribution_token is not None or handoff_selection is not None or not active()):
-                return False
-            if max_bytes is not None and not installation.supports_distribution_download():
                 return False
             if handoff:
                 if (max_bytes is not None or not plan.platform.startswith("win")
-                        or not installation.supports_distribution_handoff()
                         or verified_selection != (artifact, release_version)):
                     return False
                 # A failure after an OS launch boundary is ambiguous; no second
@@ -471,10 +461,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
             return True
 
-        distribution = (verify_distribution if exact_resume
-                        and installation.supports_distribution_verification() else None)
-        _show_setup(evidence, plan, open_guide, verify, resume if exact_resume else None,
-                    cancel_dialog, distribution)
+        _show_setup(evidence, plan, open_guide, verify, resume if awaiting_user else None,
+                    cancel_dialog, verify_distribution if awaiting_user else None)
 
     def discover():
         if not current():

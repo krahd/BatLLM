@@ -1,5 +1,7 @@
 # Modelito inventory and readiness candidate
 
+> Historical implementation notes. For current defaults, supported settings and release gates, see the [local Modelito integration](MODELITO_INTEGRATION.md).
+
 This bounded stage consumes Modelito's typed runtime inspection, inventory and
 explicit model preparation. It follows the [download candidate](MODELITO_DOWNLOAD_CANDIDATE.md)
 under [BatLLM #75](https://github.com/krahd/BatLLM/issues/75) and

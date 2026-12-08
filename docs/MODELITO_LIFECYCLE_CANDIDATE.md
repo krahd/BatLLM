@@ -1,5 +1,7 @@
 # Modelito lifecycle candidate
 
+> Historical implementation notes. For current defaults, supported settings and release gates, see the [local Modelito integration](MODELITO_INTEGRATION.md).
+
 BatLLM can explicitly delegate local Ollama lifecycle operations to the candidate
 `modelito.runtime.RuntimeManager` interface. Published requirements and normal
 application defaults remain on Modelito 1.4.9. This development path does not

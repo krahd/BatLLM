@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib
-import os
+from llm.endpoint import runtime_backend
 from typing import Literal
 
 
@@ -12,10 +12,7 @@ class ModelOperationsUnavailable(RuntimeError):
 
 
 def model_operations_backend(backend=None):
-    selected = os.environ.get("BATLLM_MODEL_OPERATIONS_BACKEND", "legacy") if backend is None else backend
-    if not isinstance(selected, str) or selected not in {"legacy", "modelito"}:
-        raise ValueError("BATLLM_MODEL_OPERATIONS_BACKEND must be 'legacy' or 'modelito'.")
-    return selected
+    return runtime_backend("BATLLM_MODEL_OPERATIONS_BACKEND", backend)
 
 
 @dataclass(frozen=True)
@@ -29,8 +26,7 @@ class ModelMutationTarget:
 
 
 def _runtime(endpoint, backend, runtime_factory):
-    if model_operations_backend(backend) != "modelito":
-        raise ValueError("Model operations require the explicit Modelito backend.")
+    model_operations_backend(backend)
     try:
         api = importlib.import_module("modelito.runtime")
     except ImportError:

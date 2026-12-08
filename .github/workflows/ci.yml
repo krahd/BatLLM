@@ -43,7 +43,8 @@ jobs:
       - name: Install dependencies
         run: |
           "$VENV_PYTHON" -m pip install --upgrade pip
-          "$VENV_PYTHON" -m pip install -r requirements.txt
+          "$VENV_PYTHON" -m pip download --no-deps --require-hashes --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pin"
+          "$VENV_PYTHON" -m pip install -r requirements.txt "$RUNNER_TEMP/pin/"*.whl
           "$VENV_PYTHON" -m pip install pytest "pylint>=4,<5"
       - name: Compile sources
         run: |
@@ -71,8 +72,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      MODELITO_CANDIDATE_REF: 2cbe013a7783c0f6592f0d0561521fd853203e7f
-      MODELITO_CANDIDATE_WHEEL_SHA256: 0350ce1d718e1665cd546b64d014a409943561a80101e6118bec481309c697d8
+      MODELITO_CANDIDATE_REF: ecc2f07f9041e6b12cb23b165bfa7ff46e55101d
+      MODELITO_CANDIDATE_WHEEL_SHA256: 40142f6463ddf93d50f84cc0b8cd997b3e75dde6ca12a9f40e47b901e5fd2ac4
       BATLLM_RUN_OLLAMA_SMOKE: "0"
       KIVY_NO_ARGS: "1"
       KIVY_NO_CONSOLELOG: "1"
@@ -99,18 +100,18 @@ jobs:
           test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
           # The release wheel contains Git blob bytes, not Windows CRLF checkout conversions.
           # Re-materialise the tracked release checkout with LF before the strict byte verifier.
-          git -C _modelito_candidate -c core.autocrlf=false -c core.eol=lf checkout-index --force --all
+          git -C _modelito_candidate -c core.autocrlf=false archive HEAD | tar -xf - -C _modelito_candidate
           # Hash from the actual trusted publishing attestation:
-          # https://github.com/krahd/modelito/actions/runs/47977936076/job/147179895668
-          printf 'modelito==1.5.0 --hash=sha256:%s\n' "$MODELITO_CANDIDATE_WHEEL_SHA256" > _modelito_candidate/consumer-wheel.txt
+          # https://github.com/krahd/modelito/actions/runs/48142137520/job/147746358838
+          printf 'modelito==1.5.1 --hash=sha256:%s\n' "$MODELITO_CANDIDATE_WHEEL_SHA256" > _modelito_candidate/consumer-wheel.txt
           python -m pip download --no-cache-dir --no-deps --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r _modelito_candidate/consumer-wheel.txt --dest _modelito_candidate/dist
       - name: Install the verified public wheel over the published baseline
         run: |
           python -m venv .venv_BatLLM
           "$VENV_PYTHON" -m pip install --upgrade pip
           "$VENV_PYTHON" -m pip install -r requirements.txt
-          "$VENV_PYTHON" -I -c "import hashlib, os; from pathlib import Path; assert hashlib.sha256(Path('_modelito_candidate/dist/modelito-1.5.0-py3-none-any.whl').read_bytes()).hexdigest() == os.environ['MODELITO_CANDIDATE_WHEEL_SHA256']"
-          "$VENV_PYTHON" -m pip install --no-deps --no-compile --force-reinstall _modelito_candidate/dist/modelito-1.5.0-py3-none-any.whl
+          "$VENV_PYTHON" -I -c "import hashlib, os; from pathlib import Path; assert hashlib.sha256(Path('_modelito_candidate/dist/modelito-1.5.1-py3-none-any.whl').read_bytes()).hexdigest() == os.environ['MODELITO_CANDIDATE_WHEEL_SHA256']"
+          "$VENV_PYTHON" -m pip install --no-deps --no-compile --force-reinstall _modelito_candidate/dist/modelito-1.5.1-py3-none-any.whl
           "$VENV_PYTHON" -I -m pip check
           "$VENV_PYTHON" -I -B _modelito_candidate/scripts/check_built_package.py
       - name: Require the intended candidate capability

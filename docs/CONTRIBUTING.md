@@ -97,12 +97,12 @@ Enable GitHub Actions on the workshop fork and protect its `main` with the
 available test checks. Keep upstream publishing credentials out of forks; the
 Homebrew publishing job runs only in `krahd/BatLLM`.
 
-The normal BatLLM setup installs the published `modelito==1.4.9`. A Modelito fork
+The normal BatLLM setup installs the published `modelito==1.5.1`. A Modelito fork
 is needed only for library changes. To test such changes, install the local
 Modelito checkout into the active BatLLM environment with
 `python -m pip install -e ../modelito`, then rerun BatLLM's non-live suite. Record
 both repositories' commit IDs in the pull request. Restore the published
-dependency with `python -m pip install --force-reinstall modelito==1.4.9` before
+dependency with `python -m pip install --force-reinstall modelito==1.5.1` before
 checking the standard workshop baseline again.
 
 Modelito's [consolidation plan](https://github.com/krahd/modelito/pull/28) remains
@@ -112,10 +112,7 @@ adding independent implementations to the workshop game. Defer the Modelito
 workshop fork until the local interfaces and BatLLM integration are stable.
 Normal workshop installations continue to use the verified published dependency.
 
-The [typed inference candidate](MODELITO_TYPED_CANDIDATE.md) is an explicit
-development opt-in. Its CI job installs the exact upstream source revision
-recorded in the workflow and runs the full non-live suite on all three
-platforms. The ordinary matrix continues to test the published dependency.
+The integration branch uses typed Modelito by default. Ordinary CI installs the verified public wheel. Additional consumer jobs compare the installed code to the release source and exercise the native runtime. See the [local integration contract](MODELITO_INTEGRATION.md).
 
 Before the first session, run:
 
@@ -128,8 +125,7 @@ python -m pip check
 For desktop play, install Ollama and download the agreed small model beforehand
 (the shipped default is `smollm2`; `ollama pull smollm2` downloads it). Select that
 installed model in **Settings → Ollama Config**. Expand the game window if
-headings or footer controls overlap at 800×600. The in-app download total-timeout
-defect remains open; pre-downloading avoids that path during class.
+headings or footer controls overlap at 800×600. Pre-downloading also avoids spending classroom time on model transfers.
 
 An exercise without Ollama or a graphical display is also available:
 
@@ -194,7 +190,7 @@ flowchart LR
 1. `HomeScreen` collects one prompt per player.
 2. `GameBoard` starts the round when both prompts are ready.
 3. `OllamaConnector` builds the model messages and maintains independent or shared histories.
-4. The shared `src/llm/chat.py` adapter uses strict Modelito 1.4.9 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
+4. The shared `src/llm/chat.py` adapter uses typed Modelito 1.5.1 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
 5. `replay_engine.parse_model_response()` converts the returned text into BatLLM's bounded command grammar.
 6. The live bot executes the command.
 7. `HistoryManager` records prompts, responses, commands, states, and outcomes.

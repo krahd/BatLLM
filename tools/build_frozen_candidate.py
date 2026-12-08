@@ -40,7 +40,8 @@ def bundled_files(root: Path = ROOT) -> tuple[Path, ...]:
     return tuple(sorted(set(entries)))
 
 
-def build_commands(root: Path, output: Path, python: str, *, platform: str) -> tuple[list[str], ...]:
+def build_commands(root: Path, output: Path, python: str, *, platform: str,
+                   graphics_dlls: tuple[Path, ...] = ()) -> tuple[list[str], ...]:
     """Pure command planning; PyInstaller owns binary bundling and OS-specific hooks."""
     if not (platform == "darwin" or platform.startswith(("linux", "win"))):
         raise ValueError("Frozen distribution is unsupported for this platform")
@@ -61,8 +62,17 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
             "--workpath", str(output / "work" / name),
             "--specpath", str(output / "spec"),
             "--collect-data", "kivymd",
+            # KV directives are evaluated at runtime and invisible to Python import analysis.
+            "--hidden-import", "kivymd.icon_definitions",
+            "--hidden-import", "view.analyzer_theme",
             "--collect-submodules", "modelito",
+            "--collect-data", "modelito",
         ]
+        if platform.startswith("win") and name != "BatLLM-Helper":
+            # PyWin32 imports this module from native code during file attribute lookup.
+            cmd.extend(["--hidden-import", "win32timezone"])
+            for library in graphics_dlls:
+                cmd.extend(["--add-binary", f"{library};."])
         for file in files:
             relative = file.relative_to(root)
             cmd.extend(["--add-data", f"{file}{';' if platform.startswith('win') else ':'}{relative.parent.as_posix()}"])
@@ -160,7 +170,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     output = args.output.expanduser().resolve()
-    commands = build_commands(ROOT, output, sys.executable, platform=sys.platform)
+    graphics_dlls = ()
+    if sys.platform == "win32":
+        # SDL and ANGLE load companion DLLs dynamically. PyInstaller cannot
+        # discover all of them from the executable import table.
+        from kivy_deps import angle, glew, sdl2
+        graphics_dlls = tuple(sorted({dll for folder in (*angle.dep_bins, *glew.dep_bins, *sdl2.dep_bins)
+                                     for dll in Path(folder).glob("*.dll")}))
+        if not {"libegl.dll", "libglesv2.dll", "sdl2.dll", "glew32.dll"} <= {
+                dll.name.lower() for dll in graphics_dlls}:
+            parser.error("Kivy Windows graphics dependencies are incomplete")
+    commands = build_commands(ROOT, output, sys.executable, platform=sys.platform, graphics_dlls=graphics_dlls)
     if not args.allow_build:
         print("Dry run only. --allow-build is required for PyInstaller execution.")
         print(json.dumps(commands, indent=2))

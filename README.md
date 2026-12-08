@@ -17,7 +17,7 @@ The project is both playable software and a research and teaching instrument. It
 | Repository version | `0.3.6` |
 | Python | `3.10`, `3.11`, or `3.12` (`3.12` recommended) |
 | Platforms | macOS, Linux, and Windows |
-| Model runtime | Local Ollama, accessed through `modelito` |
+| Model runtime | Local Ollama, accessed through the [Modelito integration](docs/MODELITO_INTEGRATION.md) |
 | Game mode | Two human players, two model-mediated bots |
 | Analysis | Saved-session review in the built-in or standalone Game Analyzer |
 | Licence | MIT |

@@ -275,7 +275,7 @@
                 BoxLayout:
                     size_hint_y: None
                     height: dp(42)
-                    spacing: dp(8) if root.has_small_model_choices() else 0
+                    spacing: dp(8)
 
                     Button:
                         text: "Enter model name"
@@ -285,9 +285,8 @@
                     Button:
                         text: "Small model options"
                         font_size: sp(18)
-                        size_hint_x: 1 if root.has_small_model_choices() else 0
-                        opacity: 1 if root.has_small_model_choices() else 0
-                        disabled: not root.has_small_model_choices()
+                        size_hint_x: 1
+                        opacity: 1
                         on_press: root.open_small_model_selector()
 
                 BoxLayout:

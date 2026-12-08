@@ -16,32 +16,13 @@ from llm.chat import Client, completed_answer_text, ModelResponseNotExecutable
 import json
 
 from typing import Any, Dict, List, Optional
-from modelito import Response
 from modelito.exceptions import ModelitoTimeoutError
 from copy import deepcopy
-
-try:
-    import httpcore
-except ImportError:  # pragma: no cover - dependency is normally present via ollama/httpx
-    httpcore = None
-
-try:
-    import httpx
-except ImportError:  # pragma: no cover - dependency is normally present via ollama/httpx
-    httpx = None
-
-
 
 Message = Dict[str, str]  # {"role": "system"|"user"|"assistant", "content": str}
 
 
 TIMEOUT_EXCEPTIONS: tuple[type[BaseException], ...] = (TimeoutError, ModelitoTimeoutError,)
-if httpx is not None:
-    TIMEOUT_EXCEPTIONS += (httpx.TimeoutException,)
-if httpcore is not None:
-    TIMEOUT_EXCEPTIONS += (httpcore.TimeoutException,)
-
-
 class LLMTimeoutError(RuntimeError):
     """Raised when Ollama times out even after a retry."""
 
@@ -84,7 +65,7 @@ class OllamaConnector:
 
 
     def __init__(
-        self, *, typed_inference: bool = False, capture_reasoning: bool = False,
+        self, *, typed_inference: bool = True, capture_reasoning: bool = False,
         capture_diagnostics: bool = False,
     ) -> None:
         for name, value in (
@@ -94,7 +75,9 @@ class OllamaConnector:
         ):
             if type(value) is not bool:
                 raise ValueError(f"{name} must be a boolean")
-        self.typed_inference = typed_inference
+        if not typed_inference:
+            raise ValueError("BatLLM requires typed Modelito inference.")
+        self.typed_inference = True
         self.capture_reasoning = capture_reasoning
         self.capture_diagnostics = capture_diagnostics
         self.independent_contexts: bool = False
@@ -113,7 +96,7 @@ class OllamaConnector:
         self.num_predict: int | None = None
 
         self.client = None
-        self._client_host: str | None = None
+        self._client_host: tuple | None = None
         self._client_timeout: float | str | None = None
         self._system_instructions: str = ""
         self._history_by_bot: dict[int, list[Message]] = {}
@@ -281,7 +264,7 @@ class OllamaConnector:
         port = config.get("llm", "port")
         path = config.get("llm", "path")
         self.endpoint = f"{url}:{port}{path}"
-        host = f"{url}:{port}"
+        host = (url, type(port), port)
 
         old_mode = (self.independent_contexts, self.augmenting_prompt)
         self.independent_contexts = config.get("game", "independent_contexts")
@@ -298,18 +281,9 @@ class OllamaConnector:
             or host != self._client_host
             or self.timeout != self._client_timeout
         ):
-            # Use the module-level `Client` symbol so tests can monkeypatch
-            # `game.ollama_connector.Client` as the legacy code did.
-            if self.typed_inference:
-                self.client = Client(
-                    host=url, port=port, timeout=self.timeout, typed_inference=True,
-                    capture_reasoning=self.capture_reasoning,
-                    capture_diagnostics=self.capture_diagnostics,
-                )
-            else:
-                if self.capture_reasoning or self.capture_diagnostics:
-                    raise ValueError("Reasoning and diagnostic capture require typed inference")
-                self.client = Client(host=host, timeout=self.timeout)
+            self.client = Client(host=url, port=port, timeout=self.timeout,
+                                 capture_reasoning=self.capture_reasoning,
+                                 capture_diagnostics=self.capture_diagnostics)
             self._client_host = host
             self._client_timeout = self.timeout
 
@@ -462,39 +436,11 @@ class OllamaConnector:
             self._remove_message_instance(history, user_message)
             raise LLMRequestError(f"LLM request failed: {exc}", exc) from exc
 
-        # ---- Extract assistant text ----
-        content = ""
-        if isinstance(res, Response):
-            try:
-                # Preserve desktop history normalisation, while diagnostics
-                # retain Modelito's exact answer and separate reasoning.
-                content = completed_answer_text(res).strip()
-            except ModelResponseNotExecutable as exc:
-                self._remove_message_instance(history, user_message)
-                raise LLMRequestError(str(exc), exc) from exc
-        else:
-            # Compatibility with legacy SDK responses and injected test clients.
-            try:
-                # res.message is a ChatMessage; .content is the text
-                content = (res.message.content or "").strip()  # type: ignore[attr-defined]
-
-            except Exception:
-                # Fallback for environments that return a dict
-
-                if isinstance(res, dict):
-                    msg = res.get("message")
-
-                    if isinstance(msg, dict):
-                        content = (msg.get("content") or "").strip()
-
-                    elif isinstance(res.get("response"), str):
-                        content = (res["response"] or "").strip()
-
-        if not content:
-            # Helpful debug info without dumping the entire object
-            typename = type(res).__name__
+        try:
+            content = completed_answer_text(res).strip()
+        except ModelResponseNotExecutable as exc:
             self._remove_message_instance(history, user_message)
-            raise LLMRequestError(f"Empty or unparseable content from model (type={typename}).")
+            raise LLMRequestError(str(exc), exc) from exc
 
         last_served_model = str(config.get("llm", "last_served_model") or "").strip()
         if self.model and self.model != last_served_model:
