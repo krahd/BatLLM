@@ -252,3 +252,80 @@ def test_startup_installation_invalid_selector_never_falls_back(monkeypatch):
     monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "invalid")
     app._prompt_to_install_ollama()
     assert alerts and not confirmations and not setups and not legacy
+
+
+def test_reachable_remote_without_local_cli_never_prompts(monkeypatch):
+    app, endpoint, _, _, confirmations, setups, legacy, alerts = _startup_setup_fixture(monkeypatch)
+    endpoint["value"] = "http://remote.example:11434"
+    app._handle_startup_ollama_state({"running": True, "installed": False})
+    assert not confirmations and not setups and not legacy and not alerts
+
+
+def test_unreachable_remote_never_offers_local_install_or_start(monkeypatch):
+    app, endpoint, _, _, confirmations, setups, legacy, alerts = _startup_setup_fixture(monkeypatch)
+    endpoint["value"] = "http://remote.example:11434"
+    started = []
+    monkeypatch.setattr(app, "_start_ollama_in_background", lambda: started.append(True))
+    for selector in ("legacy", "modelito"):
+        monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", selector)
+        for installed in (False, True):
+            app._handle_startup_ollama_state({"running": False, "installed": installed})
+        app._prompt_to_install_ollama()
+        app._prompt_to_start_ollama()
+    assert len(alerts) == 8
+    assert not confirmations and not setups and not legacy and not started
+
+
+def test_legacy_install_consent_is_endpoint_bound_and_single_use(monkeypatch):
+    app, endpoint, _, _, confirmations, setups, legacy, _ = _startup_setup_fixture(monkeypatch)
+    monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "legacy")
+    app._prompt_to_install_ollama()
+    endpoint["value"] = "http://localhost:11435"
+    confirmations[-1][2]()
+    assert not legacy
+    app._prompt_to_install_ollama()
+    confirmations[-1][2]()
+    confirmations[-1][2]()
+    assert legacy == ["legacy"] and not setups
+
+
+def test_start_consent_rejects_endpoint_selection_and_exit_changes(monkeypatch):
+    app, endpoint, _, _, confirmations, _, _, _ = _startup_setup_fixture(monkeypatch)
+    started = []
+    monkeypatch.setattr(app, "_start_ollama_in_background", lambda: started.append(True))
+    app._prompt_to_start_ollama()
+    endpoint["value"] = "http://localhost:11435"
+    confirmations[-1][2]()
+    app._prompt_to_start_ollama()
+    monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "legacy")
+    confirmations[-1][2]()
+    app._prompt_to_start_ollama()
+    app._lifecycle_closing = True
+    confirmations[-1][2]()
+    assert not started
+
+
+def test_start_consent_is_single_use(monkeypatch):
+    app, _, _, _, confirmations, _, _, _ = _startup_setup_fixture(monkeypatch)
+    started = []
+    monkeypatch.setattr(app, "_start_ollama_in_background", lambda: started.append(True))
+    app._prompt_to_start_ollama()
+    confirmations[-1][2]()
+    confirmations[-1][2]()
+    assert started == [True]
+
+
+def test_legacy_startup_discards_observation_after_endpoint_change(monkeypatch):
+    app, endpoint, _, _, confirmations, setups, legacy, _ = _startup_setup_fixture(monkeypatch)
+    module = sys.modules["main"]
+    monkeypatch.setenv("BATLLM_LIFECYCLE_BACKEND", "legacy")
+    callbacks = []
+    monkeypatch.setattr(app, "_run_in_thread", lambda fn: fn())
+    monkeypatch.setattr(module.Clock, "schedule_once", lambda fn, _dt: callbacks.append(fn))
+    monkeypatch.setattr(module.ollama_service, "inspect_service_state",
+                        lambda: {"installed": False, "running": False})
+    app._run_startup_ollama_flow()
+    assert len(callbacks) == 1
+    endpoint["value"] = "http://localhost:11435"
+    callbacks[0](0)
+    assert not confirmations and not setups and not legacy
