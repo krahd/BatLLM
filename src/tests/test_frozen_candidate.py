@@ -61,6 +61,7 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
                                        graphics_dlls=libraries)
     if libraries:
         assert all(f"{libraries[0]};." in cmd for cmd in commands[:2])
+        assert all("win32timezone" in cmd for cmd in commands[:2])
         assert "--add-binary" not in commands[-1]
     assert len(commands) == 3
     assert all(cmd[1:4] == ["-I", "-B", "-m"] for cmd in commands)

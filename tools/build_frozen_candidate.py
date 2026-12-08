@@ -68,7 +68,9 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str,
             "--collect-submodules", "modelito",
             "--collect-data", "modelito",
         ]
-        if name != "BatLLM-Helper":
+        if platform.startswith("win") and name != "BatLLM-Helper":
+            # PyWin32 imports this module from native code during file attribute lookup.
+            cmd.extend(["--hidden-import", "win32timezone"])
             for library in graphics_dlls:
                 cmd.extend(["--add-binary", f"{library};."])
         for file in files:
