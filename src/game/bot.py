@@ -309,7 +309,7 @@ class Bot(Widget):
 
 
 
-    def submit_prompt_to_llm(self):
+    def submit_prompt_to_llm(self, *, approved_client=None):
         """Submit inference off the Kivy thread and marshal completion through Clock."""
         board = self.board_widget
         token = board.current_callback_token()
@@ -318,6 +318,7 @@ class Bot(Widget):
             self.id,
             game_state=self.get_game_state(),
             user_text=self.get_current_prompt(),
+            approved_client=approved_client,
         )
 
         def completed(done):

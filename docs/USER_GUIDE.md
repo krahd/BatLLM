@@ -2,7 +2,7 @@
 
 # User Guide
 
-BatLLM is a two-player battle game mediated by local language models. Each human player writes a prompt for a bot. The model reads that prompt and returns one command at a time; BatLLM executes the command in the arena.
+BatLLM is a two-player battle game mediated by language models. Each human player writes a prompt for a bot. The model reads that prompt and returns one command at a time; BatLLM executes the command in the arena.
 
 Players do not control the bots directly during ordinary play. The point is to learn how strategy, wording, model choice, prompt augmentation, and conversation history affect what the model actually does.
 
@@ -12,7 +12,7 @@ Players do not control the bots directly during ordinary play. The point is to l
 
 Install and launch BatLLM using the instructions in the [project README](../README.md).
 
-For normal play you also need:
+For play with the default Ollama provider you also need:
 
 - a local Ollama installation;
 - at least one model installed in Ollama; and
@@ -32,6 +32,16 @@ and **Use Selected** action remain separate.
 
 > [!CAUTION]
 > The Ollama controls affect the real local installation. Starting or stopping the service, downloading a model, deleting a model, or changing the selected model can affect other Ollama-based tools on the same machine.
+
+## Playing through OpenAI
+
+1. Open **Settings → Gameplay provider** and choose **OpenAI**. Enter a Responses-compatible model ID available to your OpenAI project and paste the API key into the masked field.
+2. Use **Test connection** to check model access. This sends an authenticated model lookup to OpenAI. It sends no player prompt and grants no gameplay consent.
+3. Choose **Set Temporarily** for this run or **Set as Defaults** to remember the provider and model. The key stays in memory. On macOS, **Save to Keychain** writes or replaces the “BatLLM OpenAI” password. **Load from Keychain** retrieves it on a later run. You can remove the item in Keychain Access. BatLLM excludes credentials from configuration and saved games.
+4. Submit both players’ prompts as usual. For each bot action, **Send one move** authorises one request to the displayed model. The request includes that bot’s prompt, system instructions, the active conversation history and any augmented game state. OpenAI may retain the input and charge for input and output. BatLLM requests at most 256 output tokens with storage disabled. A timeout can still incur a charge.
+5. **Cancel round** declines the request and restores the board and conversation to the start of the round. An approved request that fails records an error for that move. BatLLM makes a single attempt.
+
+The provider is selected at round start. Switching between Ollama and OpenAI starts a fresh conversation for the new provider.
 
 ## Your first game
 
@@ -132,6 +142,7 @@ Pressing `Esc` follows the configured exit behaviour. BatLLM may ask for confirm
 
 The settings screen controls:
 
+- gameplay provider and OpenAI model;
 - total rounds;
 - turns per round;
 - initial health;

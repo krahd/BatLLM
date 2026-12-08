@@ -1,5 +1,7 @@
 # Explicit hosted Modelito research candidate
 
+This document records the earlier headless candidate. For current desktop controls, see [Playing through OpenAI](USER_GUIDE.md#playing-through-openai).
+
 This bounded unit-8 consumer uses Modelito's explicit OpenAI Responses Client
 ([upstream #44](https://github.com/krahd/modelito/pull/44)) in the existing
 BatLLM headless research runtime. It is not a desktop cloud selector or an

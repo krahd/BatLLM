@@ -157,18 +157,15 @@ def test_home_screen_submit_prompt_being_edited_adds_prompt_once() -> None:
 
 def test_home_screen_preserves_prompt_rejected_during_active_round(monkeypatch) -> None:
     screen = HomeScreen()
+    board, _, _ = _build_board(monkeypatch)
+    board.history_manager.current_round = {"round": 1}
     alerts = []
     screen.ids = {
         "prompt_input_1": SimpleNamespace(text="Keep this prompt"),
         "prompt_store_viewer_1": SimpleNamespace(text="Previous prompt"),
-        "game_board": SimpleNamespace(
-            submit_prompt_to_bot=lambda _bot_id, _prompt: False
-        ),
+        "game_board": board,
     }
-    monkeypatch.setattr(
-        "view.home_screen.show_fading_alert",
-        lambda title, message, **_kwargs: alerts.append((title, message)),
-    )
+    monkeypatch.setattr("game.game_board.show_fading_alert", lambda title, msg: alerts.append((title, msg)))
 
     assert screen.submit_prompt_being_edited(1) is False
     assert screen.ids["prompt_input_1"].text == "Keep this prompt"

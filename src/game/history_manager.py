@@ -513,11 +513,20 @@ class HistoryManager:
             raise ValueError(
                 "There is no completed turn to save. Play at least one turn first."
             )
+        routes = sorted({(route["provider"], route["model"])
+                         for game in export_games for round_entry in game["rounds"]
+                         if (route := round_entry.get("inference"))})
+        if any(provider == "openai" for provider, _ in routes):
+            metadata = {"provider_metadata": {"gameplay_models": [f"{p}/{m}" for p, m in routes]}}
+            if len(routes) == 1:
+                metadata["configured_model"] = routes[0][1]
+        else:
+            metadata = ollama_service.build_saved_llm_metadata_snapshot()
         payload = build_session_payload(
             games=export_games,
             app_version=current_app_version(),
             saved_at=self._now_iso(),
-            llm_metadata=ollama_service.build_saved_llm_metadata_snapshot(),
+            llm_metadata=metadata,
         )
         validate_session_payload(payload)
         destination = os.fspath(filepath)

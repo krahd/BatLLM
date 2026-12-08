@@ -131,7 +131,8 @@ class BatLLM(MDApp):
             config._path, llm=config.as_dict().get("llm", {}), backend="modelito")
 
     def _candidate_lifecycle_current(self, request, generation, token):
-        return (not self._lifecycle_closing and generation == self._lifecycle_generation
+        return (config.get("llm", "provider") == "ollama"
+                and not self._lifecycle_closing and generation == self._lifecycle_generation
                 and not token.cancelled and ollama_service.lifecycle_request_current(
                     request, llm=config.as_dict().get("llm", {}), config_path=config._path))
 
@@ -251,7 +252,8 @@ class BatLLM(MDApp):
 
     def _startup_context_current(self, context):
         try:
-            return not self._lifecycle_closing and self._startup_context() == context
+            return (config.get("llm", "provider") == "ollama" and not self._lifecycle_closing
+                    and self._startup_context() == context)
         except (TypeError, ValueError, RuntimeError):
             return False
 
@@ -315,6 +317,8 @@ class BatLLM(MDApp):
         if self._startup_ollama_flow_completed:
             return
         self._startup_ollama_flow_completed = True
+        if config.get("llm", "provider") != "ollama":
+            return
         try:
             ollama_service.lifecycle_backend()
             self._run_candidate_startup_flow()
@@ -345,7 +349,7 @@ class BatLLM(MDApp):
             config.get("ui", "stop_ollama_on_exit")
             or config.get("ui", "auto_stop_ollama")
         )
-        if not should_stop:
+        if not should_stop or config.get("llm", "provider") != "ollama":
             return
         try:
             ollama_service.lifecycle_backend()

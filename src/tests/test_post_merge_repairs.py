@@ -57,7 +57,7 @@ def editor(monkeypatch):
 
 
 def _temporary_settings():
-    ids = SimpleNamespace(**{
+    ids = SimpleNamespace(provider_panel=SimpleNamespace(apply=lambda setter: True), **{
         key: SimpleNamespace(value=value) for key, value in {
             "rounds_slider": 9, "turns_slider": 3, "health_slider": 30,
             "damage_slider": 5, "shield_slider": 70, "step_slider": 0.03,

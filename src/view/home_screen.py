@@ -383,10 +383,6 @@ class HomeScreen(Screen):
             # Route prompt registration through the board so the store is updated once.
             gbw = self.ids.game_board
             if gbw.submit_prompt_to_bot(bot_id, new_prompt) is False:
-                show_fading_alert(
-                    "Round in progress",
-                    "Finish or cancel the active round before submitting a new prompt.",
-                )
                 return False
             self.set_prompt_gui_input_text(bot_id, "")
             self.set_prompt_history_text(bot_id, new_prompt)
