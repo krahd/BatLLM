@@ -377,8 +377,10 @@ class BatLLM(MDApp):
                 run_worker=screen._run_in_thread,
             )
 
-        message = ("Ollama is not installed. Open the guided setup? "
-                   "No installer will run yet." if selected == "modelito" else
+        # The existing confirmation helper sizes to the longest line.
+        # Keep the new prompt within the 800x600 gameplay layout.
+        message = ("Ollama is missing.\nOpen guided setup?\nNo install yet."
+                   if selected == "modelito" else
                    "Ollama is not installed. Launch the official Ollama installer now?")
         show_confirmation_dialog("Install Ollama", message, confirmed)
 

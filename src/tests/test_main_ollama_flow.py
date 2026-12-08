@@ -197,7 +197,8 @@ def test_startup_installation_selection_opens_existing_setup_once(monkeypatch):
     app, endpoint, root, screen, confirmations, setups, legacy, _ = _startup_setup_fixture(monkeypatch)
     app._prompt_to_install_ollama()
     assert not setups and not legacy and root.current == "home"
-    assert "No installer will run yet" in confirmations[0][1]
+    assert "No install yet." in confirmations[0][1]
+    assert 400 + 20 * max(map(len, confirmations[0][1].splitlines())) <= 800
     confirmations[0][2]()
     confirmations[0][2]()
     assert not legacy and len(setups) == 1
