@@ -47,20 +47,36 @@ def flow(api, monkeypatch):
                                   "awaiting_user", "https://docs.ollama.com/linux")
     verified = api.RuntimeInstallation("ollama", endpoint, "batllm", "verified",
                                        executable=evidence.executable, client_version="0.12.6")
-    calls, presented, statuses = [], [], []
+    calls, presented, statuses, watches = [], [], [], []
     monkeypatch.setattr(installation, "inspect_installation", lambda **kw: calls.append(("inspect", kw)) or evidence)
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: calls.append(("plan", kw)) or plan)
     monkeypatch.setattr(installation, "verify_installation", lambda **kw: calls.append(("verify", kw)) or verified)
     monkeypatch.setattr(installation, "resume_installation", lambda **kw: calls.append(("resume", kw)) or verified)
     monkeypatch.setattr(installation, "validate_distribution", lambda **kw: calls.append(("distribution", kw)) or "a" * 64)
     monkeypatch.setattr(installation_dialog.Clock, "schedule_once", lambda fn, *a: fn(0))
+
+    def schedule_interval(fn, interval):
+        assert interval == 0.1
+        watch = SimpleNamespace(active=True)
+        watch.cancel = lambda: setattr(watch, "active", False)
+
+        def tick():
+            if watch.active and fn(interval) is False:
+                watch.cancel()
+
+        watch.tick = tick
+        watches.append(watch)
+        return watch
+
+    monkeypatch.setattr(installation_dialog.Clock, "schedule_interval", schedule_interval)
     monkeypatch.setattr(installation_dialog, "_show_setup", lambda *args: presented.append(args))
     monkeypatch.setattr(installation_dialog.webbrowser, "open", lambda url: calls.append(("browser", url)) or True)
     owner = SimpleNamespace(endpoint=endpoint)
     def request(run_worker=lambda f: f()):
         installation_dialog.request_setup(owner, get_endpoint=lambda: owner.endpoint,
                                            set_status=statuses.append, run_worker=run_worker)
-    return SimpleNamespace(owner=owner, request=request, calls=calls, presented=presented, statuses=statuses)
+    return SimpleNamespace(owner=owner, request=request, calls=calls, presented=presented,
+                           statuses=statuses, watches=watches)
 
 
 def test_discovery_requires_explicit_action(flow):
@@ -494,7 +510,8 @@ def test_download_dialog_progress_and_explicit_resume(flow, monkeypatch):
     assert call["plan"] is plan and call["confirmed"] is True
     assert call["destination"] == "/fixture/asset" and call["max_bytes"] == 100
     assert len(progress) == 2 and "25%" in progress[0] and "100%" in progress[1]
-    assert "Not installed" in results[0]
+    assert "No installation performed" in results[0]
+    assert not flow.watches[-1].active
     assert [name for name, _ in flow.calls] == ["inspect", "plan", "download"]
     resume("/fixture/ollama", "0.40.18")
     assert flow.calls[-1][0] == "resume"
@@ -610,5 +627,45 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     button.click()
     assert len(calls) == 1
     calls[0][1]["on_progress"]("Receiving 50%")
-    calls[0][0][2]("Not installed")
+    calls[0][0][2]("No installation performed")
     assert not button.disabled
+
+
+
+@pytest.mark.parametrize("download", [False, True])
+@pytest.mark.parametrize("change", ["endpoint", "backend", "retire"])
+def test_stalled_distribution_context_retirement(flow, monkeypatch, download, change):
+    if not installation.supports_distribution_verification():
+        pytest.skip("requires official distribution verification candidate")
+    if download and not installation.supports_distribution_download():
+        pytest.skip("requires official distribution download candidate")
+    flow.request()
+    check = flow.presented[0][6]
+    results = []
+
+    def stalled(**kwargs):
+        token = kwargs["cancellation"]
+        watch = flow.watches[-1]
+        assert watch.active and not token.cancelled
+        if change == "endpoint":
+            flow.owner.endpoint = "http://127.0.0.1:11435"
+        elif change == "backend":
+            monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "legacy")
+        else:
+            installation_dialog.retire_setup(flow.owner)
+            assert token.cancelled
+        # No progress callback or completed worker is necessary to retire it.
+        watch.tick()
+        assert token.cancelled and not watch.active
+        # Even if preferences revert, a retired operation cannot publish.
+        flow.owner.endpoint = "http://127.0.0.1:11434"
+        monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "modelito")
+        return "c" * 64
+
+    operation = "download_distribution" if download else "validate_distribution"
+    monkeypatch.setattr(installation, operation, stalled)
+    assert check("/fixture/asset", "0.40.18", results.append,
+                 **({"max_bytes": 100} if download else {}))
+    assert not results
+    assert flow.owner._installation_distribution_token is None
+    assert not flow.watches[-1].active

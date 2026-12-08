@@ -17,7 +17,10 @@ release (no install)** approves that exact release, path and maximum size
 exclusive publication and cancellation; the UI displays observed byte progress
 and the returned staged digest, not an installation or OS-signature result.
 The existing explicit OS step and exact-version resume remain separate. Closing
-or superseding the setup cancels its pending operation. This does not select
+or superseding the setup cancels its pending operation. Screen departure and
+configurator client replacement invalidate the plan directly; while a file
+operation is outstanding the UI clock also checks context independently of
+download progress, so a stalled metadata request can be cancelled. This does not select
 a release automatically or run an installer; native GUI acceptance remains open.
 
 Headless equivalents (with the checkout's `src` on PYTHONPATH):

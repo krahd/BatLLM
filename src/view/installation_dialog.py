@@ -179,14 +179,19 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     popup.open()
 
 
+def retire_setup(owner):
+    """Invalidate the current plan and cancel its active distribution operation."""
+    owner._installation_generation = getattr(owner, "_installation_generation", 0) + 1
+    token = getattr(owner, "_installation_distribution_token", None)
+    if token is not None:
+        token.cancel()
+
+
 def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: True,
                   run_worker=None):
     """Freeze target and retire stale actions and results."""
-    previous_token = getattr(owner, "_installation_distribution_token", None)
-    if previous_token is not None:
-        previous_token.cancel()
-    generation = getattr(owner, "_installation_generation", 0) + 1
-    owner._installation_generation = generation
+    retire_setup(owner)
+    generation = owner._installation_generation
     try:
         if installation.installation_backend() != "modelito":
             raise ValueError("Modelito installation was not explicitly selected.")
@@ -315,10 +320,22 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             owner._installation_distribution_token = token
             last_percent = -1
 
+            def check_context(_dt):
+                # Metadata and file verification may stall without progress.
+                # Observe UI context changes independently of worker callbacks.
+                if distribution_token is not token:
+                    return False
+                if not active():
+                    cancel_dialog()
+                    return False
+                return True
+
+            watch = Clock.schedule_interval(check_context, 0.1)
+
             def progress(received, total):
                 nonlocal last_percent
                 if not active():
-                    token.cancel()
+                    cancel_dialog()
                     return
                 if on_progress is None or total <= 0:
                     return
@@ -333,6 +350,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
 
             def finish(message):
                 nonlocal distribution_token
+                watch.cancel()
                 if distribution_token is token:
                     distribution_token = None
                     if getattr(owner, "_installation_distribution_token", None) is token:
@@ -360,7 +378,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                             confirmed=True, cancellation=token, on_progress=progress,
                             backend="modelito")
                         message = (f"Release {release_version} staged: SHA-256 {digest}. "
-                                   "Not installed; complete the official OS step yourself.")
+                                   "No installation performed; complete the official OS step yourself.")
                 except (ValueError, TypeError, RuntimeError, OSError) as exc:
                     prefix = "File check failed" if max_bytes is None else "Download failed"
                     message = f"{prefix}: {exc}"

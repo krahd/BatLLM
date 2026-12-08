@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-07 17:17
+Last updated: 2026-12-07 19:44
 
 ## Project and release phase
 
@@ -29,7 +29,7 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
-The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. No installer execution or public activation; exact-head CI and native GUI acceptance remain pending.
+The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. No installer execution or public activation. Setup retirement cancels active distribution operations directly on owner invalidation and through a bounded UI-clock context check independent of transfer progress. Six stalled-operation regressions cover both file verification and acquisition; refreshed exact-head CI and native GUI acceptance remain pending.
 
 The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
 
@@ -240,4 +240,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-07 17:17
+Last updated: 2026-12-07 19:44

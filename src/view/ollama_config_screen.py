@@ -107,7 +107,7 @@ class OllamaConfigScreen(Screen):
         self.refresh_local_models()
 
     def on_pre_leave(self, *_args):
-        self._installation_generation = getattr(self, "_installation_generation", 0) + 1
+        installation_dialog.retire_setup(self)
         self._model_mutation_generation = getattr(self, "_model_mutation_generation", 0) + 1
         Window.unbind(on_key_down=self.handle_window_key_down)
 
