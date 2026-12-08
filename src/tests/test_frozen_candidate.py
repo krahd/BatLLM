@@ -56,7 +56,12 @@ def test_frozen_resources_preserve_relative_asset_paths(tmp_path):
 def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_path, platform):
     root = fixture_root(tmp_path)
     output = tmp_path / "new-candidate"
-    commands = candidate.build_commands(root, output, sys.executable, platform=platform)
+    libraries = (tmp_path / "libEGL.dll",) if platform == "win32" else ()
+    commands = candidate.build_commands(root, output, sys.executable, platform=platform,
+                                       graphics_dlls=libraries)
+    if libraries:
+        assert all(f"{libraries[0]};." in cmd for cmd in commands[:2])
+        assert "--add-binary" not in commands[-1]
     assert len(commands) == 3
     assert all(cmd[1:4] == ["-I", "-B", "-m"] for cmd in commands)
     assert all("--onedir" in cmd for cmd in commands)

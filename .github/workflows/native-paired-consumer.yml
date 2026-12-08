@@ -48,12 +48,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
-          git -C _modelito_candidate -c core.autocrlf=false -c core.eol=lf checkout-index --force --all
+          git -C _modelito_candidate -c core.autocrlf=false archive HEAD | tar -xf - -C _modelito_candidate
           python -m pip download --require-hashes --no-deps --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pair-dist"
           python -m venv "$RUNNER_TEMP/pair-venv"
           "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -m pip install -r requirements.txt "$RUNNER_TEMP/pair-dist/"*.whl
           "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I -m pip check
           "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I _modelito_candidate/scripts/check_built_package.py
+      - name: Retrieve the corrected native acceptance script
+        run: |
+          harness_ref=f9ca1a3b64b06f16459f983652823384bbaa35e0
+          git -C _modelito_candidate fetch --no-tags --depth=1 origin "$harness_ref"
+          mkdir -p "$RUNNER_TEMP/paired-harness/scripts"
+          git -C _modelito_candidate show "$harness_ref:scripts/check_hosted_native_ollama.py" > "$RUNNER_TEMP/paired-harness/scripts/check_hosted_native_ollama.py"
       - name: Acquire the pinned private Windows runtime archive
         if: runner.os == 'Windows'
         shell: pwsh
@@ -66,7 +72,7 @@ jobs:
         env:
           BATLLM_NATIVE_PAIR: ${{ runner.environment }}
         run: |
-          command=("$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I tools/check_native_candidate_consumer.py --modelito-source _modelito_candidate)
+          command=("$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I tools/check_native_candidate_consumer.py --modelito-source "$RUNNER_TEMP/paired-harness")
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             "${command[@]}" --archive "$RUNNER_TEMP/ollama-windows-amd64.zip"
           else
