@@ -22,6 +22,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=8)
     body.bind(minimum_height=body.setter("height"))
     can_download = on_distribution is not None and installation.supports_distribution_download()
+    can_handoff = (on_distribution is not None and plan.platform.startswith("win")
+                   and installation.supports_distribution_handoff())
     detail = Label(
         text="\n\n".join((
             installation.installation_message(evidence), plan.instructions,
@@ -34,6 +36,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             ("To download, enter an unused full official asset filename in an existing folder, "
              "the exact release and your maximum download size in MiB. "
              "The download button approves that transfer only, not installation." if can_download else ""),
+            ("Windows only: separately check or download the exact asset, then explicitly approve "
+             "opening its signed installer. Closing setup requests cancellation but cannot undo an "
+             "OS step that has already begun." if can_handoff else ""),
         )), size_hint_y=None, halign="left", valign="top",
     )
     detail.bind(width=lambda obj, width: setattr(obj, "text_size", (width, None)))
@@ -78,7 +83,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     layout.add_widget(buttons)
     if on_resume is not None:
         advanced = BoxLayout(orientation="vertical", size_hint_y=None,
-                             height=384 if can_download else (280 if on_distribution else 152), spacing=4)
+                             height=(384 if can_download else (280 if on_distribution else 152))
+                             + (64 if can_handoff else 0), spacing=4)
         advanced.add_widget(Label(
             text="Optional exact-release check",
             size_hint_y=None, height=32,
@@ -91,6 +97,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         advanced.add_widget(executable)
         advanced.add_widget(version)
         checking = False
+        handoff_started = False
 
         def refresh(*_):
             confirm.disabled = checking or not bool(executable.text and version.text)
@@ -98,6 +105,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 check.disabled = checking or not bool(artifact.text and version.text)
                 artifact.disabled = checking
                 version.disabled = checking
+            if can_handoff:
+                handoff_button.disabled = (checking or handoff_started
+                                           or not bool(artifact.text and version.text))
             if can_download:
                 download.disabled = checking or not bool(artifact.text and version.text and ceiling.text)
                 ceiling.disabled = checking
@@ -152,6 +162,26 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 ceiling.bind(text=refresh)
                 download.bind(on_release=download_file)
 
+            if can_handoff:
+                handoff_button = Button(text="Verify & open signed Windows installer", disabled=True)
+
+                def open_installer(*_):
+                    nonlocal checking, handoff_started
+                    if checking or handoff_started or not artifact.text or not version.text:
+                        return
+                    checking = True
+                    verify_button.disabled = True
+                    distribution_result.text = "Rechecking the exact asset for native handoff..."
+                    refresh()
+                    if on_distribution(artifact.text, version.text, finish_check, handoff=True):
+                        handoff_started = True
+                        refresh()
+                    else:
+                        finish_check("Check or download this exact file and release first. "
+                                     "No installer handoff started.")
+
+                handoff_button.bind(on_release=open_installer)
+
             def selection_changed(*_):
                 distribution_result.text = "Selected file or release changed; check again."
                 refresh()
@@ -164,6 +194,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             if can_download:
                 advanced.add_widget(ceiling)
                 advanced.add_widget(download)
+            if can_handoff:
+                advanced.add_widget(handoff_button)
             advanced.add_widget(distribution_result)
 
         executable.bind(text=refresh)
@@ -225,6 +257,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         cancelled = False
         guide_opened = False
         distribution_token = None
+        verified_selection = None
+        handoff_attempted = False
         exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
 
         def cancel_dialog():
@@ -307,14 +341,25 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the explicitly selected CLI release...")
             worker(work)
 
-        def verify_distribution(artifact, release_version, done, *, max_bytes=None, on_progress=None):
-            nonlocal distribution_token
+        def verify_distribution(artifact, release_version, done, *, max_bytes=None,
+                                on_progress=None, handoff=False):
+            nonlocal distribution_token, verified_selection, handoff_attempted
             if (not exact_resume or not installation.supports_distribution_verification()
                     or not artifact or not release_version or consumed
                     or distribution_token is not None or not active()):
                 return False
             if max_bytes is not None and not installation.supports_distribution_download():
                 return False
+            if handoff:
+                if (max_bytes is not None or handoff_attempted or not plan.platform.startswith("win")
+                        or not installation.supports_distribution_handoff()
+                        or verified_selection != (artifact, release_version)):
+                    return False
+                # A failure after an OS launch boundary is ambiguous; no second
+                # handoff in this dialog, even when the first call raises.
+                handoff_attempted = True
+            else:
+                verified_selection = None
             token = installation.distribution_cancellation()
             distribution_token = token
             owner._installation_distribution_token = token
@@ -348,14 +393,16 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     lambda *_: on_progress(message)
                     if active() and distribution_token is token else None, 0)
 
-            def finish(message):
-                nonlocal distribution_token
+            def finish(message, observed=False):
+                nonlocal distribution_token, verified_selection
                 watch.cancel()
                 if distribution_token is token:
                     distribution_token = None
                     if getattr(owner, "_installation_distribution_token", None) is token:
                         owner._installation_distribution_token = None
                     if active():
+                        if observed and not handoff:
+                            verified_selection = (artifact, release_version)
                         done(message)
 
             def work():
@@ -363,14 +410,24 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     token.cancel()
                     Clock.schedule_once(lambda *_: finish(""), 0)
                     return
+                observed = False
                 try:
-                    if max_bytes is None:
+                    if handoff:
+                        installation.handoff_distribution(
+                            endpoint=endpoint, plan=plan, artifact=artifact,
+                            release_version=release_version, confirmed=True,
+                            cancellation=token, backend="modelito")
+                        message = ("Installer handoff returned awaiting user. Complete the OS step, "
+                                   "then explicitly verify the exact CLI release; installation and "
+                                   "server readiness are not verified.")
+                    elif max_bytes is None:
                         digest = installation.validate_distribution(
                             endpoint=endpoint, plan=plan, artifact=artifact,
                             release_version=release_version, confirmed=True,
                             cancellation=token, backend="modelito")
                         message = (f"Release {release_version}: SHA-256 {digest}. "
                                    "Observed file only; OS signature and installed CLI unverified.")
+                        observed = True
                     else:
                         digest = installation.download_distribution(
                             endpoint=endpoint, plan=plan, destination=artifact,
@@ -379,11 +436,15 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                             backend="modelito")
                         message = (f"Release {release_version} staged: SHA-256 {digest}. "
                                    "No installation performed; complete the official OS step yourself.")
+                        observed = True
                 except (ValueError, TypeError, RuntimeError, OSError) as exc:
-                    prefix = "File check failed" if max_bytes is None else "Download failed"
+                    prefix = ("Installer handoff failed" if handoff else
+                              ("File check failed" if max_bytes is None else "Download failed"))
                     message = f"{prefix}: {exc}"
+                    if handoff:
+                        message += " Inspect the OS before opening a new setup; no automatic retry."
 
-                Clock.schedule_once(lambda *_: finish(message), 0)
+                Clock.schedule_once(lambda *_: finish(message, observed), 0)
 
             worker(work)
             return True

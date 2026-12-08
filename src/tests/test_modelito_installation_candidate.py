@@ -1,5 +1,6 @@
 """Installation candidate consumer boundaries without real installation or browsers."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from importlib import import_module
 import sys
@@ -669,3 +670,90 @@ def test_stalled_distribution_context_retirement(flow, monkeypatch, download, ch
     assert not results
     assert flow.owner._installation_distribution_token is None
     assert not flow.watches[-1].active
+
+
+def test_handoff_bridge_consent_and_original_plan(api, monkeypatch):
+    if not installation.supports_distribution_handoff():
+        pytest.skip("requires guarded installer handoff candidate")
+    endpoint = "http://127.0.0.1:11434"
+    plan = replace(installation.plan_installation(endpoint=endpoint), platform="win32")
+    token = installation.distribution_cancellation()
+    calls = []
+
+    def open_asset(manager, selected, **kwargs):
+        calls.append((selected, kwargs))
+        return selected
+
+    monkeypatch.setattr(api.RuntimeManager, "handoff_installation_distribution", open_asset)
+    args = dict(endpoint=endpoint, plan=plan, artifact="/fixture/OllamaSetup.exe",
+                release_version="0.40.18", cancellation=token)
+    with pytest.raises(ValueError, match="Confirm"):
+        installation.handoff_distribution(confirmed=False, **args)
+    assert not calls
+    assert installation.handoff_distribution(confirmed=True, **args) is plan
+    assert calls == [(plan, dict(artifact=args["artifact"], release_version="0.40.18",
+                                 confirmed=True, cancellation=token))]
+    with pytest.raises(ValueError, match="Windows"):
+        installation.handoff_distribution(confirmed=True, **dict(args, plan=replace(plan, platform="darwin")))
+    assert len(calls) == 1
+    monkeypatch.setattr(api.RuntimeManager, "handoff_installation_distribution",
+                        lambda *a, **k: replace(plan, action="update"))
+    with pytest.raises(RuntimeError, match="incompatible installer handoff"):
+        installation.handoff_distribution(confirmed=True, **args)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monkeypatch, fail):
+    if not installation.supports_distribution_handoff():
+        pytest.skip("requires guarded installer handoff candidate")
+    flow.request()
+    plan = replace(flow.presented[0][1], platform="win32")
+    monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
+    flow.request()
+    _, _, _, _, resume, _, check = flow.presented[-1]
+    results, calls = [], []
+
+    def open_asset(**kwargs):
+        calls.append(kwargs)
+        if fail:
+            raise RuntimeError("ambiguous native boundary")
+        return plan
+
+    monkeypatch.setattr(installation, "handoff_distribution", open_asset)
+    asset, version = "/fixture/OllamaSetup.exe", "0.40.18"
+    assert not check(asset, version, results.append, handoff=True)
+    assert check(asset, version, results.append)
+    assert not check(asset + ".other", version, results.append, handoff=True)
+    assert not check(asset, "0.40.19", results.append, handoff=True)
+    assert not check(asset, version, results.append, handoff=True, max_bytes=100)
+    assert not calls
+    assert check(asset, version, results.append, handoff=True)
+    assert calls[0]["plan"] is plan and calls[0]["confirmed"] is True
+    assert not check(asset, version, results.append, handoff=True)
+    assert len(calls) == 1
+    assert ("failed" if fail else "awaiting user") in results[-1]
+    resume("/fixture/ollama", version)
+    assert flow.calls[-1][0] == "resume" and flow.calls[-1][1]["plan"] is plan
+
+
+def test_handoff_retired_before_worker_does_not_launch(flow, monkeypatch):
+    if not installation.supports_distribution_handoff():
+        pytest.skip("requires guarded installer handoff candidate")
+    flow.request()
+    plan = replace(flow.presented[0][1], platform="win32")
+    monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, _, _, _, cancel, check = flow.presented[-1]
+    results = []
+    asset = "/fixture/OllamaSetup.exe"
+    assert check(asset, "0.40.18", results.append)
+    workers.pop(0)()
+    assert check(asset, "0.40.18", results.append, handoff=True)
+    monkeypatch.setattr(installation, "handoff_distribution",
+                        lambda **kw: pytest.fail("retired handoff must not run"))
+    cancel()
+    workers.pop(0)()
+    assert len(results) == 1
+    assert flow.owner._installation_distribution_token is None

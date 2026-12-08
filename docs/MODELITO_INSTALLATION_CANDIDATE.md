@@ -23,6 +23,17 @@ operation is outstanding the UI clock also checks context independently of
 download progress, so a stalled metadata request can be cancelled. This does not select
 a release automatically or run an installer; native GUI acceptance remains open.
 
+On a matching Windows plan, the optional **Verify & open signed Windows installer**
+button requires a successful observation of the exact selected path and release
+in the same dialog, then separate affirmative consent. Modelito revalidates
+the official file, signature and native launch identity at handoff; BatLLM
+does not invoke a shell or implement installer execution. No automatic handoff
+on macOS or Linux. The original plan remains awaiting user; the OS step and
+exact-version resume are still separate. One handoff attempt per dialog, even
+on ambiguous failure. Cancellation requests retirement but cannot undo a
+native OS step that has already begun. No native installer is executed by the
+offline regression suite. Ordinary pins and defaults are unchanged.
+
 Headless equivalents (with the checkout's `src` on PYTHONPATH):
 
 ```sh
