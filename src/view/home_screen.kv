@@ -347,7 +347,9 @@
             
                 BoxLayout:  # The second column is divided in 4, 2 per player: Commands and Output History                
                     orientation: "vertical"
-                    size_hint_x: 0.10 
+                    id: command_column
+                    size_hint_x: None
+                    width: max(dp(124), root.width * 0.0625)
                     size_hint_y: 1          
                     padding: 0 #, 1, 0, 1   
                     spacing: 0
@@ -376,7 +378,9 @@
                             size_hint_y: None                        
                             text: "[b]Commands[/b]"                           
                             markup: True
-                            halign: "left"                                                        
+                            halign: "center"
+                            valign: "middle"
+                            text_size: max(dp(1), self.width - dp(8)), self.height
                             color: 0, 0, 0, 1    
                             height: dp(48)
                             canvas.before:
@@ -411,7 +415,7 @@
                                 markup: True
                                 valign: 'top'
                                 halign: 'left'
-                                text_size: self.width - dp(40), None
+                                text_size: max(dp(1), self.width - dp(24)), None
                                 size_hint_y: None
                                 height: self.texture_size[1] + dp(40)
                                 padding: dp(0), dp(5)
@@ -436,7 +440,8 @@
                         Button:
                             text: "[color=#000000][b]History[/b][/color]"
                             font_size: "16sp"
-                            size_hint_y: ".026dp"
+                            size_hint_y: None
+                            height: dp(32)
                             on_press: root.go_to_history_screen(1)  
                             background_color: 1, 1, 1, 1
                             background_normal: "" # necessary for colours to work
@@ -471,7 +476,9 @@
                             size_hint_y: None                        
                             text: "[b]Commands[/b]"
                             markup: True
-                            halign: "left"                            
+                            halign: "center"
+                            valign: "middle"
+                            text_size: max(dp(1), self.width - dp(8)), self.height
                             color: 0, 0, 0, 1    
                             height: dp(48)
                             canvas.before:
@@ -505,7 +512,7 @@
                                 markup: True
                                 valign: 'top'
                                 halign: 'left'
-                                text_size: self.width - dp(40), None
+                                text_size: max(dp(1), self.width - dp(24)), None
                                 size_hint_y: None
                                 height: self.texture_size[1] + dp(40)
                                 padding: dp(0), dp(5)
@@ -529,7 +536,8 @@
                         Button:
                             text: "[color=#000000][b]History[/b][/color]"
                             font_size: "16sp"
-                            size_hint_y: ".026dp"
+                            size_hint_y: None
+                            height: dp(32)
                             on_press: root.go_to_history_screen(2)  
                             background_color: 1, 1, 1, 1
                             background_normal: "" # necessary for colours to work
@@ -550,11 +558,12 @@
                     
 
                     BoxLayout:  # Header with two labels
-                        orientation: "horizontal"
+                        id: game_header
+                        orientation: "vertical" if self.width < dp(520) else "horizontal"
                         size_hint: 1, None
-                        height: "48dp"                      
-                        padding: 60, 0, 0, 0
-                        spacing: 0
+                        height: dp(64) if self.width < dp(520) else dp(48)
+                        padding: dp(8), 0
+                        spacing: dp(4)
                         canvas.before:
                             Color:                              
                                 rgba: .7, .73, .7, 1
@@ -566,10 +575,10 @@
                         Label:
                             font_size: "20sp"
                             text: "[b]BatLLM[/b]"
-                            
-                            size_hint_x: None                    
-                            size_hint_y: None
-                            width: 300
+
+                            size_hint_x: 1 if game_header.orientation == "vertical" else None
+                            width: dp(100) if game_header.orientation == "horizontal" else self.width
+                            size_hint_y: 1
                             
                             id: header_label                                 
                             markup: True
@@ -583,11 +592,10 @@
 
                         Label:
                             id: game_title_label
-                            font_size: "18sp"
+                            font_size: "16sp" if game_header.orientation == "vertical" else "18sp"
                             bold: True
-                            
                             size_hint_x: 1
-                            size_hint_y: None
+                            size_hint_y: 1
                                                     
                             markup: True
 
@@ -617,11 +625,12 @@
                                         
 
             BoxLayout:  # Footer
-                orientation: "horizontal"            
+                id: game_footer
+                orientation: "vertical" if root.width < dp(1100) else "horizontal"
                 size_hint_y: None
-                height: "40dp"
-                padding: "0dp"
-                font_size: "16sp"
+                height: dp(72) if root.width < dp(1100) else dp(40)
+                padding: 0
+                spacing: 0
 
                 canvas.before:
                     Color:
@@ -630,40 +639,59 @@
                         pos: self.pos
                         size: self.size
 
-                Label:
-                    text: "https://github.com/krahd/BatLLM"
-                    font_size: "16sp"
-                    halign: "left"
-                    color: 1,1,1,1
-                    size_hint_x: 2
+                BoxLayout:
+                    id: footer_metadata
+                    orientation: "horizontal"
+                    size_hint_x: 1 if game_footer.orientation == "vertical" else .4
+                    size_hint_y: None if game_footer.orientation == "vertical" else 1
+                    height: dp(32) if game_footer.orientation == "vertical" else game_footer.height
 
-                Label:
-                    text: "BatLLM " + app.app_version
-                    font_size: "16sp"
-                    color: 1, 1, 1, 1
-                    halign: "left"
-                    size_hint_x: 4
-                    
+                    Label:
+                        text: "https://github.com/krahd/BatLLM"
+                        font_size: "14sp"
+                        halign: "left"
+                        valign: "middle"
+                        text_size: max(dp(1), self.width - dp(8)), self.height
+                        shorten: True
+                        color: 1, 1, 1, 1
+                        size_hint_x: .7
 
-                Button:
-                    text: "Settings"
-                    font_size: "16sp"
-                    on_press: root.go_to_settings_screen()
+                    Label:
+                        text: "BatLLM " + app.app_version
+                        font_size: "14sp"
+                        color: 1, 1, 1, 1
+                        halign: "left"
+                        valign: "middle"
+                        text_size: max(dp(1), self.width - dp(8)), self.height
+                        shorten: True
+                        size_hint_x: .3
 
-                Button:
-                    text: "New Game"
-                    font_size: "16sp"
-                    on_press: root.start_new_game()
+                BoxLayout:
+                    id: footer_actions
+                    orientation: "horizontal"
+                    size_hint_x: 1 if game_footer.orientation == "vertical" else .6
+                    size_hint_y: 1
 
-                Button:
-                    text: "Game Analyzer"
-                    font_size: "16sp"
-                    on_press: root.go_to_analyzer_load_screen()
+                    Button:
+                        text: "Settings"
+                        font_size: "16sp"
+                        on_press: root.go_to_settings_screen()
 
-                Button:
-                    text: "Save Session"
-                    font_size: "16sp"
-                    on_press: root.save_session()  
+                    Button:
+                        text: "New Game"
+                        font_size: "16sp"
+                        on_press: root.start_new_game()
+
+                    Button:
+                        text: "Game Analyzer"
+                        font_size: "16sp"
+                        on_press: root.go_to_analyzer_load_screen()
+
+                    Button:
+                        text: "Save Session"
+                        font_size: "16sp"
+                        on_press: root.save_session()
+
 
     
     
