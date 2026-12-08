@@ -1,0 +1,23 @@
+# Local Modelito integration
+
+The integration branch uses the published Modelito 1.5.0 wheel in ordinary installations, Homebrew resolution and frozen builds. The wheel digest is recorded in [the packaging lock](../packaging/frozen/requirements-modelito.txt). Main and the previously released BatLLM packages have their own dependency pins.
+
+Desktop, research, the standalone conversation CLI and the configurator use typed inference. Completed answers alone enter game parsing and conversation history. Desktop strips surrounding whitespace and research keeps the exact answer. A desktop timeout can trigger one retry. Research retains its explicit attempt limit and privacy profiles. The console displays provisional answer fragments, checks the terminal response and closes the stream on cancellation. Readable reasoning is opt-in. Session formats remain v2 and v3.
+
+The two management interfaces and CLI use the same endpoint checks. BatLLM freezes the raw configuration and consent target before asynchronous work. Modelito owns protocol validation, inventory, preparation, downloads, local process provenance, installation plans and verified mutations. Only an eligible local origin may start a service or initiate setup. An externally running service can be used without a local CLI. The curated catalogue and endpoint-reported installed inventory are requested separately. Existing legacy backend environment selections must be removed. The default needs no selector.
+
+## Timeouts
+
+The BatLLM download catalogue estimates a model's request time from its family and parameter size. Modelito estimates from input tokens and concurrency. These measurements use 2,048 tokens and one request for the Modelito columns. All values are seconds.
+
+| Model and size | BatLLM catalogue | Modelito release source | Modelito published 1.5.0 wheel |
+| --- | ---: | ---: | ---: |
+| smollm2:latest, 1.7B | 50 | 30 | 15 |
+| llama-2-70b, 70B | 210 | 96 | 15 |
+| qwen3:30b, 30B | 150 | 30 | 15 |
+
+The public wheel omits Modelito’s tracked JSON resource and uses its built-in fallback. BatLLM retains its own catalogue and request-timeout precedence. The frozen test checks both resources independently. Upstream packaging verification compares the installed JSON with the source. A corrected public wheel must be verified before switching the publication pin. [Upstream fix](https://github.com/krahd/modelito/pull/96)
+
+## Acceptance
+
+The ordinary CI matrix uses the pinned public wheel. Additional jobs compare the installed package to release source, exercise a private native Linux runtime, and build the game, analyser and helper on each supported platform. The graphical fixture uses a disposable loopback server. Actual model play, clean-machine installation, upgrades, platform trust and workshop integration are tracked separately. [Project status](../STATUS.md) · [First-run checks](FIRST_RUN_RELEASE_CHECKLIST.md)

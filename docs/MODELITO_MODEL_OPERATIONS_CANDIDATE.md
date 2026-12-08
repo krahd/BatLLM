@@ -1,5 +1,7 @@
 # Explicit Modelito model operations candidate
 
+> Historical implementation notes. For current defaults, supported settings and release gates, see the [local Modelito integration](MODELITO_INTEGRATION.md).
+
 This stage delegates confirmed installed-model mutations to Modelito's verified
 [unload and deletion contracts](https://github.com/krahd/modelito/blob/956e05c68a30c89cd703bed36ec54d74e4010e28/docs/RUNTIME-READINESS.md).
 Select `BATLLM_MODEL_OPERATIONS_BACKEND=modelito` in a development environment

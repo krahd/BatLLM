@@ -62,6 +62,7 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
             "--specpath", str(output / "spec"),
             "--collect-data", "kivymd",
             "--collect-submodules", "modelito",
+            "--collect-data", "modelito",
         ]
         for file in files:
             relative = file.relative_to(root)

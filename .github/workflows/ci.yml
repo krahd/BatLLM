@@ -43,7 +43,8 @@ jobs:
       - name: Install dependencies
         run: |
           "$VENV_PYTHON" -m pip install --upgrade pip
-          "$VENV_PYTHON" -m pip install -r requirements.txt
+          "$VENV_PYTHON" -m pip download --no-deps --require-hashes --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pin"
+          "$VENV_PYTHON" -m pip install -r requirements.txt "$RUNNER_TEMP/pin/"*.whl
           "$VENV_PYTHON" -m pip install pytest "pylint>=4,<5"
       - name: Compile sources
         run: |

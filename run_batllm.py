@@ -16,6 +16,11 @@ from util.compat import require_supported_python  # noqa: E402
 
 require_supported_python("BatLLM")
 
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--packaging-window-test":
+    from util.frozen_gui import check_window
+    raise SystemExit(check_window("game", int(sys.argv[2])))
+
+
 if __name__ == "__main__" and sys.argv[1:] == ["--packaging-self-test"]:
     from util.frozen_selftest import verify_frozen_bundle
     raise SystemExit(verify_frozen_bundle(check_helper=True))

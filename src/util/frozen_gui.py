@@ -1,0 +1,76 @@
+"""Exercise the packaged Kivy windows against a disposable loopback test server."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+
+
+def check_window(application: str, port: int) -> int:
+    """Run one game, save and reopen it, or open the standalone analyser."""
+    import sys
+    if not getattr(sys, "frozen", False) or not 1 <= port <= 65535:
+        return 2
+    with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
+        # Set these before importing Kivy or BatLLM configuration.
+        os.environ.update(BATLLM_HOME=area, KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
+        from kivy.clock import Clock
+        from kivy.core.window import Window
+        from configs.app_config import config
+
+        if application == "analyser":
+            from analyzer_main import GameAnalyzerApp
+            app = GameAnalyzerApp()
+        else:
+            from main import BatLLM
+            for section, key, value in (
+                ("game", "turns_per_round", 1), ("game", "total_rounds", 1),
+                ("llm", "url", "http://127.0.0.1"), ("llm", "port", port),
+                ("llm", "model", "smollm2:latest"), ("llm", "timeout", 8),
+                ("ui", "auto_start_ollama", False), ("ui", "stop_ollama_on_exit", False),
+            ):
+                config.set_temporary(section, key, value)
+            app = BatLLM()
+
+        submitted = False
+        verified = False
+
+        def observe(_dt):
+            nonlocal submitted, verified
+            if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
+                return
+            if application == "analyser":
+                verified = app.root.current == "analyzer_load"
+            else:
+                home = app.root.get_screen("home")
+                board = home.get_game_board()
+                if not submitted:
+                    if board.history_manager.current_game:
+                        for bot in (1, 2):
+                            home.ids[f"prompt_input_{bot}"].text = "Reply with exactly M"
+                            home.submit_prompt_being_edited(bot)
+                        submitted = True
+                    return
+                rounds = board.history_manager.games[0]["rounds"]
+                if not rounds or not rounds[0]["turns"] or not rounds[0]["turns"][0].get("end_time"):
+                    return
+                plays = rounds[0]["turns"][0]["plays"]
+                if len(plays) != 2 or any(play["cmd"] != "M" for play in plays):
+                    raise RuntimeError("Packaged game did not execute both fixture commands.")
+                if not home._save_session_file("window-check.json"):
+                    raise RuntimeError("Packaged game could not save the session.")
+                session = Path(area) / "saved_sessions" / "window-check.json"
+                home.go_to_analyzer_load_screen()
+                load = app.root.get_screen("analyzer_load")
+                load.load_preview(session)
+                load.open_selected_session()
+                review = app.root.get_screen("analyzer_review")
+                verified = app.root.current == "analyzer_review" and review.model.source_path == session
+            app.stop()
+            return False
+
+        Clock.schedule_interval(observe, 0.2)
+        Clock.schedule_once(lambda _dt: app.stop(), 45)
+        app.run()
+        return 0 if verified else 1

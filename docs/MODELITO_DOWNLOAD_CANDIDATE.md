@@ -1,5 +1,7 @@
 # Modelito download candidate
 
+> Historical implementation notes. For current defaults, supported settings and release gates, see the [local Modelito integration](MODELITO_INTEGRATION.md).
+
 This is the paired downloads-first stage of
 [Modelito consolidation](ROADMAP.md#modelito-consolidation), tracked in
 [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Its upstream operation is

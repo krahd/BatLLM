@@ -20,7 +20,7 @@ For normal play you also need:
 
 BatLLM can open the official Ollama download page and can manage the configured local service from **Settings → Ollama Config**.
 
-In development builds with Modelito's resource-guidance API, **Small model options**
+In **Settings → Ollama Config**, **Small model options**
 offers a short list of exact, dated catalogue tags. The standalone configurator
 has the same list under **Small models**. These are download-size estimates,
 not RAM requirements, a quality ranking or verified availability. Local host
@@ -28,8 +28,7 @@ memory is shown separately from the configured serving host; model-store space
 is unknown until its actual path can be established. You can still use the
 ordinary catalogue or enter any model name manually. Selecting a tag does not
 download it or change the gameplay model; the existing download confirmation
-and **Use Selected** action remain separate. Published Modelito 1.4.9 does not
-expose this guidance API.
+and **Use Selected** action remain separate.
 
 > [!CAUTION]
 > The Ollama controls affect the real local installation. Starting or stopping the service, downloading a model, deleting a model, or changing the selected model can affect other Ollama-based tools on the same machine.

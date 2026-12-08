@@ -1,5 +1,7 @@
 # Typed Modelito inference candidate
 
+> Historical implementation notes. For current defaults, supported settings and release gates, see the [local Modelito integration](MODELITO_INTEGRATION.md).
+
 This is a development opt-in for the first paired inference stage of
 [Modelito consolidation](ROADMAP.md#modelito-consolidation), tracked in
 [BatLLM #75](https://github.com/krahd/BatLLM/issues/75) and

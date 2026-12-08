@@ -2,6 +2,9 @@ name: Native paired consumer candidate
 on:
   pull_request:
     paths:
+      - "src/**"
+      - "requirements.txt"
+      - "packaging/frozen/requirements-modelito.txt"
       - '.github/workflows/native-paired-consumer.yml'
       - 'tools/check_native_candidate_consumer.py'
       - 'src/tests/test_native_candidate_consumer.py'
@@ -12,11 +15,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-linux:
-    if: ${{ github.repository == 'krahd/BatLLM' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/native-paired-post85-20261207' }}
+    if: ${{ github.repository == 'krahd/BatLLM' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/modelito-1.5.0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      MODELITO_CANDIDATE_REF: b5daace672e5d30e471ae393f11c52bf2612b86a
+      MODELITO_CANDIDATE_REF: 2cbe013a7783c0f6592f0d0561521fd853203e7f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,15 +33,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Build and verify exact paired candidate
+      - name: Verify published wheel against release source
         run: |
           set -euo pipefail
           test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
-          python -m pip install build
-          python -m build --outdir "$RUNNER_TEMP/pair-dist" _modelito_candidate
+          python -m pip download --require-hashes --no-deps --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pair-dist"
           python -m venv "$RUNNER_TEMP/pair-venv"
-          "$RUNNER_TEMP/pair-venv/bin/python" -m pip install -r requirements.txt pytest psutil
-          "$RUNNER_TEMP/pair-venv/bin/python" -m pip install --no-deps --force-reinstall "$RUNNER_TEMP/pair-dist/"*.whl
+          "$RUNNER_TEMP/pair-venv/bin/python" -m pip install -r requirements.txt "$RUNNER_TEMP/pair-dist/"*.whl
           "$RUNNER_TEMP/pair-venv/bin/python" -I -m pip check
           "$RUNNER_TEMP/pair-venv/bin/python" -I _modelito_candidate/scripts/check_built_package.py
       - name: Verify actual paired consumer inference
