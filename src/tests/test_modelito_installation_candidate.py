@@ -658,6 +658,7 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
         assert calls[2][0][:2] == ("/fixture/asset", "0.40.18")
         calls[2][0][2]("Installer handoff returned awaiting user")
         assert handoff.disabled and button.disabled
+        assert next(w for w in widgets if w.text == "Verify CLI").disabled
         assert fields["Exact stable release (x.y.z)"].disabled
         handoff.click()
         assert len(calls) == 3
@@ -741,7 +742,7 @@ def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monk
     plan = replace(flow.presented[0][1], platform="win32")
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
     flow.request()
-    _, _, _, _, resume, _, check = flow.presented[-1]
+    _, _, _, verify, resume, _, check = flow.presented[-1]
     results, calls = [], []
 
     def open_asset(**kwargs):
@@ -764,6 +765,8 @@ def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monk
     assert len(calls) == 1
     assert ("failed" if fail else "awaiting user") in results[-1]
     assert not check(asset, "0.40.19", results.append)
+    verify()
+    assert not any(name == "verify" for name, _ in flow.calls)
     resume("/fixture/ollama", "0.40.19")
     assert not any(name == "resume" for name, _ in flow.calls)
     resume("/fixture/ollama", version)

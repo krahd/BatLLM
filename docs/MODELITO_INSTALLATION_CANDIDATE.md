@@ -30,7 +30,8 @@ the official file, signature and native launch identity at handoff; BatLLM
 does not invoke a shell or implement installer execution. No automatic handoff
 on macOS or Linux. The original plan remains awaiting user; the OS step and
 exact-version resume are still separate. One handoff attempt per dialog, even
-on ambiguous failure. The selected release is frozen for the subsequent resume;
+on ambiguous failure. The generic CLI check is disabled after handoff, including ambiguous failure.
+The selected release is frozen for the subsequent resume;
 a different release requires a new setup. Cancellation requests retirement but cannot undo a
 native OS step that has already begun. No native installer is executed by the
 offline regression suite. Ordinary pins and defaults are unchanged.

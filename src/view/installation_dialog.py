@@ -125,7 +125,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             def finish_check(message):
                 nonlocal checking
                 checking = False
-                verify_button.disabled = evidence.status != "candidate_found"
+                verify_button.disabled = handoff_started or evidence.status != "candidate_found"
                 distribution_result.text = message
                 refresh()
 
@@ -189,6 +189,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                     refresh()
                     if on_distribution(artifact.text, version.text, finish_check, handoff=True):
                         handoff_started = True
+                        verify_button.disabled = True
                         refresh()
                     else:
                         finish_check("Check or download this exact file and release first. "
@@ -321,7 +322,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def verify():
-            if evidence.status != "candidate_found" or not evidence.executable or not take():
+            if (handoff_selection is not None or evidence.status != "candidate_found"
+                    or not evidence.executable or not take()):
                 return
             executable = evidence.executable
 
