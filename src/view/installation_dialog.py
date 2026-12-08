@@ -129,9 +129,10 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 distribution_result.text = message
                 refresh()
 
-            def mark_observed():
+            def mark_observed(selected):
                 nonlocal observed_selection
-                observed_selection = (artifact.text, version.text)
+                if selected == (artifact.text, version.text):
+                    observed_selection = selected
 
             def check_file(*_):
                 nonlocal checking, observed_selection
@@ -142,8 +143,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 verify_button.disabled = True
                 distribution_result.text = "Checking selected file and official release metadata..."
                 refresh()
-                if not on_distribution(artifact.text, version.text, finish_check,
-                                       on_observed=mark_observed):
+                selected = (artifact.text, version.text)
+                if not on_distribution(*selected, finish_check,
+                                       on_observed=lambda: mark_observed(selected)):
                     finish_check("File check not started; use the current setup plan.")
 
             if can_download:
@@ -163,9 +165,10 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                     verify_button.disabled = True
                     distribution_result.text = "Requesting official release metadata..."
                     refresh()
-                    if not on_distribution(artifact.text, version.text, finish_check,
+                    selected = (artifact.text, version.text)
+                    if not on_distribution(*selected, finish_check,
                                            max_bytes=int(raw) * 1024 * 1024,
-                                           on_observed=mark_observed,
+                                           on_observed=lambda: mark_observed(selected),
                                            on_progress=lambda message: setattr(distribution_result, "text", message)):
                         finish_check("Download not started; use the current setup plan.")
 

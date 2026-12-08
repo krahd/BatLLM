@@ -557,11 +557,16 @@ def test_download_dialog_cancel_before_worker(flow, monkeypatch):
     assert not results
 
 
-def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypatch):
+@pytest.mark.parametrize("windows", [False, True])
+def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypatch, windows):
     if not installation.supports_distribution_download():
         pytest.skip("requires official distribution download candidate")
     flow.request()
     evidence, plan = flow.presented[0][:2]
+    if windows:
+        if not installation.supports_distribution_handoff():
+            pytest.skip("requires guarded installer handoff candidate")
+        plan = replace(plan, platform="win32")
     widgets, calls = [], []
 
     class Widget:
@@ -612,6 +617,10 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     fields = {getattr(w, "hint_text", ""): w for w in widgets}
     button = next(w for w in widgets if w.text == "Download exact release (no install)")
     assert button.disabled
+    handoff = next((w for w in widgets if w.text == "Verify & open signed Windows installer"), None)
+    assert (handoff is not None) is windows
+    if windows:
+        assert handoff.disabled
     fields["Exact stable release (x.y.z)"].enter("0.40.18")
     fields["Official asset: absolute file path"].enter("/fixture/asset")
     ceiling = fields["Maximum download size (whole MiB)"]
@@ -620,6 +629,9 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     assert not calls
     ceiling.enter("2048")
     assert not calls
+    if windows:
+        handoff.click()
+        assert not calls
     button.click()
     assert len(calls) == 1
     assert calls[0][0][:2] == ("/fixture/asset", "0.40.18")
@@ -631,6 +643,24 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     calls[0][1]["on_observed"]()
     calls[0][0][2]("No installation performed")
     assert not button.disabled
+    if windows:
+        assert not handoff.disabled
+        fields["Exact stable release (x.y.z)"].enter("0.40.19")
+        assert handoff.disabled
+        fields["Exact stable release (x.y.z)"].enter("0.40.18")
+        assert handoff.disabled
+        button.click()
+        assert len(calls) == 2
+        calls[1][1]["on_observed"]()
+        calls[1][0][2]("No installation performed")
+        handoff.click()
+        assert len(calls) == 3 and calls[2][1]["handoff"] is True
+        assert calls[2][0][:2] == ("/fixture/asset", "0.40.18")
+        calls[2][0][2]("Installer handoff returned awaiting user")
+        assert handoff.disabled and button.disabled
+        assert fields["Exact stable release (x.y.z)"].disabled
+        handoff.click()
+        assert len(calls) == 3
 
 
 
