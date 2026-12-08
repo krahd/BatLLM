@@ -329,3 +329,36 @@ def test_legacy_startup_discards_observation_after_endpoint_change(monkeypatch):
     endpoint["value"] = "http://localhost:11435"
     callbacks[0](0)
     assert not confirmations and not setups and not legacy
+
+
+def test_queued_legacy_start_and_install_retire_before_side_effect(monkeypatch):
+    app, endpoint, _, _, _, _, _, _ = _startup_setup_fixture(monkeypatch)
+    module = sys.modules["main"]
+    monkeypatch.setenv("BATLLM_LIFECYCLE_BACKEND", "legacy")
+    monkeypatch.setenv("BATLLM_INSTALLATION_BACKEND", "legacy")
+    workers, side_effects = [], []
+    monkeypatch.setattr(app, "_run_in_thread", workers.append)
+    monkeypatch.setattr(module.ollama_service, "start_service",
+                        lambda: side_effects.append("start"))
+    monkeypatch.setattr(module.ollama_service, "install_service",
+                        lambda: side_effects.append("install"))
+    app._start_ollama_in_background()
+    type(app)._install_ollama_in_background(app)
+    assert len(workers) == 2
+    endpoint["value"] = "http://remote.example:11434"
+    for work in workers:
+        work()
+    assert not side_effects
+
+
+def test_candidate_startup_remote_never_offers_local_setup(monkeypatch):
+    app, endpoint, _, _, confirmations, setups, legacy, alerts = _startup_setup_fixture(monkeypatch)
+    endpoint["value"] = "http://remote.example:11434"
+    monkeypatch.setattr(app, "_candidate_lifecycle_current", lambda *args: True)
+    request = SimpleNamespace(target=SimpleNamespace(endpoint=endpoint["value"]))
+    state = SimpleNamespace(
+        inspection=SimpleNamespace(verified_runtime=False, reachable=False, failure=None),
+        ownership=SimpleNamespace(failure=None), installed=False,
+    )
+    app._handle_candidate_startup_state(request, state, 1, object())
+    assert alerts and not confirmations and not setups and not legacy
