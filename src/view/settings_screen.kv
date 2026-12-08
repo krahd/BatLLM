@@ -445,6 +445,19 @@
                 text: "Ollama Config"
                 on_release: root.go_to_ollama_config_screen()
 
+<ProviderFieldLabel@Label>:
+    size_hint_x: 0.4
+    text_size: self.size
+    halign: "left"
+    valign: "middle"
+    font_size: sp(17)
+    color: 0, 0, 0, 1
+
+<ProviderTextInput@TextInput>:
+    multiline: False
+    write_tab: False
+    padding: dp(10), max(dp(3), (self.height - self.line_height) / 2)
+
 <ProviderPanel>:
     orientation: "vertical"
     size_hint_y: None
@@ -454,9 +467,8 @@
     BoxLayout:
         size_hint_y: None
         height: dp(40)
-        Label:
+        ProviderFieldLabel:
             text: "Gameplay provider"
-            color: 0, 0, 0, 1
         Spinner:
             id: provider
             text: "Ollama"
@@ -474,25 +486,21 @@
         BoxLayout:
             size_hint_y: None
             height: dp(38)
-            Label:
+            ProviderFieldLabel:
                 text: "OpenAI model"
-                color: 0, 0, 0, 1
-            TextInput:
+            ProviderTextInput:
                 id: model
-                multiline: False
                 hint_text: "Model ID"
                 on_text: root.invalidate()
 
         BoxLayout:
             size_hint_y: None
             height: dp(38)
-            Label:
-                text: "API key"
-                color: 0, 0, 0, 1
-            TextInput:
+            ProviderFieldLabel:
+                text: "OpenAI API key"
+            ProviderTextInput:
                 id: key
                 password: True
-                multiline: False
                 keyboard_suggestions: False
                 hint_text: "Kept in memory"
                 on_text: root.invalidate()
@@ -503,6 +511,7 @@
             spacing: dp(6)
             Button:
                 text: "Test connection"
+                background_color: 0.68, 0.85, 1, 1
                 disabled: root.busy
                 on_release: root.test_connection()
             Button:
