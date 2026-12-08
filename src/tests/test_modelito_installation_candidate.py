@@ -187,8 +187,7 @@ def test_exact_release_resume_and_distribution_refuse_remote_plan(api, tmp_path)
 def test_same_dialog_resumes_original_plan_after_guide(flow):
     flow.request()
     _, plan, open_instructions, _, resume, _ = flow.presented[0][:6]
-    if resume is None:
-        pytest.skip("requires Modelito exact-release installation candidate")
+    assert resume is not None
     open_instructions()
     open_instructions()
     resume("/fixture/ollama", "0.12.6")
@@ -204,8 +203,7 @@ def test_same_dialog_resumes_original_plan_after_guide(flow):
 def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
     flow.request()
     resume = flow.presented[0][4]
-    if resume is None:
-        pytest.skip("requires Modelito exact-release installation candidate")
+    assert resume is not None
     resume("", "0.12.6")
     resume("/fixture/ollama", "")
     flow.owner.endpoint = "http://127.0.0.1:11435"
@@ -216,8 +214,7 @@ def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
 def test_same_dialog_resume_rejects_superseded_plan(flow):
     flow.request()
     resume = flow.presented[0][4]
-    if resume is None:
-        pytest.skip("requires Modelito exact-release installation candidate")
+    assert resume is not None
     flow.request()
     resume("/fixture/ollama", "0.12.6")
     assert [name for name, _ in flow.calls] == ["inspect", "plan", "inspect", "plan"]
@@ -257,8 +254,7 @@ def test_cancelled_setup_does_not_open_queued_browser_or_resume(flow):
     flow.request(run_worker=workers.append)
     workers.pop(0)()
     _, _, open_instructions, verify, resume, cancel = flow.presented[0][:6]
-    if resume is None:
-        pytest.skip("requires Modelito exact-release installation candidate")
+    assert resume is not None
     open_instructions()
     assert len(workers) == 1
     cancel()
@@ -274,8 +270,7 @@ def test_resume_retires_queued_guide(flow):
     flow.request(run_worker=workers.append)
     workers.pop(0)()
     _, _, open_instructions, _, resume, _ = flow.presented[0][:6]
-    if resume is None:
-        pytest.skip("requires Modelito exact-release installation candidate")
+    assert resume is not None
     open_instructions()
     resume("/fixture/ollama", "0.12.6")
     assert len(workers) == 2
@@ -284,21 +279,16 @@ def test_resume_retires_queued_guide(flow):
     assert [name for name, _ in flow.calls] == ["inspect", "plan", "resume"]
 
 
-def test_earlier_candidate_preserves_original_one_shot_guide(flow, monkeypatch):
-    monkeypatch.setattr(installation, "supports_exact_resume", lambda: False)
-    flow.request()
-    _, _, open_instructions, verify, resume, _ = flow.presented[0][:6]
-    assert resume is None
-    open_instructions()
-    verify()
-    assert [name for name, _ in flow.calls] == ["inspect", "plan", "browser"]
+def test_incomplete_installation_api_fails_before_setup(api, monkeypatch):
+    monkeypatch.delattr(api.RuntimeManager, "resume_installation")
+    with pytest.raises(installation.InstallationCandidateUnavailable, match="incompatible"):
+        installation.inspect_installation(endpoint="http://127.0.0.1:11434")
 
 
 def test_distribution_check_is_explicit_and_retains_plan(flow):
     flow.request()
     _, plan, _, _, resume, _, check = flow.presented[0]
-    if check is None:
-        pytest.skip("requires exact-release distribution candidate")
+    assert check is not None
     results = []
     assert [name for name, _ in flow.calls] == ["inspect", "plan"]
     assert check("/fixture/distribution", "0.12.6", results.append)
@@ -320,8 +310,7 @@ def test_distribution_cancel_before_worker_does_not_access_file(flow):
     flow.request(run_worker=workers.append)
     workers.pop(0)()
     _, _, _, verify, resume, cancel, check = flow.presented[0]
-    if check is None:
-        pytest.skip("requires exact-release distribution candidate")
+    assert check is not None
     results = []
     assert check("/fixture/distribution", "0.12.6", results.append)
     assert not check("/fixture/other", "0.12.6", results.append)
@@ -339,8 +328,7 @@ def test_distribution_superseded_worker_cannot_publish(flow):
     flow.request(run_worker=workers.append)
     workers.pop(0)()
     check = flow.presented[0][6]
-    if check is None:
-        pytest.skip("requires exact-release distribution candidate")
+    assert check is not None
     results = []
     assert check("/fixture/distribution", "0.12.6", results.append)
     flow.request()
@@ -350,7 +338,7 @@ def test_distribution_superseded_worker_cannot_publish(flow):
 
 
 def test_distribution_bridge_consent_and_digest(api, monkeypatch):
-    assert installation.supports_distribution_verification()
+
     endpoint = "http://127.0.0.1:11434"
     plan = installation.plan_installation(endpoint=endpoint)
     calls = []
@@ -374,7 +362,7 @@ def test_distribution_bridge_consent_and_digest(api, monkeypatch):
 
 
 def test_distribution_bridge_maps_real_provider_failure(api, monkeypatch):
-    assert installation.supports_distribution_verification()
+
     endpoint = "http://127.0.0.1:11434"
     plan = installation.plan_installation(endpoint=endpoint)
     def fail(*args, **kwargs):
@@ -389,8 +377,7 @@ def test_distribution_bridge_maps_real_provider_failure(api, monkeypatch):
 def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypatch):
     flow.request()
     _, _, _, _, _, cancel, check = flow.presented[0]
-    if check is None:
-        pytest.skip("requires exact-release distribution candidate")
+    assert check is not None
     results = []
     def cancelled_check(**kwargs):
         cancel()
@@ -404,8 +391,7 @@ def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypa
 def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, monkeypatch):
     flow.request()
     _, _, _, _, _, _, check = flow.presented[0]
-    if check is None:
-        pytest.skip("requires exact-release distribution candidate")
+    assert check is not None
     results = []
     def failure(**kwargs):
         raise RuntimeError("distribution_digest")
@@ -422,8 +408,6 @@ def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, mon
 @pytest.mark.parametrize("explicit_timeout", [False, True])
 def test_cli_verification_budget_reaches_real_upstream(api, monkeypatch, exact_resume, explicit_timeout):
     """Both consumer bridges delegate exactly once with the bounded native budget."""
-    if exact_resume and not installation.supports_exact_resume():
-        pytest.skip("requires Modelito exact-release installation candidate")
     endpoint = "http://127.0.0.1:11434"
     executable = "/fixture/ollama"
     version = "0.40.18"
@@ -451,7 +435,7 @@ def test_cli_verification_budget_reaches_real_upstream(api, monkeypatch, exact_r
 
 
 def test_download_bridge_explicit_budget_and_exact_plan(api, monkeypatch):
-    assert installation.supports_distribution_download()
+
     endpoint = "http://127.0.0.1:11434"
     plan = installation.plan_installation(endpoint=endpoint)
     calls = []
@@ -478,7 +462,7 @@ def test_download_bridge_explicit_budget_and_exact_plan(api, monkeypatch):
 
 
 def test_download_dialog_progress_and_explicit_resume(flow, monkeypatch):
-    assert installation.supports_distribution_download()
+
     flow.request()
     _, plan, _, _, resume, _, check = flow.presented[0]
     results, progress = [], []
@@ -507,7 +491,7 @@ def test_download_dialog_progress_and_explicit_resume(flow, monkeypatch):
 
 
 def test_download_supersession_cancels_running_token(flow, monkeypatch):
-    assert installation.supports_distribution_download()
+
     flow.request()
     check = flow.presented[0][6]
     results, progress = [], []
@@ -525,7 +509,7 @@ def test_download_supersession_cancels_running_token(flow, monkeypatch):
 
 
 def test_download_dialog_cancel_before_worker(flow, monkeypatch):
-    assert installation.supports_distribution_download()
+
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
@@ -544,11 +528,11 @@ def test_download_dialog_cancel_before_worker(flow, monkeypatch):
 
 @pytest.mark.parametrize("windows", [False, True])
 def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypatch, windows):
-    assert installation.supports_distribution_download()
+
     flow.request()
     evidence, plan = flow.presented[0][:2]
     if windows:
-        assert installation.supports_distribution_handoff()
+
         plan = replace(plan, platform="win32")
     widgets, calls = [], []
 
@@ -651,9 +635,7 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
 @pytest.mark.parametrize("download", [False, True])
 @pytest.mark.parametrize("change", ["endpoint", "backend", "retire"])
 def test_stalled_distribution_context_retirement(flow, monkeypatch, download, change):
-    assert installation.supports_distribution_verification()
-    if download and not installation.supports_distribution_download():
-        pytest.skip("requires official distribution download candidate")
+
     flow.request()
     check = flow.presented[0][6]
     results = []
@@ -687,7 +669,7 @@ def test_stalled_distribution_context_retirement(flow, monkeypatch, download, ch
 
 
 def test_handoff_bridge_consent_and_original_plan(api, monkeypatch):
-    assert installation.supports_distribution_handoff()
+
     endpoint = "http://127.0.0.1:11434"
     plan = replace(installation.plan_installation(endpoint=endpoint), platform="win32")
     token = installation.distribution_cancellation()
@@ -717,7 +699,7 @@ def test_handoff_bridge_consent_and_original_plan(api, monkeypatch):
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monkeypatch, fail):
-    assert installation.supports_distribution_handoff()
+
     flow.request()
     plan = replace(flow.presented[0][1], platform="win32")
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
@@ -754,7 +736,7 @@ def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monk
 
 
 def test_handoff_retired_before_worker_does_not_launch(flow, monkeypatch):
-    assert installation.supports_distribution_handoff()
+
     flow.request()
     plan = replace(flow.presented[0][1], platform="win32")
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
