@@ -17,6 +17,8 @@ BatLLM is a Python/Kivy game, a research artefact, and an educational project. C
 
 For larger features or architecture changes, open an issue before implementation.
 
+In the canonical `krahd/BatLLM` repository, `krahd` is the sole maintainer. They may merge their own pull requests once the branch is up to date with `main` and the required status checks pass. Review by another contributor is optional.
+
 ## Development setup
 
 ### Python
