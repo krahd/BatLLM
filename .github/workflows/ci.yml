@@ -97,6 +97,9 @@ jobs:
       - name: Acquire the exact published candidate wheel
         run: |
           test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
+          # The release wheel contains Git blob bytes, not Windows CRLF checkout conversions.
+          # Re-materialise the tracked release checkout with LF before the strict byte verifier.
+          git -C _modelito_candidate -c core.autocrlf=false -c core.eol=lf checkout-index --force --all
           # Hash from the actual trusted publishing attestation:
           # https://github.com/krahd/modelito/actions/runs/47977936076/job/147179895668
           printf 'modelito==1.5.0 --hash=sha256:%s\n' "$MODELITO_CANDIDATE_WHEEL_SHA256" > _modelito_candidate/consumer-wheel.txt
