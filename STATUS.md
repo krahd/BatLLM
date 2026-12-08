@@ -1,10 +1,10 @@
 # BatLLM status
 
-Last updated: 2026-12-07 19:44
+Last updated: 2026-12-07 22:35
 
 ## Project and release phase
 
-BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. Runtime and Homebrew requirements pin published Modelito 1.4.9; the non-live suite passes against it. Native UI and download-deadline findings keep stable 1.0 gates unsigned.
+BatLLM is a Python/Kivy research, education and two-player battle game. Human prompts mediate model commands inside a deterministic game world. Version `0.3.6` remains in `0.x` hardening. Runtime and Homebrew requirements pin published Modelito 1.4.9; the non-live suite passes against it. Upstream Modelito 1.5.0 is published; consumer adoption is a separate gate. Native UI and download-deadline findings keep stable 1.0 gates unsigned.
 
 ## Active consolidation plan
 
@@ -29,7 +29,7 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
-The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. No installer execution or public activation. Setup retirement cancels active distribution operations directly on owner invalidation and through a bounded UI-clock context check independent of transfer progress. Six stalled-operation regressions cover both file verification and acquisition; refreshed exact-head CI and native GUI acceptance remain pending.
+The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. Acquisition alone never executes an installer or activates the public path. Setup retirement cancels active distribution operations directly on owner invalidation and through a bounded UI-clock context check independent of transfer progress. Six stalled-operation regressions cover both file verification and acquisition; #112 is merged. The next opt-in candidate adds an explicitly approved Windows-only installer handoff after observing the exact selected asset and release in the same plan. Modelito owns revalidation, signature and native launch identity; a returned plan remains awaiting user, the selected release is frozen through resume, generic CLI verification cannot consume the handed-off plan, and no automatic retry is permitted. macOS/Linux remain manual. Exact-head CI and native GUI acceptance remain pending.
 
 The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
 
@@ -240,4 +240,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-07 19:44
+Last updated: 2026-12-07 22:35

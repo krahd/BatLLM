@@ -132,6 +132,37 @@ def download_distribution(*, endpoint, plan, destination, release_version, max_b
     return digest
 
 
+def supports_distribution_handoff():
+    """Expose only the upstream guarded installer operation, not a shell fallback."""
+    if not supports_distribution_verification():
+        return False
+    api = importlib.import_module("modelito.runtime")
+    return callable(getattr(api.RuntimeManager, "handoff_installation_distribution", None))
+
+
+def handoff_distribution(*, endpoint, plan, artifact, release_version, confirmed,
+                         cancellation=None, backend=None, runtime_factory=None):
+    """Request one guarded native handoff; success remains awaiting user."""
+    if confirmed is not True:
+        raise ValueError("Confirm opening the exact official OS installer explicitly.")
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    handoff = getattr(runtime, "handoff_installation_distribution", None)
+    if not supports_distribution_handoff() or not callable(handoff):
+        raise InstallationCandidateUnavailable("The selected installer handoff API is unavailable.")
+    _checked(plan, api.RuntimeInstallPlan, runtime)
+    if plan.status != "awaiting_user" or not plan.platform.startswith("win"):
+        raise ValueError("Use the matching current Windows installation plan.")
+    try:
+        result = _checked(handoff(plan, artifact=artifact, release_version=release_version,
+                                  confirmed=True, cancellation=cancellation),
+                          api.RuntimeInstallPlan, runtime)
+    except api.RuntimeOperationError as exc:
+        raise RuntimeError(f"Installer handoff failed ({exc.code}).") from None
+    if result != plan:
+        raise RuntimeError("Modelito returned incompatible installer handoff evidence.")
+    return result
+
+
 def distribution_cancellation():
     if not supports_distribution_verification():
         raise InstallationCandidateUnavailable("The selected distribution verification API is unavailable.")
