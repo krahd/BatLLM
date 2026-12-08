@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import tempfile
+import traceback
 
 
 def check_window(application: str, port: int) -> int:
@@ -12,6 +13,20 @@ def check_window(application: str, port: int) -> int:
     import sys
     if not getattr(sys, "frozen", False) or not 1 <= port <= 65535:
         return 2
+    try:
+        return _exercise(application, port)
+    except BaseException:
+        # Windowed executables can have no console or stderr. The driver creates
+        # an unused path inside its own disposable directory for diagnostics.
+        diagnostic = os.environ.get("BATLLM_WINDOW_TEST_DIAGNOSTIC")
+        if diagnostic:
+            with open(diagnostic, "x", encoding="utf-8") as handle:
+                handle.write(traceback.format_exc())
+            return 1
+        raise
+
+
+def _exercise(application: str, port: int) -> int:
     with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
         # Set these before importing Kivy or BatLLM configuration.
         os.environ.update(BATLLM_HOME=area, KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
@@ -21,7 +36,7 @@ def check_window(application: str, port: int) -> int:
 
         if application == "analyser":
             from analyzer_main import GameAnalyzerApp
-            app = GameAnalyzerApp()
+            app = GameAnalyzerApp(initial_session=os.environ.get("BATLLM_WINDOW_TEST_SESSION"))
         else:
             from main import BatLLM
             for section, key, value in (
@@ -41,7 +56,10 @@ def check_window(application: str, port: int) -> int:
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
                 return
             if application == "analyser":
-                verified = app.root.current == "analyzer_load"
+                path = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
+                review = app.root.get_screen("analyzer_review")
+                verified = (app.root.current == "analyzer_review" and review.model.source_path == Path(path)
+                            if path else app.root.current == "analyzer_load")
             else:
                 home = app.root.get_screen("home")
                 board = home.get_game_board()
@@ -67,6 +85,10 @@ def check_window(application: str, port: int) -> int:
                 load.open_selected_session()
                 review = app.root.get_screen("analyzer_review")
                 verified = app.root.current == "analyzer_review" and review.model.source_path == session
+                exchange = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
+                if verified and exchange:
+                    with open(exchange, "xb") as output:
+                        output.write(session.read_bytes())
             app.stop()
             return False
 

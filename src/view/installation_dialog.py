@@ -242,8 +242,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
     retire_setup(owner)
     generation = owner._installation_generation
     try:
-        if installation.installation_backend() != "modelito":
-            raise ValueError("Modelito installation was not explicitly selected.")
+        installation.installation_backend()
         endpoint = get_endpoint()
     except (ValueError, TypeError, RuntimeError) as exc:
         set_status(f"Unable to inspect installation: {exc}")

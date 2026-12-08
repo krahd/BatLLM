@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import os
 import shutil
 import signal
@@ -258,6 +259,7 @@ def run_release_installer_smoke(
     *,
     timeout_seconds: float,
     artifact_key: str | None = None,
+    check_profile: Callable[[Path, Path], None] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     version = read_version(root)
@@ -337,6 +339,8 @@ def run_release_installer_smoke(
                     errors.extend(value.strip() for value in (out, err) if value.strip())
             if not errors:
                 errors.extend(_verify_installed_dependencies(stage_root, expected_python, timeout_seconds))
+            if not errors and check_profile is not None:
+                check_profile(stage_root, expected_python)
 
     finally:
         if not retain_stage:

@@ -1,8 +1,10 @@
 """Drive the frozen windows on a native display using only a local HTTP fixture."""
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 
 from ollama_mock_server import MockHandler
@@ -15,13 +17,20 @@ def executable(directory, name):
 
 
 def main(directory):
-    with ThreadingHTTPServer(("127.0.0.1", 0), MockHandler) as server:
+    with tempfile.TemporaryDirectory() as area, ThreadingHTTPServer(("127.0.0.1", 0), MockHandler) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             for name in ("BatLLM", "BatLLM-Analyzer"):
-                subprocess.run([str(executable(directory, name)), "--packaging-window-test",
-                                str(server.server_port)], check=True, timeout=90)
+                diagnostic = Path(area) / name
+                env = {**os.environ, "BATLLM_WINDOW_TEST_DIAGNOSTIC": str(diagnostic),
+                       "BATLLM_WINDOW_TEST_SESSION": str(Path(area) / "saved-session.json")}
+                env.pop("KIVY_NO_CONSOLELOG", None)
+                result = subprocess.run([str(executable(directory, name)), "--packaging-window-test",
+                                         str(server.server_port)], env=env, timeout=90)
+                if diagnostic.is_file():
+                    raise RuntimeError(diagnostic.read_text(encoding="utf-8"))
+                result.check_returncode()
             helper = subprocess.run([str(executable(directory, "BatLLM-Helper")), "--help"],
                                     capture_output=True, text=True, check=True, timeout=45)
             if "inspect-installation" not in helper.stdout:

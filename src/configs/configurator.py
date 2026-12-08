@@ -641,10 +641,9 @@ class RemoteModelsPanel(BoxLayout):
         try:
             name = ollama_service.validate_model_name(raw)
             backend = ollama_service.download_backend()
-            prepared = None
             prepare = getattr(self, 'prepare_download_fn', None)
-            if prepare is None:
-                raise ValueError('Candidate downloads require an explicitly bound endpoint.')
+            if not callable(prepare):
+                raise ValueError('Downloads require an explicitly bound endpoint.')
             prepared = prepare()
         except ValueError as exc:
             return info_popup('Pull', str(exc))
@@ -779,8 +778,7 @@ class ConsolePanel(BoxLayout):
         self.model_spinner.values = names
         self.model_spinner.text = names[0] if names else '(models)'
     def stop(self):
-        # Cancel only this console's output. The worker closes its iterator on exit;
-        # a pending transport read remains bounded by the request deadline.
+        # Retire queued output before closing the client-side transport.
         self._stop_flag = True
         cancelled = getattr(self, "_cancel_generation", None)
         if cancelled is not None:

@@ -1,11 +1,11 @@
-"""Application mapping for explicitly selected Modelito installation evidence."""
+"""User-approved installation plans, distribution checks and handoff."""
 from __future__ import annotations
 
 import importlib
-from llm.endpoint import runtime_backend
 import re
 import sys
 
+from llm.endpoint import runtime_backend
 from llm.downloads import candidate_download_endpoint
 
 

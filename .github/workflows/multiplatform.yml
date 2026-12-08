@@ -55,6 +55,14 @@ jobs:
       - name: Build release bundles
         run: python create_release_bundles.py --version 0.0.0-ci
 
+      - name: Install previous and candidate platform bundles and verify the saved profile
+        if: github.event_name == 'pull_request' && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0'
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          git worktree add --detach "$RUNNER_TEMP/previous-batllm" ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          python tools/check_bundle_upgrade.py "$RUNNER_TEMP/previous-batllm"
+
   homebrew:
     name: "Homebrew dry-run"
     # The generator embeds host-resolved wheels and rejects any that the

@@ -22,15 +22,8 @@ def isolated_selection(monkeypatch):
 
 
 @pytest.fixture
-def candidate(monkeypatch):
-    try:
-        api = import_module("modelito.runtime")
-    except ImportError:
-        pytest.skip("Requires the explicitly installed Modelito readiness candidate")
-    if not all(hasattr(api.RuntimeManager, name) for name in ("inspect", "prepare")):
-        pytest.skip("Requires the explicitly installed Modelito readiness candidate")
-    monkeypatch.setenv("BATLLM_READINESS_BACKEND", "modelito")
-    assert not hasattr(service, "_management_client")
+def candidate():
+    api = import_module("modelito.runtime")
     return api
 
 

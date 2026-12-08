@@ -19,14 +19,8 @@ def isolate_selector(monkeypatch):
 
 
 @pytest.fixture
-def api(monkeypatch):
-    try:
-        api = import_module("modelito.runtime")
-    except ImportError:
-        pytest.skip("Requires the explicit Modelito model operations candidate")
-    if not hasattr(api, "DeletedModel"):
-        pytest.skip("Requires the explicit Modelito model operations candidate")
-    monkeypatch.setenv("BATLLM_MODEL_OPERATIONS_BACKEND", "modelito")
+def api():
+    api = import_module("modelito.runtime")
     return api
 
 

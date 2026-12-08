@@ -1,8 +1,8 @@
 # BatLLM project status
 
-Last updated: 2026-12-08 13:17
+Last updated: 2026-12-08 13:28
 
-BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. This integration branch adopts published Modelito 1.5.0. The current public BatLLM release predates this migration.
+BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. This integration branch adopts published Modelito 1.5.1. The current public BatLLM release predates this migration.
 
 ## Application and state
 
@@ -23,13 +23,13 @@ python run_tests.py non-live
 python tools/check_docs.py
 ```
 
-Tests isolate application state and use loopback fixtures. The full runner can start an actual local service and requires maintainer intent. The public-wheel pin-only change passed 879 tests with seven skips, plus four core tests. On macOS a real Ollama model completed both bot plays, the game saved a v2 session and the built-in analyser reopened it in the native Kivy window. This exercised application callbacks in an existing installation.
+Tests isolate application state and use loopback fixtures. The full runner can start an actual local service and requires maintainer intent. The public-wheel pin-only change passed 879 tests with seven skips, plus four core tests. On macOS a real Ollama model completed both bot plays, the game saved a v2 session and the built-in analyser reopened it in the native Kivy window. This exercised application callbacks in an existing installation. The 1.5.0 integration passed 811 non-live tests plus four core checks and a separate macOS source-bundle upgrade preserved preferences, a saved session and a previous service receipt.
 
 ## Open verification and release work
 
-- Published Modelito 1.5.0 omits its timeout data. The package verifier and wheel-from-sdist build are repaired upstream. The frozen resource gate requires an actual embedded catalogue. [Modelito packaging fix](https://github.com/krahd/modelito/pull/96)
+- Modelito 1.5.1 ships the timeout data omitted from 1.5.0. The frozen check requires both catalogues. Native GUI checks exposed a dynamically imported KivyMD module missing from the frozen build. [Modelito packaging fix](https://github.com/krahd/modelito/pull/96)
 - Verify same-wheel first installation and upgrade, preserving existing preferences and sessions, on all supported systems. Signing, distribution trust, Homebrew installation and accessibility still need native acceptance. The A3 small-window interaction and central runtime acceptance issues retain their existing owners. The default download path now uses the deadline-bound implementation covered by stalled-transfer tests.
 - Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
 - Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live hosted-provider acceptance requires separate consent. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-Last updated: 2026-12-08 13:17
+Last updated: 2026-12-08 13:28

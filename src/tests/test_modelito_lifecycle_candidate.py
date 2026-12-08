@@ -26,15 +26,8 @@ def isolated_selection(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def candidate(monkeypatch):
-    try:
-        api = import_module("modelito.runtime")
-    except ImportError:
-        pytest.skip("Requires the explicitly installed Modelito lifecycle candidate")
-    if not all(hasattr(api.RuntimeManager, name) for name in ("inspect_lifecycle", "inspect_ownership", "start", "stop")):
-        pytest.skip("Requires the explicitly installed Modelito lifecycle candidate")
-    monkeypatch.setenv("BATLLM_LIFECYCLE_BACKEND", "modelito")
-    assert not hasattr(service, "_record_owned_server")
+def candidate():
+    api = import_module("modelito.runtime")
     return api
 
 
@@ -278,7 +271,7 @@ def test_unknown_stop_does_not_claim_an_unobserved_running_state(fake_runtime, t
 
 
 def test_headless_start_uses_explicit_candidate_and_persists_only_success(fake_runtime, monkeypatch, tmp_path):
-    monkeypatch.delenv("BATLLM_LIFECYCLE_BACKEND")
+    monkeypatch.delenv("BATLLM_LIFECYCLE_BACKEND", raising=False)
     path = tmp_path / "custom.yaml"
     settings = _llm(last_served_model="")
     path.write_text(yaml.safe_dump({"llm": settings}))

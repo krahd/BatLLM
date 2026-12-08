@@ -1,14 +1,9 @@
-"""Application mapping for the explicitly selected Modelito lifecycle candidate.
-
-Modelito owns process, receipt and transport mechanisms. BatLLM retains the
-configured target, model warm-up policy, consent and preference writes.
-"""
+"""Modelito process provenance and BatLLM startup, warm-up and shutdown policy."""
 
 from __future__ import annotations
 
 import importlib
 import math
-from llm.endpoint import runtime_backend
 import threading
 import time
 from collections.abc import Mapping
@@ -17,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from llm import readiness
+from llm.endpoint import runtime_backend
 from llm.downloads import candidate_download_endpoint
 
 
@@ -54,7 +50,7 @@ class LifecycleStartRequest:
 
 @dataclass(frozen=True)
 class LifecycleInspection:
-    """Separate protocol, provenance and legacy installation observations."""
+    """Separate protocol, provenance and local CLI observations."""
 
     inspection: Any
     ownership: Any
@@ -143,7 +139,7 @@ def _configuration(llm, config_path):
 
 
 def lifecycle_target(config_path=None, *, llm=None, url=None, port=None, backend=None):
-    """Validate raw preferences before lossy legacy endpoint normalisation."""
+    """Validate the original preferences and capture the endpoint and state directory."""
     lifecycle_backend(backend)
     settings, path = _configuration(llm, config_path)
     raw_url = settings.get("url", "http://localhost") if url is None else url

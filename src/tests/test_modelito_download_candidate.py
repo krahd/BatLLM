@@ -23,12 +23,8 @@ def explicit_backend(monkeypatch):
 
 
 @pytest.fixture
-def candidate(monkeypatch):
-    try:
-        api = import_module("modelito.runtime")
-    except ImportError:
-        pytest.skip("Requires the explicitly installed Modelito runtime candidate")
-    monkeypatch.setenv("BATLLM_DOWNLOAD_BACKEND", "modelito")
+def candidate():
+    api = import_module("modelito.runtime")
     return api
 
 

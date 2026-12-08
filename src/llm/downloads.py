@@ -1,17 +1,12 @@
-"""Application mapping for the explicitly selected Modelito download candidate.
-
-The published dependency baseline remains on the named legacy service path.
-This module owns selection and presentation only, never HTTP, SDK or process
-operations. The temporary selector must be removed with the verified migration.
-"""
+"""Bound application downloads, cancellation and progress presentation."""
 
 from __future__ import annotations
 
 import importlib
-from llm.endpoint import runtime_backend
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
+from llm.endpoint import runtime_backend
 from llm.endpoint import runtime_endpoint as candidate_download_endpoint
 
 
@@ -81,7 +76,7 @@ def _candidate_api():
 
 
 def new_download_cancellation(backend: str | None = None):
-    """Return the upstream token only for an explicitly selected candidate."""
+    """Create the cancellation token for the captured download."""
     download_backend(backend)
     return _candidate_api().CancellationToken()
 

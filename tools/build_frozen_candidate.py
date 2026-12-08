@@ -61,6 +61,9 @@ def build_commands(root: Path, output: Path, python: str, *, platform: str) -> t
             "--workpath", str(output / "work" / name),
             "--specpath", str(output / "spec"),
             "--collect-data", "kivymd",
+            # KV directives are evaluated at runtime and invisible to Python import analysis.
+            "--hidden-import", "kivymd.icon_definitions",
+            "--hidden-import", "view.analyzer_theme",
             "--collect-submodules", "modelito",
             "--collect-data", "modelito",
         ]

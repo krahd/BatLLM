@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      MODELITO_CANDIDATE_REF: 2cbe013a7783c0f6592f0d0561521fd853203e7f
+      MODELITO_CANDIDATE_REF: ecc2f07f9041e6b12cb23b165bfa7ff46e55101d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -49,3 +49,11 @@ jobs:
           "$RUNNER_TEMP/pair-venv/bin/python" -I tools/check_native_candidate_consumer.py \
             --modelito-source _modelito_candidate \
             --archive "$RUNNER_TEMP/ollama-linux-amd64.tar.zst"
+
+      - name: Report official release-metadata HTTP status after a failure
+        if: failure()
+        run: |
+          curl --silent --show-error --max-time 12 --output /dev/null \
+            --write-out 'Official metadata HTTP %{http_code}\n' \
+            -H 'Accept: application/vnd.github+json' -H 'Accept-Encoding: identity' \
+            https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.18

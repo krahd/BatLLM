@@ -19,8 +19,7 @@ def request_mutation(owner, *, operation, model, get_endpoint, set_status,
     generation = getattr(owner, "_model_mutation_generation", 0) + 1
     owner._model_mutation_generation = generation
     try:
-        if model_operations.model_operations_backend() != "modelito":
-            raise ValueError("Modelito model operations were not explicitly selected.")
+        model_operations.model_operations_backend()
         endpoint = get_endpoint()
     except (ValueError, TypeError, RuntimeError) as exc:
         set_status(f"Unable to inspect model: {exc}")

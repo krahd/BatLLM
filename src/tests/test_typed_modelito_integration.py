@@ -1,9 +1,4 @@
-"""Candidate typed-inference checks through real local Modelito HTTP calls.
-
-The published dependency remains supported; candidate checks skip only if its
-explicit ChatOptions entry point is unavailable. They must all run with the
-Modelito candidate installed before selecting typed inference in production.
-"""
+"""Typed Modelito inference through real BatLLM entry points and loopback HTTP."""
 from copy import deepcopy
 import json
 
@@ -29,8 +24,6 @@ from tests.test_trace_contract import initial_state, rules
 
 @pytest.fixture
 def typed_candidate():
-    if not hasattr(modelito, "ChatOptions"):
-        pytest.skip("Typed inference requires the explicit Modelito candidate")
     assert modelito.OllamaProvider.supports_typed_chat is True
 
 

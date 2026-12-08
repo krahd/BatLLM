@@ -1,16 +1,12 @@
-"""Application selection and mapping for candidate runtime readiness operations.
-
-This opt-in is independent of downloads, inference and service lifecycle. It
-adds no transport, process, retry or preference-writing implementation.
-"""
+"""Read-only endpoint evidence and explicit one-model preparation."""
 
 from __future__ import annotations
 
 import importlib
-from llm.endpoint import runtime_backend
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from llm.endpoint import runtime_backend
 from llm.downloads import candidate_download_endpoint
 
 
