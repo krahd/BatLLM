@@ -1,7 +1,7 @@
-"""Explicit native Linux paired-consumer acceptance on a disposable hosted runner.
+"""Explicit native paired-consumer acceptance on a disposable hosted runner.
 
 The desktop connector/parser and research gameplay run against actual Ollama.
-This is not native GUI, interactive installer, upgrade or release acceptance.
+The native windows save and reopen a gameplay session in a disposable profile.
 """
 from __future__ import annotations
 
@@ -63,16 +63,25 @@ def fresh_archive_destination(path, temp):
 
 
 def run(args, report):
-    require(sys.platform == "linux" and platform.machine() == "x86_64"
-            and os.environ.get("GITHUB_ACTIONS") == "true"
+    windows = sys.platform == "win32" and platform.machine().lower() == "amd64"
+    linux = sys.platform == "linux" and platform.machine() == "x86_64"
+    require((windows or linux) and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "krahd/BatLLM"
             and os.environ.get("BATLLM_NATIVE_PAIR") == "github-hosted",
-            "explicit_standard_hosted_linux_only")
+            "explicit_standard_hosted_only")
+    graphics = {key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY") if key in os.environ}
+    windows_system = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC")
+                      if windows and key in os.environ}
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     root = temp / "batllm-native-pair"
     require(not root.exists(), "root_already_exists")
     source = args.modelito_source.resolve(strict=True)
-    artifact = fresh_archive_destination(args.archive, temp)
+    if windows:
+        artifact = args.archive
+        require(artifact.parent == temp and artifact.name == "ollama-windows-amd64.zip"
+                and artifact.resolve(strict=True) == artifact, "unexpected_archive_destination")
+    else:
+        artifact = fresh_archive_destination(args.archive, temp)
     root.mkdir(mode=0o700)
     for name in ("home", "tmp", "models", "install", "app"):
         (root / name).mkdir(mode=0o700)
@@ -87,6 +96,12 @@ def run(args, report):
         "KIVY_WINDOW": "mock", "KIVY_NO_ARGS": "1",
         "KIVY_NO_CONSOLELOG": "1", "KIVY_NO_FILELOG": "1",
     })
+    if windows:
+        require("SystemRoot" in windows_system, "missing_windows_root")
+        os.environ.update(windows_system)
+        os.environ.update(PATH=str(root / "install") + os.pathsep + str(Path(windows_system["SystemRoot"]) / "System32"),
+                          USERPROFILE=str(root / "home"), APPDATA=str(root / "home"),
+                          LOCALAPPDATA=str(root / "home"), TMP=str(root / "tmp"), TEMP=str(root / "tmp"))
     # The workflow verifies the exact upstream checkout and installed wheel.
     upstream = runpy.run_path(str(source / "scripts" / "check_hosted_native_ollama.py"))
     from modelito.runtime import RuntimeManager, DownloadProgress, RuntimeOperationError
@@ -96,38 +111,41 @@ def run(args, report):
     preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
                                application_id="hosted-native-paired-consumer")
     plan = preflight.plan_installation()
-    # Exercise the installed wheel's consent-bound public acquisition, not curl.
-    # The exact release, unused destination and byte ceiling are fixed for this
-    # disposable standard hosted runner. No system installation is performed.
-    try:
-        acquired = preflight.download_installation_distribution(
-            plan, destination=artifact, release_version=upstream["RELEASE"],
-            max_bytes=1_648_243_083, confirmed=True, timeout=420,
-        )
-    except RuntimeOperationError as exc:
-        raise AcceptanceFailure(
-            "official_acquisition:" + distribution_failure_code(exc)
-        ) from None
-    require(acquired == upstream["ASSET_SHA256"]
-            and artifact.stat().st_size == 1_648_243_083,
-            "archive_acquisition_mismatch")
-    report["public_distribution_acquisition"] = True
-    try:
-        digest = preflight.validate_installation_distribution(
-            plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
-        )
-    except RuntimeOperationError as exc:
-        raise AcceptanceFailure(
-            "official_validation:" + distribution_failure_code(exc)
-        ) from None
-    require(digest == upstream["ASSET_SHA256"], "archive_digest_mismatch")
-    report["official_asset_sha256"] = digest
-    install = root / "install"
-    subprocess.run(["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
-                    "-xf", str(artifact), "-C", str(install)], check=True, timeout=180)
-    cli = (install / "bin" / "ollama").resolve(strict=True)
-    require(cli.is_relative_to(install), "installed_cli_outside_staging")
-    upstream["verify_native_cli"](preflight, plan, cli, False, report)
+    if windows:
+        cli = upstream["install_windows_zip"](artifact, root / "install", report)
+    else:
+        # Exercise the installed wheel's consent-bound public acquisition, not curl.
+        # The exact release, unused destination and byte ceiling are fixed for this
+        # disposable standard hosted runner. No system installation is performed.
+        try:
+            acquired = preflight.download_installation_distribution(
+                plan, destination=artifact, release_version=upstream["RELEASE"],
+                max_bytes=1_648_243_083, confirmed=True, timeout=420,
+            )
+        except RuntimeOperationError as exc:
+            raise AcceptanceFailure(
+                "official_acquisition:" + distribution_failure_code(exc)
+            ) from None
+        require(acquired == upstream["ASSET_SHA256"]
+                and artifact.stat().st_size == 1_648_243_083,
+                "archive_acquisition_mismatch")
+        report["public_distribution_acquisition"] = True
+        try:
+            digest = preflight.validate_installation_distribution(
+                plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
+            )
+        except RuntimeOperationError as exc:
+            raise AcceptanceFailure(
+                "official_validation:" + distribution_failure_code(exc)
+            ) from None
+        require(digest == upstream["ASSET_SHA256"], "archive_digest_mismatch")
+        report["official_asset_sha256"] = digest
+        install = root / "install"
+        subprocess.run(["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
+                        "-xf", str(artifact), "-C", str(install)], check=True, timeout=180)
+        cli = (install / "bin" / "ollama").resolve(strict=True)
+        require(cli.is_relative_to(install), "installed_cli_outside_staging")
+    upstream["verify_native_cli"](preflight, plan, cli, windows, report)
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "src"))
     from configs.app_config import config
@@ -208,6 +226,20 @@ def run(args, report):
             require(child.poll() is None, "runtime_not_running")
             report.update(desktop_typed_answer_and_parser=True, research_typed_play_and_v3=True,
                           reasoning_separate=True, desktop_attempts=1, research_attempts=1)
+            # Launch each Kivy app in its own interpreter on the actual display.
+            # The serving model and its private store were verified above.
+            env = {**os.environ, **graphics, "KIVY_WINDOW": "sdl2", "KCFG_GRAPHICS_MULTISAMPLES": "0",
+                   "BATLLM_WINDOW_TEST_SESSION": str(root / "native-game.json")}
+            if windows:
+                env["KIVY_GL_BACKEND"] = "angle_sdl2"
+            for app in ("game", "analyser"):
+                subprocess.run([
+                    sys.executable, "-I", "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); from util.frozen_gui import exercise_window; "
+                    "raise SystemExit(exercise_window(sys.argv[2], int(sys.argv[3]), live_model=sys.argv[4]))",
+                    str(repo / "src"), app, str(port), model_name,
+                ], env=env, check=True, timeout=270)
+            report["native_game_save_and_standalone_analyser"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 

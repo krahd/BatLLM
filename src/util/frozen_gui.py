@@ -14,7 +14,7 @@ def check_window(application: str, port: int) -> int:
     if not getattr(sys, "frozen", False) or not 1 <= port <= 65535:
         return 2
     try:
-        return _exercise(application, port)
+        return exercise_window(application, port)
     except BaseException:
         # Windowed executables can have no console or stderr. The driver creates
         # an unused path inside its own disposable directory for diagnostics.
@@ -26,7 +26,8 @@ def check_window(application: str, port: int) -> int:
         raise
 
 
-def _exercise(application: str, port: int) -> int:
+def exercise_window(application: str, port: int, *, live_model: str | None = None) -> int:
+    """Drive the application with either a local fixture or an explicitly selected real model."""
     with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
         # Set these before importing Kivy or BatLLM configuration.
         os.environ.update(BATLLM_HOME=area, KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
@@ -42,7 +43,8 @@ def _exercise(application: str, port: int) -> int:
             for section, key, value in (
                 ("game", "turns_per_round", 1), ("game", "total_rounds", 1),
                 ("llm", "url", "http://127.0.0.1"), ("llm", "port", port),
-                ("llm", "model", "smollm2:latest"), ("llm", "timeout", 8),
+                ("llm", "model", live_model or "smollm2:latest"), ("llm", "timeout", 120 if live_model else 8),
+                ("llm", "num_ctx", 2048), ("llm", "num_predict", 768),
                 ("ui", "auto_start_ollama", False), ("ui", "stop_ollama_on_exit", False),
             ):
                 config.set_temporary(section, key, value)
@@ -74,7 +76,9 @@ def _exercise(application: str, port: int) -> int:
                 if not rounds or not rounds[0]["turns"] or not rounds[0]["turns"][0].get("end_time"):
                     return
                 plays = rounds[0]["turns"][0]["plays"]
-                if len(plays) != 2 or any(play["cmd"] != "M" for play in plays):
+                if len(plays) != 2 or any(not play["llm_response"].strip() for play in plays):
+                    raise RuntimeError("The game did not record two model answers.")
+                if not live_model and any(play["cmd"] != "M" for play in plays):
                     raise RuntimeError("Packaged game did not execute both fixture commands.")
                 if not home._save_session_file("window-check.json"):
                     raise RuntimeError("Packaged game could not save the session.")
@@ -93,6 +97,6 @@ def _exercise(application: str, port: int) -> int:
             return False
 
         Clock.schedule_interval(observe, 0.2)
-        Clock.schedule_once(lambda _dt: app.stop(), 45)
+        Clock.schedule_once(lambda _dt: app.stop(), 245 if live_model else 45)
         app.run()
         return 0 if verified else 1

@@ -26,7 +26,7 @@ candidate manifest explicitly stating what has not been verified. No
 installer, Ollama model download, API call, release/tag or distribution upload
 runs as part of this command.
 
-The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
+The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
 
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
 configuration defaults and the version file are placed underneath that root.

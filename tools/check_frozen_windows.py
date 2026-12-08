@@ -26,8 +26,15 @@ def main(directory):
                 env = {**os.environ, "BATLLM_WINDOW_TEST_DIAGNOSTIC": str(diagnostic),
                        "BATLLM_WINDOW_TEST_SESSION": str(Path(area) / "saved-session.json")}
                 env.pop("KIVY_NO_CONSOLELOG", None)
-                result = subprocess.run([str(executable(directory, name)), "--packaging-window-test",
-                                         str(server.server_port)], env=env, timeout=90)
+                env["KCFG_KIVY_LOG_DIR"] = area
+                try:
+                    result = subprocess.run([str(executable(directory, name)), "--packaging-window-test",
+                                             str(server.server_port)], env=env, timeout=90)
+                except subprocess.TimeoutExpired:
+                    logs = sorted(Path(area).glob("kivy*.txt"), key=lambda path: path.stat().st_mtime)
+                    if logs:
+                        print(logs[-1].read_text(errors="replace")[-5000:], file=sys.stderr)
+                    raise
                 if diagnostic.is_file():
                     raise RuntimeError(diagnostic.read_text(encoding="utf-8"))
                 result.check_returncode()
