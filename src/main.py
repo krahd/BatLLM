@@ -5,7 +5,9 @@ from view.history_screen import HistoryScreen
 from view.analyzer_review_screen import AnalyzerReviewScreen
 from view.analyzer_load_screen import AnalyzerLoadScreen
 from util.version import current_app_version
-from util.utils import show_confirmation_dialog, show_fading_alert
+from util.utils import show_confirmation_dialog, show_fading_alert, switch_screen
+from llm import installation
+from view import installation_dialog
 from util.paths import asset_path, register_kivy_resource_paths, repo_path, theme_colors_path, view_path
 from configs.app_config import config
 import os
@@ -215,9 +217,9 @@ class BatLLM(MDApp):
             return self._candidate_lifecycle_current(request, generation, token)
 
         if state.installed is False:
-            show_confirmation_dialog(
-                "Install Ollama", "Ollama is not installed. Launch the official Ollama installer now?",
-                lambda: self._install_candidate_ollama_in_background(request) if current() else None,
+            self._offer_startup_installation(
+                lambda: self._install_candidate_ollama_in_background(request), current=current,
+                expected_endpoint=request.target.endpoint,
             )
             return
         if config.get("ui", "auto_start_ollama"):
@@ -323,12 +325,65 @@ class BatLLM(MDApp):
 
         self._run_in_thread(work)
 
+    def _offer_startup_installation(self, legacy_action, *, current=lambda: True,
+                                    expected_endpoint=None):
+        """Compose the independent lifecycle and installation selections at consent."""
+        def endpoint_now():
+            return installation.installation_target(config.as_dict().get("llm", {}))
+
+        try:
+            selected = installation.installation_backend()
+            endpoint = endpoint_now() if selected == "modelito" else None
+            if expected_endpoint is not None and endpoint is not None and endpoint != expected_endpoint:
+                raise ValueError("The configured installation endpoint changed.")
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc), "Install Ollama")
+            return
+
+        config_path = config._path
+        consumed = False
+
+        def still_current():
+            try:
+                return (not self._lifecycle_closing and current()
+                        and config._path == config_path
+                        and installation.installation_backend() == selected
+                        and (endpoint is None or endpoint_now() == endpoint))
+            except (TypeError, ValueError, RuntimeError):
+                return False
+
+        def confirmed():
+            nonlocal consumed
+            if consumed or not still_current():
+                return
+            consumed = True
+            if selected == "legacy":
+                legacy_action()
+                return
+            root = self.root
+            try:
+                screen = root.get_screen("ollama_config")
+            except (AttributeError, KeyError):
+                self._lifecycle_alert("Open Ollama Config to continue setup.", "Install Ollama")
+                return
+            switch_screen(root, "ollama_config", direction="left")
+            # Use the existing screen owner so leaving the screen retires its plan.
+            # This opens only the read-only setup; download and handoff retain
+            # their separate exact-release consent in the shared dialog.
+            installation_dialog.request_setup(
+                screen, get_endpoint=endpoint_now,
+                set_status=lambda message: setattr(screen, "status_text", message),
+                context_current=lambda: still_current() and root.current == "ollama_config",
+                run_worker=screen._run_in_thread,
+            )
+
+        message = ("Ollama is not installed. Open the guided setup? "
+                   "No installer will run yet." if selected == "modelito" else
+                   "Ollama is not installed. Launch the official Ollama installer now?")
+        show_confirmation_dialog("Install Ollama", message, confirmed)
+
     def _prompt_to_install_ollama(self) -> None:
-        show_confirmation_dialog(
-            "Install Ollama",
-            "Ollama is not installed. Launch the official Ollama installer now?",
-            self._install_ollama_in_background,
-        )
+        self._offer_startup_installation(self._install_ollama_in_background)
 
     def _prompt_to_start_ollama(self, startup_model: str | None = None) -> None:
         startup_model = (startup_model or "").strip()
@@ -385,6 +440,7 @@ class BatLLM(MDApp):
         if root is not None:
             try:
                 screen = root.get_screen("ollama_config")
+                installation_dialog.retire_setup(screen)
                 screen.cancel_lifecycle_operation()
                 pending.extend(screen.pending_lifecycle_workers())
             except (AttributeError, KeyError):
