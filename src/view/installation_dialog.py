@@ -98,19 +98,21 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         advanced.add_widget(version)
         checking = False
         handoff_started = False
+        observed_selection = None
 
         def refresh(*_):
             confirm.disabled = checking or not bool(executable.text and version.text)
             if on_distribution is not None:
-                check.disabled = checking or not bool(artifact.text and version.text)
-                artifact.disabled = checking
-                version.disabled = checking
+                check.disabled = checking or handoff_started or not bool(artifact.text and version.text)
+                artifact.disabled = checking or handoff_started
+                version.disabled = checking or handoff_started
             if can_handoff:
                 handoff_button.disabled = (checking or handoff_started
-                                           or not bool(artifact.text and version.text))
+                                           or observed_selection != (artifact.text, version.text))
             if can_download:
-                download.disabled = checking or not bool(artifact.text and version.text and ceiling.text)
-                ceiling.disabled = checking
+                download.disabled = (checking or handoff_started
+                                     or not bool(artifact.text and version.text and ceiling.text))
+                ceiling.disabled = checking or handoff_started
 
         if on_distribution is not None:
             artifact = TextInput(hint_text="Official asset: absolute file path",
@@ -127,15 +129,21 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 distribution_result.text = message
                 refresh()
 
+            def mark_observed():
+                nonlocal observed_selection
+                observed_selection = (artifact.text, version.text)
+
             def check_file(*_):
-                nonlocal checking
-                if checking or not artifact.text or not version.text:
+                nonlocal checking, observed_selection
+                if checking or handoff_started or not artifact.text or not version.text:
                     return
                 checking = True
+                observed_selection = None
                 verify_button.disabled = True
                 distribution_result.text = "Checking selected file and official release metadata..."
                 refresh()
-                if not on_distribution(artifact.text, version.text, finish_check):
+                if not on_distribution(artifact.text, version.text, finish_check,
+                                       on_observed=mark_observed):
                     finish_check("File check not started; use the current setup plan.")
 
             if can_download:
@@ -143,19 +151,21 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 download = Button(text="Download exact release (no install)", disabled=True)
 
                 def download_file(*_):
-                    nonlocal checking
+                    nonlocal checking, observed_selection
                     raw = ceiling.text.strip()
-                    if checking or not artifact.text or not version.text:
+                    if checking or handoff_started or not artifact.text or not version.text:
                         return
                     if not raw.isascii() or not raw.isdecimal() or len(raw) > 9 or int(raw) <= 0:
                         distribution_result.text = "Enter a positive whole MiB download ceiling."
                         return
                     checking = True
+                    observed_selection = None
                     verify_button.disabled = True
                     distribution_result.text = "Requesting official release metadata..."
                     refresh()
                     if not on_distribution(artifact.text, version.text, finish_check,
                                            max_bytes=int(raw) * 1024 * 1024,
+                                           on_observed=mark_observed,
                                            on_progress=lambda message: setattr(distribution_result, "text", message)):
                         finish_check("Download not started; use the current setup plan.")
 
@@ -167,7 +177,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
 
                 def open_installer(*_):
                     nonlocal checking, handoff_started
-                    if checking or handoff_started or not artifact.text or not version.text:
+                    if (checking or handoff_started
+                            or observed_selection != (artifact.text, version.text)):
                         return
                     checking = True
                     verify_button.disabled = True
@@ -183,6 +194,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 handoff_button.bind(on_release=open_installer)
 
             def selection_changed(*_):
+                nonlocal observed_selection
+                observed_selection = None
                 distribution_result.text = "Selected file or release changed; check again."
                 refresh()
 
@@ -258,7 +271,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         guide_opened = False
         distribution_token = None
         verified_selection = None
-        handoff_attempted = False
+        handoff_selection = None
         exact_resume = plan.status == "awaiting_user" and installation.supports_exact_resume()
 
         def cancel_dialog():
@@ -323,7 +336,9 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def resume(executable, release_version):
-            if not exact_resume or not executable or not release_version or not take():
+            if (not exact_resume or not executable or not release_version
+                    or (handoff_selection is not None and handoff_selection[1] != release_version)
+                    or not take()):
                 return
 
             def work():
@@ -342,22 +357,22 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def verify_distribution(artifact, release_version, done, *, max_bytes=None,
-                                on_progress=None, handoff=False):
-            nonlocal distribution_token, verified_selection, handoff_attempted
+                                on_progress=None, on_observed=None, handoff=False):
+            nonlocal distribution_token, verified_selection, handoff_selection
             if (not exact_resume or not installation.supports_distribution_verification()
                     or not artifact or not release_version or consumed
-                    or distribution_token is not None or not active()):
+                    or distribution_token is not None or handoff_selection is not None or not active()):
                 return False
             if max_bytes is not None and not installation.supports_distribution_download():
                 return False
             if handoff:
-                if (max_bytes is not None or handoff_attempted or not plan.platform.startswith("win")
+                if (max_bytes is not None or not plan.platform.startswith("win")
                         or not installation.supports_distribution_handoff()
                         or verified_selection != (artifact, release_version)):
                     return False
                 # A failure after an OS launch boundary is ambiguous; no second
                 # handoff in this dialog, even when the first call raises.
-                handoff_attempted = True
+                handoff_selection = (artifact, release_version)
             else:
                 verified_selection = None
             token = installation.distribution_cancellation()
@@ -403,6 +418,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
                     if active():
                         if observed and not handoff:
                             verified_selection = (artifact, release_version)
+                            if on_observed is not None:
+                                on_observed()
                         done(message)
 
             def work():

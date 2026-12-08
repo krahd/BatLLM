@@ -628,6 +628,7 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     button.click()
     assert len(calls) == 1
     calls[0][1]["on_progress"]("Receiving 50%")
+    calls[0][1]["on_observed"]()
     calls[0][0][2]("No installation performed")
     assert not button.disabled
 
@@ -732,6 +733,9 @@ def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monk
     assert not check(asset, version, results.append, handoff=True)
     assert len(calls) == 1
     assert ("failed" if fail else "awaiting user") in results[-1]
+    assert not check(asset, "0.40.19", results.append)
+    resume("/fixture/ollama", "0.40.19")
+    assert not any(name == "resume" for name, _ in flow.calls)
     resume("/fixture/ollama", version)
     assert flow.calls[-1][0] == "resume" and flow.calls[-1][1]["plan"] is plan
 
