@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-07 15:11
+Last updated: 2026-12-07 19:44
 
 ## Project and release phase
 
@@ -8,7 +8,7 @@ BatLLM is a Python/Kivy research, education and two-player battle game. Human pr
 
 ## Active consolidation plan
 
-The branch-gated Linux paired-consumer candidate reuses the exact Modelito #79 wheel and upstream authenticated official-distribution/private owned-runtime helpers. It requires real typed desktop connector/parser and research gameplay/v3 verification, separate observed reasoning, one application attempt each, pinned local model digest and private-store identity. This is a candidate acceptance harness, not a native GUI, clean-machine installer or upgrade result; exact-head execution remains pending.
+The branch-gated Linux paired-consumer candidate reuses the exact Modelito #87 wheel and upstream authenticated official-distribution/private owned-runtime helpers. It requires real typed desktop connector/parser and research gameplay/v3 verification, separate observed reasoning, one application attempt each, pinned local model digest and private-store identity. The exact #111 native Linux run and all 20 PR checks passed; the merged tree matches the tested candidate and subsequent main CI, multiplatform validation and dependency audit passed. This is a candidate acceptance harness, not a native GUI, clean-machine installer or upgrade result.
 
 Homebrew install-smoke safety repair #88 merged at `b906fef540c8ed668bbd365af55e7c104f789ae5`; all 19 PR checks passed and all three changed blobs match. It refuses existing installations/taps and preserves uncertain partial installs. The release-installer smoke candidate now stages under a path containing spaces, checks the isolated interpreter, verifies the installed exact bundled Modelito pin and virtual-environment isolation, and runs offline `pip check`. PR #89 is merged at `16f60e76f5998d05374258c04ae117344aa04636`; all 19 applicable PR checks passed and the merged tree matches the tested head. Native install/GUI acceptance remains pending.
 
@@ -29,6 +29,8 @@ when explicitly selected. It provides active cancellation, per-layer/unknown
 progress, verified inventory and fixed confirmation targets. Remote aliases
 cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
+The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. No installer execution or public activation. Setup retirement cancels active distribution operations directly on owner invalidation and through a bounded UI-clock context check independent of transfer progress. Six stalled-operation regressions cover both file verification and acquisition; refreshed exact-head CI and native GUI acceptance remain pending.
+
 The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
 
 The explicit [model operations candidate](docs/MODELITO_MODEL_OPERATIONS_CANDIDATE.md) delegates installed-model confirmation, unload, deletion and running inventory to the matching Modelito source. Both management interfaces freeze the endpoint and installed digest before confirmation; stale callbacks cannot change preferences. The ordinary dependency and legacy paths remain unchanged. Candidate CI and native acceptance remain open.
@@ -238,4 +240,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-07 15:11
+Last updated: 2026-12-07 19:44

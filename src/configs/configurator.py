@@ -1053,6 +1053,7 @@ class BatLLMConfigApp(App):
         url = (llm.get('url') or 'http://localhost').rstrip('/')
         port = int(llm.get('port') or 11434)
         raw_url, raw_port = llm.get('url'), llm.get('port')
+        installation_dialog.retire_setup(self)
         self.ollama = OllamaClient(
             url, port, llm.get('timeout'), llm.get('model_timeouts'),
             runtime_endpoint=("http://localhost" if raw_url is None else raw_url,

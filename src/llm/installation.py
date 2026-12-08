@@ -98,6 +98,40 @@ def supports_distribution_verification():
             and callable(getattr(api, "CancellationToken", None)))
 
 
+def supports_distribution_download():
+    """Only expose acquisition when the exact upstream operation is available."""
+    if not supports_distribution_verification():
+        return False
+    api = importlib.import_module("modelito.runtime")
+    return callable(getattr(api.RuntimeManager, "download_installation_distribution", None))
+
+
+def download_distribution(*, endpoint, plan, destination, release_version, max_bytes,
+                          confirmed, cancellation=None, on_progress=None,
+                          backend=None, runtime_factory=None):
+    """Stage the explicitly approved asset, never execute or install it."""
+    if confirmed is not True:
+        raise ValueError("Confirm the official distribution download explicitly.")
+    if type(max_bytes) is not int or max_bytes <= 0:
+        raise ValueError("Specify a positive maximum download size in bytes.")
+    api, runtime = _runtime(endpoint, backend, runtime_factory)
+    download = getattr(runtime, "download_installation_distribution", None)
+    if not callable(getattr(api.RuntimeManager, "download_installation_distribution", None)) or not callable(download):
+        raise InstallationCandidateUnavailable("The selected distribution download API is unavailable.")
+    _checked(plan, api.RuntimeInstallPlan, runtime)
+    if plan.status != "awaiting_user":
+        raise ValueError("Use the matching current local installation plan.")
+    try:
+        digest = download(plan, destination=destination, release_version=release_version,
+                          max_bytes=max_bytes, confirmed=True, cancellation=cancellation,
+                          on_progress=on_progress)
+    except api.RuntimeOperationError as exc:
+        raise RuntimeError(f"Distribution download failed ({exc.code}).") from None
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise RuntimeError("Modelito returned incompatible distribution digest evidence.")
+    return digest
+
+
 def distribution_cancellation():
     if not supports_distribution_verification():
         raise InstallationCandidateUnavailable("The selected distribution verification API is unavailable.")
