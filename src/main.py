@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import logging
+from urllib.parse import urlsplit
 
 from kivy.config import Config
 from kivy.clock import Clock
@@ -180,6 +181,8 @@ class BatLLM(MDApp):
             return
 
         def work():
+            if not self._candidate_lifecycle_current(request, generation, token):
+                return
             try:
                 code, message = ollama_service.install_service()
                 state = ollama_service.inspect_lifecycle(request.target, cancellation=token) if code == 0 else None
@@ -216,6 +219,9 @@ class BatLLM(MDApp):
         def current():
             return self._candidate_lifecycle_current(request, generation, token)
 
+        if not self._local_startup_endpoint(request.target.endpoint):
+            self._lifecycle_alert("The selected endpoint is not a local HTTP Ollama endpoint.")
+            return
         if state.installed is False:
             self._offer_startup_installation(
                 lambda: self._install_candidate_ollama_in_background(request), current=current,
@@ -266,13 +272,25 @@ class BatLLM(MDApp):
         except Exception as exc:
             self._lifecycle_alert(str(exc), "Start Ollama")
             return
+        try:
+            context = self._startup_context()
+            if not self._local_startup_endpoint(context[0]):
+                raise ValueError("Local Ollama start requires a local HTTP endpoint.")
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc), "Start Ollama")
+            return
+
         def work():
+            if not self._startup_context_current(context):
+                return
             try:
                 rc = ollama_service.start_service()
             except Exception:
                 rc = 1
 
             def finish(*_args):
+                if not self._startup_context_current(context):
+                    return
                 if rc == 0:
                     self._refresh_ollama_screen()
                     return
@@ -289,11 +307,23 @@ class BatLLM(MDApp):
         self._run_in_thread(work)
 
     def _install_ollama_in_background(self) -> None:
+        try:
+            context = self._startup_context()
+            if not self._local_startup_endpoint(context[0]):
+                raise ValueError("Local Ollama setup requires a local HTTP endpoint.")
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc), "Install Ollama")
+            return
+
         def work():
+            if not self._startup_context_current(context):
+                return
             rc, message = ollama_service.install_service()
             state = ollama_service.inspect_service_state()
 
             def finish(*_args):
+                if not self._startup_context_current(context):
+                    return
                 if rc == 0 and state.get("installed"):
                     if message:
                         show_fading_alert(
@@ -325,6 +355,25 @@ class BatLLM(MDApp):
 
         self._run_in_thread(work)
 
+    @staticmethod
+    def _startup_context():
+        """Capture validated endpoint, configuration destination and selections."""
+        return (installation.installation_target(config.as_dict().get("llm", {})),
+                config._path, ollama_service.lifecycle_backend(),
+                installation.installation_backend())
+
+    def _startup_context_current(self, context):
+        try:
+            return not self._lifecycle_closing and self._startup_context() == context
+        except (TypeError, ValueError, RuntimeError):
+            return False
+
+    @staticmethod
+    def _local_startup_endpoint(endpoint):
+        parsed = urlsplit(endpoint)
+        return (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment)
+
     def _offer_startup_installation(self, legacy_action, *, current=lambda: True,
                                     expected_endpoint=None):
         """Compose the independent lifecycle and installation selections at consent."""
@@ -332,25 +381,20 @@ class BatLLM(MDApp):
             return installation.installation_target(config.as_dict().get("llm", {}))
 
         try:
-            selected = installation.installation_backend()
-            endpoint = endpoint_now() if selected == "modelito" else None
-            if expected_endpoint is not None and endpoint is not None and endpoint != expected_endpoint:
+            context = self._startup_context()
+            endpoint, _, _, selected = context
+            if expected_endpoint is not None and endpoint != expected_endpoint:
                 raise ValueError("The configured installation endpoint changed.")
+            if not self._local_startup_endpoint(endpoint):
+                raise ValueError("Local Ollama setup requires a local HTTP endpoint.")
         except (TypeError, ValueError, RuntimeError) as exc:
             self._lifecycle_alert(str(exc), "Install Ollama")
             return
 
-        config_path = config._path
         consumed = False
 
         def still_current():
-            try:
-                return (not self._lifecycle_closing and current()
-                        and config._path == config_path
-                        and installation.installation_backend() == selected
-                        and (endpoint is None or endpoint_now() == endpoint))
-            except (TypeError, ValueError, RuntimeError):
-                return False
+            return self._startup_context_current(context) and current()
 
         def confirmed():
             nonlocal consumed
@@ -381,7 +425,7 @@ class BatLLM(MDApp):
         # Keep the new prompt within the 800x600 gameplay layout.
         message = ("Ollama is missing.\nOpen guided setup?\nNo install yet."
                    if selected == "modelito" else
-                   "Ollama is not installed. Launch the official Ollama installer now?")
+                   "Ollama is missing.\nOpen official download page?")
         show_confirmation_dialog("Install Ollama", message, confirmed)
 
     def _prompt_to_install_ollama(self) -> None:
@@ -390,18 +434,42 @@ class BatLLM(MDApp):
     def _prompt_to_start_ollama(self, startup_model: str | None = None) -> None:
         startup_model = (startup_model or "").strip()
         model_suffix = f"\n\nBatLLM will warm: {startup_model}" if startup_model else ""
+        try:
+            context = self._startup_context()
+            if not self._local_startup_endpoint(context[0]):
+                raise ValueError("Local Ollama start requires a local HTTP endpoint.")
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc), "Start Ollama")
+            return
+        consumed = False
+
+        def confirmed():
+            nonlocal consumed
+            if consumed or not self._startup_context_current(context):
+                return
+            consumed = True
+            self._start_ollama_in_background()
+
         show_confirmation_dialog(
             "Start Ollama",
             "Ollama is installed but not running. Start it now?" + model_suffix,
-            self._start_ollama_in_background,
+            confirmed,
         )
 
     def _handle_startup_ollama_state(self, state: dict[str, object]) -> None:
-        if not state.get("installed"):
-            self._prompt_to_install_ollama()
+        if self._lifecycle_closing or state.get("running"):
+            return
+        try:
+            context = self._startup_context()
+            if not self._local_startup_endpoint(context[0]):
+                self._lifecycle_alert("The selected endpoint is unavailable; local setup cannot repair it.")
+                return
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc))
             return
 
-        if state.get("running"):
+        if not state.get("installed"):
+            self._prompt_to_install_ollama()
             return
 
         if config.get("ui", "auto_start_ollama"):
@@ -421,14 +489,23 @@ class BatLLM(MDApp):
         except Exception as exc:
             self._lifecycle_alert(str(exc))
             return
+        try:
+            context = self._startup_context()
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self._lifecycle_alert(str(exc))
+            return
+
         def inspect():
+            if not self._startup_context_current(context):
+                return
             try:
                 state = ollama_service.inspect_service_state()
             except Exception as exc:
-                Clock.schedule_once(lambda _dt, message=str(exc): show_fading_alert(
-                    "Ollama status", message, duration=3.0), 0)
+                Clock.schedule_once(lambda _dt, message=str(exc): self._lifecycle_alert(
+                    message, "Ollama status") if self._startup_context_current(context) else None, 0)
                 return
-            Clock.schedule_once(lambda _dt: self._handle_startup_ollama_state(state), 0)
+            Clock.schedule_once(lambda _dt: self._handle_startup_ollama_state(state)
+                                if self._startup_context_current(context) else None, 0)
         self._run_in_thread(inspect)
 
     def on_start(self):

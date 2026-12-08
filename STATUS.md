@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-12-08 06:25
+Last updated: 2026-12-08 08:40
 
 ## Project and release phase
 
@@ -31,7 +31,7 @@ cannot become local-success claims. The default remains the named legacy path
 until public release activation; A4 and actual duplicate removal remain open.
 The shared setup now has an additional opt-in official asset acquisition candidate: explicit exact release, unused absolute destination and positive user-entered MiB ceiling, observed byte progress, cancellation and separately labelled staged digest. Acquisition alone never executes an installer or activates the public path. Setup retirement cancels active distribution operations directly on owner invalidation and through a bounded UI-clock context check independent of transfer progress. Six stalled-operation regressions cover both file verification and acquisition; #112 is merged. The next opt-in candidate adds an explicitly approved Windows-only installer handoff after observing the exact selected asset and release in the same plan. Modelito owns revalidation, signature and native launch identity; a returned plan remains awaiting user, the selected release is frozen through resume, generic CLI verification cannot consume the handed-off plan, and no automatic retry is permitted. macOS/Linux remain manual. Exact-head #113 passed all 19 PR jobs and merged with identical changed blobs. All three post-merge workflows passed; native GUI acceptance remains pending.
 
-The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. The startup missing-CLI candidate now respects the independently selected installation backend and routes affirmative consent to the existing guarded setup without legacy installer execution. Stale selection/endpoint and duplicate consent are rejected; leaving or quitting retires the setup. Native GUI acceptance and exact-head CI remain pending. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
+The explicit [installation candidate](docs/MODELITO_INSTALLATION_CANDIDATE.md) delegates discovery, official setup plans and explicit CLI version evidence to Modelito #36. The startup missing-CLI candidate now respects the independently selected installation backend and routes affirmative consent to the existing guarded setup without legacy installer execution. A focused startup safety candidate treats an already-running endpoint as sufficient regardless of local CLI presence, refuses local setup/start for unavailable remote endpoints, and binds both legacy and candidate setup and legacy start confirmations to the current configuration and selectors. Late inspection results and duplicate confirmations are discarded. Candidate CI is pending; service-level worker ownership/cleanup and legacy pull deadline defects remain separate. Stale selection/endpoint and duplicate consent are rejected; leaving or quitting retires the setup. Native GUI acceptance and exact-head CI remain pending. Both management interfaces and the headless helper distinguish awaiting-user setup from verified evidence. Candidate CI and native installer/signature acceptance remain separate; release pins and legacy defaults are unchanged.
 
 The explicit [model operations candidate](docs/MODELITO_MODEL_OPERATIONS_CANDIDATE.md) delegates installed-model confirmation, unload, deletion and running inventory to the matching Modelito source. Both management interfaces freeze the endpoint and installed digest before confirmation; stale callbacks cannot change preferences. The ordinary dependency and legacy paths remain unchanged. Candidate CI and native acceptance remain open.
 
@@ -240,4 +240,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-12-08 06:25
+Last updated: 2026-12-08 08:40
