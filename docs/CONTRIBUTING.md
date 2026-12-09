@@ -195,7 +195,7 @@ flowchart LR
 
 1. `HomeScreen` collects one prompt per player.
 2. `GameBoard` starts the round when both prompts are ready.
-3. The connector builds model messages and maintains independent or shared histories. OpenAI requires fresh consent on the Kivy thread before the bot queues each move. It uses one attempt and its own model and output budget.
+3. The connector builds model messages and maintains independent or shared histories. OpenAI requires fresh consent on the Kivy thread before the bot queues each move. Each desktop approval is consumed at dispatch, including failed attempts, and cannot be reused; headless research retains its separately consented multi-play policy. It uses one attempt and its own model and output budget.
 4. The shared `src/llm/chat.py` adapter uses typed Modelito 1.5.2 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
 5. `replay_engine.parse_model_response()` converts the returned text into BatLLM's bounded command grammar.
 6. The live bot executes the command.

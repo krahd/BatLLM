@@ -1,14 +1,18 @@
 """OpenAI desktop routing, consent and credential isolation with a fake server."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from modelito import _responses_transport
+from modelito.exceptions import ModelitoProviderError
 
 from configs.app_config import AppConfig, config
 from game.ollama_connector import LLMRequestError
 from llm import desktop_provider, mac_keychain
+from llm.chat import Client
 from tests.test_gameplay_deterministic import _build_board
 from tests.test_hosted_modelito_candidate import KEY, MODEL, wire
 from view.provider_panel import ProviderPanel
@@ -219,3 +223,62 @@ def test_reopened_openai_profile_requires_a_key_before_round_start(monkeypatch):
     assert not scheduled and board.current_round == 0
     assert not board.bots[0].ready_for_next_round
     assert alerts == ["OpenAI settings"]
+
+@pytest.mark.parametrize("status", [200, 429])
+def test_desktop_approval_is_consumed_even_on_provider_failure(monkeypatch, status):
+    selected = desktop_provider.gameplay_client(MODEL, KEY, consent=True)
+    options = selected.hosted_invocation["options"]
+    messages = [{"role": "user", "content": "M"}]
+    with wire(_responses_transport, monkeypatch, status=status) as calls:
+        # Rejected settings have not sent a request or used the approval.
+        with pytest.raises(ValueError, match="explicitly consented"):
+            selected.chat(model="different", messages=messages, options=options)
+        assert not calls
+        if status == 200:
+            assert selected.chat(model=MODEL, messages=messages, options=options).text.strip() == "M"
+        else:
+            with pytest.raises(ModelitoProviderError):
+                selected.chat(model=MODEL, messages=messages, options=options)
+        with pytest.raises(RuntimeError, match="approval has already been used"):
+            selected.chat(model=MODEL, messages=messages, options=options)
+        assert len(calls) == 1
+        # Fresh per-move consent creates a separate, usable approval.
+        fresh = desktop_provider.gameplay_client(MODEL, KEY, consent=True)
+        if status == 200:
+            assert fresh.chat(model=MODEL, messages=messages, options=options).text.strip() == "M"
+        else:
+            with pytest.raises(ModelitoProviderError):
+                fresh.chat(model=MODEL, messages=messages, options=options)
+        assert len(calls) == 2
+
+
+def test_concurrent_reuse_of_desktop_approval_sends_one_request(monkeypatch):
+    selected = desktop_provider.gameplay_client(MODEL, KEY, consent=True)
+    options = selected.hosted_invocation["options"]
+    gate = Barrier(2)
+
+    def attempt():
+        gate.wait(timeout=5)
+        try:
+            return selected.chat(model=MODEL, messages=[{"role": "user", "content": "M"}],
+                                 options=options).text.strip()
+        except RuntimeError as exc:
+            return str(exc)
+
+    with wire(_responses_transport, monkeypatch) as calls:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(attempt) for _ in range(2)]
+            results = [future.result(timeout=10) for future in futures]
+        assert sorted(results) == ["M", "This OpenAI move approval has already been used."]
+        assert len(calls) == 1
+
+
+def test_research_client_retains_explicit_multi_play_consent(monkeypatch):
+    selected = Client.for_openai_responses(model=MODEL, api_key=KEY, timeout=3,
+                                          max_output_tokens=100, consent=True)
+    options = selected.hosted_invocation["options"]
+    with wire(_responses_transport, monkeypatch) as calls:
+        for _ in range(2):
+            assert selected.chat(model=MODEL, messages=[{"role": "user", "content": "M"}],
+                                 options=options).text.strip() == "M"
+        assert len(calls) == 2

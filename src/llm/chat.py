@@ -60,18 +60,24 @@ class Client:
         self._hosted_model = None
         self._hosted_budget = None
         self._hosted_timeout = None
+        self._hosted_request_lock = None
+        self._hosted_request_used = False
 
     @classmethod
     def for_openai_responses(
         cls, *, model: str, api_key: str, timeout: float,
-        max_output_tokens: int, consent: bool,
+        max_output_tokens: int, consent: bool, single_request: bool = False,
         capture_reasoning: bool = False, capture_diagnostics: bool = False,
     ) -> Client:
         """Explicit hosted Responses client; consent is never read from preferences.
 
         Consent covers sending the supplied conversation/game state to OpenAI,
         potential input/output charges, and provider retention despite store=False.
+        Desktop callers select single_request for one approval per provider attempt;
+        research callers retain their explicitly consented multi-play policy.
         """
+        if type(single_request) is not bool:
+            raise ValueError("single_request must be a boolean")
         if consent is not True:
             raise ValueError("Explicit hosted transmission and cost consent is required")
         if not isinstance(model, str) or not model or model != model.strip():
@@ -100,6 +106,8 @@ class Client:
         client._hosted_model = model
         client._hosted_budget = max_output_tokens
         client._hosted_timeout = timeout
+        if single_request:
+            client._hosted_request_lock = threading.Lock()
         return client
 
     @property
@@ -123,6 +131,12 @@ class Client:
                 or any(type(options[k]) is not type(v) or options[k] != v
                        for k, v in expected.items())):
             raise ValueError("Hosted invocation must match the explicitly consented model and settings")
+        if self._hosted_request_lock is not None:
+            with self._hosted_request_lock:
+                if self._hosted_request_used:
+                    raise RuntimeError("This OpenAI move approval has already been used.")
+                # Consume before dispatch, including failures with ambiguous billing.
+                self._hosted_request_used = True
         return self._hosted_client.chat(
             messages, settings={"max_output_tokens": self._hosted_budget, "store": False},
             options=self._chat_options,
