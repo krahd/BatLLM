@@ -357,30 +357,37 @@ def test_installer_dependency_checks_fail_closed(monkeypatch, tmp_path, failure)
     errors = packaging_smoke._verify_installed_dependencies(tmp_path, python, 10)
     assert bool(errors) == (failure is not None)
     assert calls[0][:2] == ["-I", "-c"]
+    assert calls[0][-2:] == [str(tmp_path), str(tmp_path / ".venv_BatLLM")]
     if failure in {"pin", "timeout"}:
         assert len(calls) == 1
     else:
         assert calls[1] == ["-I", "-m", "pip", "check"]
 
 
+@pytest.mark.parametrize("layout", ["bundle", "homebrew"])
 @pytest.mark.parametrize("installed_version,package_state,expected_success", [
-    ("1.4.9", "valid", True),
-    ("1.4.8", "valid", False),
+    ("1.5.2", "valid", True),
+    ("1.5.1", "valid", False),
     (None, "valid", False),
-    ("1.4.9", "missing", False),
-    ("1.4.9", "broken", False),
-    ("1.4.9", "no_client", False),
-    ("1.4.9", "shadowed", False),
+    ("1.5.2", "missing", False),
+    ("1.5.2", "broken", False),
+    ("1.5.2", "no_client", False),
+    ("1.5.2", "shadowed", False),
+    ("1.5.2", "missing_catalogue", False),
+    ("1.5.2", "invalid_catalogue", False),
+    ("1.5.2", "empty_catalogue", False),
+    ("1.5.2", "wrong_prefix", False),
 ])
 def test_installer_dependency_probe_in_real_isolated_venv(
-    tmp_path, installed_version, package_state, expected_success
+    tmp_path, layout, installed_version, package_state, expected_success
 ):
     import venv
 
     stage = tmp_path / "bundle with spaces"
     stage.mkdir()
-    (stage / "requirements.txt").write_text("modelito==1.4.9\n", encoding="utf-8")
-    environment = stage / ".venv_BatLLM"
+    (stage / "requirements.txt").write_text("modelito==1.5.2\n", encoding="utf-8")
+    environment = (stage / ".venv_BatLLM" if layout == "bundle"
+                   else tmp_path / "libexec" / "venv")
     venv.EnvBuilder(with_pip=False).create(environment)
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if installed_version is not None:
@@ -403,6 +410,13 @@ def test_installer_dependency_probe_in_real_isolated_venv(
                 "no_client": "pass\n",
             }.get(package_state, "class Client: pass\n")
             (package / "__init__.py").write_text(source, encoding="utf-8")
+            if package_state != "missing_catalogue":
+                data = package / "data"
+                data.mkdir()
+                contents = {"invalid_catalogue": "{", "empty_catalogue": "{}"}.get(
+                    package_state, '{"size_bands": [{"max_input_tokens": 256, "timeout_seconds": 6}]}'
+                )
+                (data / "ollama_remote_timeout_catalog.json").write_text(contents, encoding="utf-8")
         if package_state == "shadowed":
             foreign = tmp_path / "foreign"
             foreign.mkdir()
@@ -410,8 +424,10 @@ def test_installer_dependency_probe_in_real_isolated_venv(
             (Path(site) / "shadow.pth").write_text(
                 f"import sys; sys.path.insert(0, {str(foreign)!r})\n", encoding="utf-8"
             )
+    expected_prefix = environment if package_state != "wrong_prefix" else tmp_path / "other"
     result = subprocess.run(
-        [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE, str(stage)],
+        [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE,
+         str(stage), str(expected_prefix)],
         capture_output=True, text=True, check=False,
     )
     assert (result.returncode == 0) == expected_success, result.stderr
