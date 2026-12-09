@@ -431,7 +431,9 @@ def test_installer_dependency_probe_in_real_isolated_venv(
         capture_output=True, text=True, check=False,
     )
     assert (result.returncode == 0) == (expected_success and layout != "shared_bundle"), result.stderr
-    if layout == "shared_bundle":
+    if package_state == "wrong_prefix":
+        assert "did not create an isolated virtual environment" in result.stderr
+    elif layout == "shared_bundle":
         assert "permits system packages" in result.stderr
     elif package_state == "shadowed":
         assert "would not resolve" in result.stderr
