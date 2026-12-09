@@ -92,7 +92,7 @@ def verify_window_replay(review, session: Path, *, live_model: str | None = None
 
 
 def enabled_text_button(widgets, label, button_type):
-    """Resolve exactly one enabled visible-control candidate, without guessing."""
+    """Resolve exactly one enabled control, without guessing."""
     matches = [widget for widget in widgets
                if isinstance(widget, button_type) and widget.text == label]
     if len(matches) != 1 or matches[0].disabled:
@@ -174,7 +174,11 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 elif startup_phase == 2:
                     if root.current != "settings":
                         raise RuntimeError("Settings did not open after declining startup.")
-                    root.get_screen("settings").ids["ollama_btn"].dispatch("on_release")
+                    settings = root.get_screen("settings")
+                    button = enabled_text_button(settings.walk(restrict=True), "Ollama Config", Button)
+                    if button is not settings.ids["ollama_btn"]:
+                        raise RuntimeError("Unexpected Ollama Config control.")
+                    button.dispatch("on_release")
                 elif startup_phase == 3:
                     if root.current != "ollama_config":
                         raise RuntimeError("Ollama Config did not open after declining startup.")
