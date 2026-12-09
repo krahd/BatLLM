@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import runpy
+import socket
 import subprocess
 import sys
 from unittest.mock import patch
@@ -62,14 +63,102 @@ def fresh_archive_destination(path, temp):
     return path
 
 
-def frozen_window_command(directory, app, port, model_name, *, windows):
+def frozen_window_command(directory, app, port, model_name, *, windows, startup_state=None):
     """Select the exact native executable, never an ambient Python launcher."""
     require(app in ("game", "analyser"), "unexpected_frozen_application")
     name = "BatLLM" if app == "game" else "BatLLM-Analyzer"
     executable = directory / name / (name + ".exe" if windows else name)
     require(executable.is_file() and executable.resolve() == executable,
             "missing_or_redirected_frozen_executable")
+    if startup_state is not None:
+        require(app == "game" and model_name is None and startup_state in ("missing", "stopped"),
+                "unexpected_startup_acceptance")
+        return [str(executable), "--packaging-startup-test", str(port), startup_state]
     return [str(executable), "--packaging-window-test", str(port), model_name]
+
+
+def require_stopped_endpoint(port):
+    """Only an observed loopback connection refusal establishes the stopped precondition."""
+    # Winsock may report a closed loopback port only after roughly two seconds.
+    # Allow the OS time to return a definitive refusal; a timeout is not proof.
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=10):
+            pass
+    except ConnectionRefusedError:
+        return
+    except TimeoutError:
+        raise AcceptanceFailure("startup_endpoint_probe_timeout") from None
+    except OSError:
+        raise AcceptanceFailure("startup_endpoint_probe_failed") from None
+    raise AcceptanceFailure("startup_endpoint_not_refused")
+
+
+def startup_diagnostic_code(path):
+    """Read only a bounded traceback tail and return fixed, content-free codes."""
+    messages = {
+        "Unexpected startup consent prompt.": "unexpected_prompt",
+        "Unexpected first-run modal state.": "unexpected_modal",
+        "Expected exactly one enabled button: Yes": "yes_control",
+        "Expected exactly one enabled button: No": "no_control",
+        "Expected exactly one enabled button: Ollama Config": "config_control",
+        "Expected exactly one enabled button: Install Ollama": "install_control",
+        "Expected exactly one enabled button: Start Ollama": "start_control",
+        "Declining startup did not leave the game open.": "decline_navigation",
+        "Settings did not open after declining startup.": "settings_navigation",
+        "Ollama Config did not open after declining startup.": "config_navigation",
+        "Ollama Config did not return to Settings.": "return_settings",
+        "The game did not remain accessible after declining startup.": "return_game",
+    }
+    try:
+        if path.is_symlink() or not path.is_file():
+            return "unavailable"
+        with path.open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 8192))
+            lines = handle.read(8192).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return "unavailable"
+    final = lines[-1] if lines else ""
+    prefix = "RuntimeError: "
+    return messages.get(final[len(prefix):], "unknown") if final.startswith(prefix) else "unknown"
+
+
+def hosted_report_path():
+    """Permit only the fixed unused report on an explicitly gated hosted runner."""
+    require(os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "krahd/BatLLM"
+            and os.environ.get("BATLLM_NATIVE_PAIR") == "github-hosted",
+            "explicit_standard_hosted_only")
+    path = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "batllm-native-pair-report.json"
+    require(not path.exists() and not path.is_symlink(), "report_destination_exists")
+    return path
+
+
+def run_frozen_startup(directory, root, port, state, graphics, *, windows):
+    """Exercise the real decline and recovery controls without starting a runtime."""
+    require_stopped_endpoint(port)
+    require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
+    if state == "missing":
+        require(not any((root / "install").iterdir()), "unexpected_startup_install")
+    diagnostic = root / ("startup-" + state + "-diagnostic.txt")
+    env = {**os.environ, **graphics, "KIVY_WINDOW": "sdl2", "KCFG_GRAPHICS_MULTISAMPLES": "0",
+           "BATLLM_WINDOW_TEST_DIAGNOSTIC": str(diagnostic)}
+    if windows:
+        env["KIVY_GL_BACKEND"] = "angle_sdl2"
+    command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
+    try:
+        subprocess.run(command, env=env, check=True, timeout=80)
+    except subprocess.TimeoutExpired:
+        raise AcceptanceFailure("startup_" + state + "_window_timeout") from None
+    except subprocess.CalledProcessError:
+        raise AcceptanceFailure("startup_" + state + "_window_failed:"
+                                + startup_diagnostic_code(diagnostic)) from None
+    require(not diagnostic.exists(), "startup_" + state + "_window_diagnostic:"
+            + startup_diagnostic_code(diagnostic))
+    require_stopped_endpoint(port)
+    require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
+    if state == "missing":
+        require(not any((root / "install").iterdir()), "unexpected_startup_install")
 
 
 def run(args, report):
@@ -125,6 +214,10 @@ def run(args, report):
     model_name = upstream["MODEL"]
     preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
                                application_id="hosted-native-paired-consumer")
+    if frozen_apps is not None:
+        startup_port = int(preflight.endpoint.rsplit(":", 1)[1])
+        run_frozen_startup(frozen_apps, root, startup_port, "missing", graphics, windows=windows)
+        report["frozen_startup_missing_declined"] = True
     plan = preflight.plan_installation()
     if windows:
         cli = upstream["install_windows_zip"](artifact, root / "install", report)
@@ -161,6 +254,9 @@ def run(args, report):
         cli = (install / "bin" / "ollama").resolve(strict=True)
         require(cli.is_relative_to(install), "installed_cli_outside_staging")
     upstream["verify_native_cli"](preflight, plan, cli, windows, report)
+    if frozen_apps is not None:
+        run_frozen_startup(frozen_apps, root, startup_port, "stopped", graphics, windows=windows)
+        report["frozen_startup_stopped_declined"] = True
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "src"))
     from configs.app_config import config
@@ -277,14 +373,23 @@ def main():
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--frozen-apps", type=Path,
                         help="Exact freshly built native candidate apps directory in runner temp")
+    parser.add_argument("--write-hosted-report", action="store_true",
+                        help="Write the fixed content-free report in disposable runner temp")
+    args = parser.parse_args()
     report = {}
+    report_path = hosted_report_path() if args.write_hosted_report else None
     try:
-        run(parser.parse_args(), report)
+        run(args, report)
     except AcceptanceFailure as exc:
         report["failure"] = str(exc)
     except Exception as exc:
         report["failure_type"] = type(exc).__name__
-    print(json.dumps(report, sort_keys=True))
+    encoded = json.dumps(report, sort_keys=True)
+    if report_path is None:
+        print(encoded)
+    else:
+        with report_path.open("x", encoding="utf-8") as handle:
+            handle.write(encoded + "\n")
     return int("failure" in report or "failure_type" in report)
 
 

@@ -112,8 +112,8 @@ def test_frozen_native_window_requires_explicit_supported_model(monkeypatch):
     monkeypatch.setattr(sys, "frozen", False)
     assert frozen_gui.check_window("game", 12345, live_model="qwen3:0.6b") == 2
     assert calls == [
-        ("game", 12345, {"live_model": None}),
-        ("game", 12345, {"live_model": "qwen3:0.6b"}),
+        ("game", 12345, {"live_model": None, "startup_state": None}),
+        ("game", 12345, {"live_model": "qwen3:0.6b", "startup_state": None}),
     ]
 
 
@@ -135,3 +135,138 @@ def test_live_window_accepts_two_unmodified_valid_commands():
     verify_window_plays([{"bot_id": 1, "llm_response": "M", "cmd": "M"},
                          {"bot_id": 2, "llm_response": "M0.3", "cmd": "M0.3"}],
                         live_model="qwen3:0.6b")
+
+
+@pytest.mark.parametrize("state", ["missing", "stopped"])
+def test_startup_native_command_is_explicit_game_only(tmp_path, state):
+    binary = tmp_path / "BatLLM" / "BatLLM"
+    binary.parent.mkdir()
+    binary.touch()
+    command = HARNESS["frozen_window_command"]
+    assert command(tmp_path, "game", 12345, None, windows=False, startup_state=state) == [
+        str(binary), "--packaging-startup-test", "12345", state]
+    with pytest.raises(AcceptanceFailure, match="unexpected_startup_acceptance"):
+        command(tmp_path, "game", 12345, "qwen3:0.6b", windows=False, startup_state=state)
+
+
+def test_startup_window_rejects_invalid_scope(monkeypatch):
+    import sys
+    from util import frozen_gui
+
+    calls = []
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(frozen_gui, "exercise_window",
+                        lambda *args, **kwargs: calls.append(kwargs) or 0)
+    assert frozen_gui.check_window("game", 12345, startup_state="missing") == 0
+    assert frozen_gui.check_window("game", 12345, startup_state="stopped") == 0
+    assert frozen_gui.check_window("game", 12345, startup_state="unknown") == 2
+    assert frozen_gui.check_window("analyser", 12345, startup_state="missing") == 2
+    assert frozen_gui.check_window("game", 12345, live_model="qwen3:0.6b",
+                                   startup_state="stopped") == 2
+    assert calls == [{"live_model": None, "startup_state": "missing"},
+                     {"live_model": None, "startup_state": "stopped"}]
+
+
+class StartupButton:
+    def __init__(self, text, disabled=False):
+        self.text = text
+        self.disabled = disabled
+
+
+@pytest.mark.parametrize("state", ["missing", "stopped"])
+@pytest.mark.parametrize("defect", [None, "title", "message", "missing_no", "duplicate_no", "disabled_no", "missing_yes"])
+def test_startup_decline_recognises_exact_consent_controls(state, defect):
+    from util.frozen_gui import startup_decline_button
+
+    endpoint = "http://127.0.0.1:12345"
+    title, message = (
+        ("Install Ollama", "Ollama is missing.\nOpen guided setup?\nNo install yet.")
+        if state == "missing" else
+        ("Start Ollama", f"Ollama is unavailable at {endpoint}. Start it now?\n\nBatLLM will warm: smollm2:latest"))
+    no = StartupButton("No", disabled=defect == "disabled_no")
+    widgets = [SimpleNamespace(text="wrong" if defect == "message" else message)]
+    if defect != "missing_yes":
+        widgets.append(StartupButton("Yes"))
+    if defect != "missing_no":
+        widgets.append(no)
+    if defect == "duplicate_no":
+        widgets.append(StartupButton("No"))
+    popup = SimpleNamespace(title="Unexpected" if defect == "title" else title,
+                            content=SimpleNamespace(walk=lambda **kwargs: iter(widgets)))
+    if defect is None:
+        assert startup_decline_button(popup, state, endpoint, StartupButton) is no
+    else:
+        with pytest.raises(RuntimeError):
+            startup_decline_button(popup, state, endpoint, StartupButton)
+
+
+@pytest.mark.parametrize("error,expected", [
+    (ConnectionRefusedError(), None),
+    (TimeoutError(), "startup_endpoint_probe_timeout"),
+    (OSError(), "startup_endpoint_probe_failed"),
+])
+def test_startup_probe_requires_refusal(monkeypatch, error, expected):
+    import socket
+
+    check = HARNESS["require_stopped_endpoint"]
+
+    def fail(address, *, timeout):
+        assert address == ("127.0.0.1", 12345) and timeout == 10
+        raise error
+
+    monkeypatch.setattr(socket, "create_connection", fail)
+    if expected is None:
+        check(12345)
+    else:
+        with pytest.raises(AcceptanceFailure, match=expected):
+            check(12345)
+
+
+def test_startup_accepts_released_loopback_port():
+    import socket
+
+    check = HARNESS["require_stopped_endpoint"]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        port = reserved.getsockname()[1]
+    check(port)
+
+
+def test_startup_rejects_listening_endpoint():
+    import socket
+
+    check = HARNESS["require_stopped_endpoint"]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        with pytest.raises(AcceptanceFailure, match="startup_endpoint_not_refused"):
+            check(listener.getsockname()[1])
+
+
+@pytest.mark.parametrize("last,expected", [
+    ("RuntimeError: Unexpected startup consent prompt.", "unexpected_prompt"),
+    ("RuntimeError: Expected exactly one enabled button: Start Ollama", "start_control"),
+    ("RuntimeError: Settings did not open after declining startup.", "settings_navigation"),
+    ("RuntimeError: private response content", "unknown"),
+    ("ValueError: Unexpected startup consent prompt.", "unknown"),
+])
+def test_startup_diagnostic_is_bounded_and_allowlisted(tmp_path, last, expected):
+    path = tmp_path / "diagnostic.txt"
+    path.write_bytes(b"x" * 100000 + b"\n" + last.encode() + b"\r\n")
+    assert HARNESS["startup_diagnostic_code"](path) == expected
+
+
+def test_hosted_report_destination_requires_scope_and_fresh_path(monkeypatch, tmp_path):
+    check = HARNESS["hosted_report_path"]
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "krahd/BatLLM")
+    monkeypatch.setenv("BATLLM_NATIVE_PAIR", "self-hosted")
+    with pytest.raises(AcceptanceFailure, match="explicit_standard_hosted_only"):
+        check()
+    monkeypatch.setenv("BATLLM_NATIVE_PAIR", "github-hosted")
+    path = check()
+    assert path == tmp_path / "batllm-native-pair-report.json"
+    path.write_text("existing")
+    with pytest.raises(AcceptanceFailure, match="report_destination_exists"):
+        check()

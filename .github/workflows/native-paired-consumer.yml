@@ -78,8 +78,15 @@ jobs:
           "$frozen_python" -m pip install --no-compile -r requirements.txt "${wheels[0]}"
           "$frozen_python" -m pip install --no-compile -r packaging/frozen/requirements-build.txt
           "$frozen_python" -I -m pip check
-          "$frozen_python" -I -B tools/build_frozen_candidate.py --allow-build \
-            --output "$RUNNER_TEMP/batllm-native-frozen" --modelito-wheel "${wheels[0]}"
+          build_log="$RUNNER_TEMP/batllm-native-frozen-build.log"
+          if "$frozen_python" -I -B tools/build_frozen_candidate.py --allow-build \
+            --output "$RUNNER_TEMP/batllm-native-frozen" --modelito-wheel "${wheels[0]}" > "$build_log" 2>&1; then
+            echo 'Frozen native build completed.'
+          else
+            echo 'Frozen native build failed; bounded build log tail follows.'
+            tail -c 8192 "$build_log"
+            exit 1
+          fi
       - name: Retrieve the corrected native acceptance script
         run: |
           harness_ref=f9ca1a3b64b06f16459f983652823384bbaa35e0
@@ -92,21 +99,33 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'ollama-windows-amd64.zip'
           if (Test-Path -LiteralPath $archive) { throw 'Expected an unused archive destination' }
-          curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output $archive
+          curl.exe --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify actual paired consumer inference, GUI save and standalone analysis
         env:
           BATLLM_NATIVE_PAIR: ${{ runner.environment }}
         run: |
-          command=("$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I tools/check_native_candidate_consumer.py --modelito-source "$RUNNER_TEMP/paired-harness")
+          command=("$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I tools/check_native_candidate_consumer.py --modelito-source "$RUNNER_TEMP/paired-harness" --write-hosted-report)
+          log="$RUNNER_TEMP/batllm-native-pair.log"
+          report="$RUNNER_TEMP/batllm-native-pair-report.json"
+          result=0
           if [[ "$GITHUB_HEAD_REF" == acceptance/frozen-native-local-* ]]; then
             command+=(--frozen-apps "$RUNNER_TEMP/batllm-native-frozen/apps")
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            "${command[@]}" --archive "$RUNNER_TEMP/ollama-windows-amd64.zip"
+            "${command[@]}" --archive "$RUNNER_TEMP/ollama-windows-amd64.zip" > "$log" 2>&1 || result=$?
           else
-            xvfb-run -a "${command[@]}" --archive "$RUNNER_TEMP/ollama-linux-amd64.tar.zst"
+            xvfb-run -a "${command[@]}" --archive "$RUNNER_TEMP/ollama-linux-amd64.tar.zst" > "$log" 2>&1 || result=$?
           fi
+          # Raw child output may contain large progress streams. Keep it on the
+          # disposable runner; publish only the bounded structured report.
+          if [[ -f "$report" && ! -L "$report" ]] && [[ $(wc -c < "$report") -le 32768 ]]; then
+            cat "$report"
+          else
+            echo 'Missing or oversized native acceptance report.'
+            exit 1
+          fi
+          exit "$result"
 
       - name: Report official release-metadata HTTP status after a failure
         if: failure()

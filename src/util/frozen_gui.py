@@ -8,14 +8,18 @@ import tempfile
 import traceback
 
 
-def check_window(application: str, port: int, *, live_model: str | None = None) -> int:
-    """Run a packaged window test; live inference requires the explicit acceptance model."""
+def check_window(application: str, port: int, *, live_model: str | None = None,
+                 startup_state: str | None = None) -> int:
+    """Run an explicit packaged game, analyser or startup-decline check."""
     import sys
     if (not getattr(sys, "frozen", False) or not 1 <= port <= 65535
-            or live_model not in (None, "qwen3:0.6b")):
+            or application not in ("game", "analyser")
+            or live_model not in (None, "qwen3:0.6b")
+            or startup_state not in (None, "missing", "stopped")
+            or (startup_state is not None and (application != "game" or live_model is not None))):
         return 2
     try:
-        return exercise_window(application, port, live_model=live_model)
+        return exercise_window(application, port, live_model=live_model, startup_state=startup_state)
     except BaseException:
         # Windowed executables can have no console or stderr. The driver creates
         # an unused path inside its own disposable directory for diagnostics.
@@ -87,13 +91,42 @@ def verify_window_replay(review, session: Path, *, live_model: str | None = None
             review.next_step()
 
 
-def exercise_window(application: str, port: int, *, live_model: str | None = None) -> int:
+def enabled_text_button(widgets, label, button_type):
+    """Resolve exactly one enabled control, without guessing."""
+    matches = [widget for widget in widgets
+               if isinstance(widget, button_type) and widget.text == label]
+    if len(matches) != 1 or matches[0].disabled:
+        raise RuntimeError("Expected exactly one enabled button: " + label)
+    return matches[0]
+
+
+def startup_decline_button(popup, state, endpoint, button_type):
+    """Recognise the expected consent prompt before operating its No button."""
+    if state == "missing":
+        title = "Install Ollama"
+        message = "Ollama is missing.\nOpen guided setup?\nNo install yet."
+    elif state == "stopped":
+        title = "Start Ollama"
+        message = f"Ollama is unavailable at {endpoint}. Start it now?\n\nBatLLM will warm: smollm2:latest"
+    else:
+        raise RuntimeError("Unexpected startup acceptance state.")
+    widgets = list(popup.content.walk(restrict=True))
+    if popup.title != title or not any(getattr(widget, "text", None) == message for widget in widgets):
+        raise RuntimeError("Unexpected startup consent prompt.")
+    enabled_text_button(widgets, "Yes", button_type)
+    return enabled_text_button(widgets, "No", button_type)
+
+
+def exercise_window(application: str, port: int, *, live_model: str | None = None,
+                    startup_state: str | None = None) -> int:
     """Drive the application with either a local fixture or an explicitly selected real model."""
     with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
         # Set these before importing Kivy or BatLLM configuration.
         os.environ.update(BATLLM_HOME=area, KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
         from kivy.clock import Clock
         from kivy.core.window import Window
+        from kivy.uix.button import Button
+        from kivy.uix.popup import Popup
         from configs.app_config import config
 
         if application == "analyser":
@@ -113,10 +146,56 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
 
         submitted = False
         verified = False
+        startup_phase = 0
 
         def observe(_dt):
-            nonlocal submitted, verified
+            nonlocal submitted, verified, startup_phase
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
+                return
+            if startup_state is not None:
+                root = app.root
+                popups = [widget for widget in Window.children if isinstance(widget, Popup)]
+                if startup_phase == 0:
+                    if not popups:
+                        return
+                    if len(popups) != 1 or root.current != "home":
+                        raise RuntimeError("Unexpected first-run modal state.")
+                    no = startup_decline_button(
+                        popups[0], startup_state, f"http://127.0.0.1:{port}", Button)
+                    no.dispatch("on_release")
+                    startup_phase = 1
+                    return
+                if popups or root.transition.is_active:
+                    return
+                if startup_phase == 1:
+                    if root.current != "home":
+                        raise RuntimeError("Declining startup did not leave the game open.")
+                    root.get_screen("home").go_to_settings_screen()
+                elif startup_phase == 2:
+                    if root.current != "settings":
+                        raise RuntimeError("Settings did not open after declining startup.")
+                    settings = root.get_screen("settings")
+                    button = enabled_text_button(settings.walk(restrict=True), "Ollama Config", Button)
+                    button.dispatch("on_release")
+                elif startup_phase == 3:
+                    if root.current != "ollama_config":
+                        raise RuntimeError("Ollama Config did not open after declining startup.")
+                    screen = root.get_screen("ollama_config")
+                    enabled_text_button(
+                        screen.walk(restrict=True),
+                        "Install Ollama" if startup_state == "missing" else "Start Ollama", Button)
+                    screen.go_to_settings_screen()
+                elif startup_phase == 4:
+                    if root.current != "settings":
+                        raise RuntimeError("Ollama Config did not return to Settings.")
+                    root.get_screen("settings").go_to_home_screen()
+                elif startup_phase == 5:
+                    if root.current != "home" or not root.get_screen("home").get_game_board():
+                        raise RuntimeError("The game did not remain accessible after declining startup.")
+                    verified = True
+                    app.stop()
+                    return False
+                startup_phase += 1
                 return
             if application == "analyser":
                 path = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
