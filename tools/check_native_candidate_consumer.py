@@ -1,0 +1,262 @@
+"""Explicit native paired-consumer acceptance on a disposable hosted runner.
+
+The desktop connector/parser and research gameplay run against actual Ollama.
+The native windows save and reopen a gameplay session in a disposable profile.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import subprocess
+import sys
+from unittest.mock import patch
+
+
+class AcceptanceFailure(RuntimeError):
+    """A fixed, locally defined diagnostic code."""
+
+
+def require(condition, code):
+    if not condition:
+        raise AcceptanceFailure(code)
+
+
+def verify_response(response, consumer_text, model, *, trim):
+    """Bind the consumer input to the same retained typed response."""
+    require(response is not None, "missing_response")
+    require(response.status == "completed", "response_not_completed")
+    require(response.model == model, "wrong_response_model")
+    require(isinstance(response.text, str) and bool(response.text.strip()), "empty_answer")
+    require("".join(part.text for part in response.answer_parts) == response.text,
+            "answer_parts_mismatch")
+    require(response.reasoning_status == "available"
+            and isinstance(response.reasoning_text, str) and bool(response.reasoning_text.strip()),
+            "reasoning_not_observed")
+    require(response.raw is None and response.continuation is None, "unexpected_retention")
+    require(consumer_text == (response.text.strip() if trim else response.text),
+            "consumer_answer_mismatch")
+
+
+def distribution_failure_code(error):
+    """Return only known, content-free distribution diagnostics."""
+    code = getattr(error, "code", None)
+    known = {
+        "release_metadata", "release_asset", "distribution_path",
+        "distribution_exists", "distribution_exceeds_consent",
+        "distribution_transfer", "distribution_size", "distribution_digest",
+        "distribution_changed", "timeout", "cancelled",
+    }
+    return code if isinstance(code, str) and code in known else "unknown"
+
+
+def fresh_archive_destination(path, temp):
+    """Require a new official asset in the already-resolved runner temp."""
+    require(path.is_absolute() and path.parent == temp
+            and path.name == "ollama-linux-amd64.tar.zst"
+            and not path.exists() and not path.is_symlink(),
+            "unexpected_archive_destination")
+    return path
+
+
+def run(args, report):
+    windows = sys.platform == "win32" and platform.machine().lower() == "amd64"
+    linux = sys.platform == "linux" and platform.machine() == "x86_64"
+    require((windows or linux) and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "krahd/BatLLM"
+            and os.environ.get("BATLLM_NATIVE_PAIR") == "github-hosted",
+            "explicit_standard_hosted_only")
+    graphics = {key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY") if key in os.environ}
+    windows_system = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC")
+                      if windows and key in os.environ}
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    root = temp / "batllm-native-pair"
+    require(not root.exists(), "root_already_exists")
+    source = args.modelito_source.resolve(strict=True)
+    if windows:
+        artifact = args.archive
+        require(artifact.parent == temp and artifact.name == "ollama-windows-amd64.zip"
+                and artifact.resolve(strict=True) == artifact, "unexpected_archive_destination")
+    else:
+        artifact = fresh_archive_destination(args.archive, temp)
+    root.mkdir(mode=0o700)
+    for name in ("home", "tmp", "models", "install", "app"):
+        (root / name).mkdir(mode=0o700)
+    os.environ.clear()
+    os.environ.update({
+        "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
+        "PATH": str(root / "install" / "bin") + ":/usr/bin:/bin:/usr/sbin",
+        "LANG": "C.UTF-8", "OLLAMA_MODELS": str(root / "models"),
+        "OLLAMA_NO_CLOUD": "1", "OLLAMA_CONTEXT_LENGTH": "2048",
+        "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+        "BATLLM_HOME": str(root / "app"),
+        "KIVY_WINDOW": "mock", "KIVY_NO_ARGS": "1",
+        "KIVY_NO_CONSOLELOG": "1", "KIVY_NO_FILELOG": "1",
+    })
+    if windows:
+        require("SystemRoot" in windows_system, "missing_windows_root")
+        os.environ.update(windows_system)
+        os.environ.update(PATH=str(root / "install") + os.pathsep + str(Path(windows_system["SystemRoot"]) / "System32"),
+                          USERPROFILE=str(root / "home"), APPDATA=str(root / "home"),
+                          LOCALAPPDATA=str(root / "home"), TMP=str(root / "tmp"), TEMP=str(root / "tmp"))
+    # The workflow verifies the exact upstream checkout and installed wheel.
+    upstream = runpy.run_path(str(source / "scripts" / "check_hosted_native_ollama.py"))
+    from modelito.runtime import RuntimeManager, DownloadProgress, RuntimeOperationError
+    from modelito._http_deadline import _direct_origin
+
+    model_name = upstream["MODEL"]
+    preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
+                               application_id="hosted-native-paired-consumer")
+    plan = preflight.plan_installation()
+    if windows:
+        cli = upstream["install_windows_zip"](artifact, root / "install", report)
+    else:
+        # Exercise the installed wheel's consent-bound public acquisition, not curl.
+        # The exact release, unused destination and byte ceiling are fixed for this
+        # disposable standard hosted runner. No system installation is performed.
+        try:
+            acquired = preflight.download_installation_distribution(
+                plan, destination=artifact, release_version=upstream["RELEASE"],
+                max_bytes=1_648_243_083, confirmed=True, timeout=420,
+            )
+        except RuntimeOperationError as exc:
+            raise AcceptanceFailure(
+                "official_acquisition:" + distribution_failure_code(exc)
+            ) from None
+        require(acquired == upstream["ASSET_SHA256"]
+                and artifact.stat().st_size == 1_648_243_083,
+                "archive_acquisition_mismatch")
+        report["public_distribution_acquisition"] = True
+        try:
+            digest = preflight.validate_installation_distribution(
+                plan, artifact=artifact, release_version=upstream["RELEASE"], timeout=180,
+            )
+        except RuntimeOperationError as exc:
+            raise AcceptanceFailure(
+                "official_validation:" + distribution_failure_code(exc)
+            ) from None
+        require(digest == upstream["ASSET_SHA256"], "archive_digest_mismatch")
+        report["official_asset_sha256"] = digest
+        install = root / "install"
+        subprocess.run(["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
+                        "-xf", str(artifact), "-C", str(install)], check=True, timeout=180)
+        cli = (install / "bin" / "ollama").resolve(strict=True)
+        require(cli.is_relative_to(install), "installed_cli_outside_staging")
+    upstream["verify_native_cli"](preflight, plan, cli, windows, report)
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "src"))
+    from configs.app_config import config
+    from game.ollama_connector import OllamaConnector
+    from game.replay_engine import parse_model_response
+    from game.research_runtime import InvocationPolicy, MediatedGameRuntime, ModelitoChatClient
+    from game.trace_verifier import verify_payload
+    from tests.test_trace_contract import initial_state, rules
+
+    require(config._path.resolve().is_relative_to(root / "app"), "configuration_not_isolated")
+    with upstream["owned_server"](root, "paired-consumer", report) as (runtime, child):
+        with _direct_origin(runtime.endpoint):
+            require(not runtime.list_models(timeout=10), "store_not_empty")
+            progress = 0
+            with runtime.download(model_name, timeout=420) as operation:
+                for event in operation:
+                    if isinstance(event, DownloadProgress):
+                        progress += 1
+                completed = operation.result
+                require(completed is not None and operation.state == "completed",
+                        "native_download_unverified")
+            model = completed.installed_model
+            require(model.digest is not None and model.remote_model is None
+                    and model.remote_host is None and model.name == model_name,
+                    "local_model_unverified")
+            manifest_digest = model.digest.removeprefix("sha256:")
+            require(manifest_digest.startswith(upstream["MODEL_DIGEST_PREFIX"]),
+                    "selected_model_changed")
+            upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+            inventory = runtime.list_models(timeout=10)
+            require(inventory == (model,), "unexpected_inventory")
+            report["model_digest"] = model.digest
+            report["download_progress_events"] = progress
+            port = int(runtime.endpoint.rsplit(":", 1)[1])
+            for section, key, value in (
+                ("llm", "url", "http://127.0.0.1"),
+                ("llm", "port", port), ("llm", "model", model_name),
+                ("llm", "model_timeouts", {}), ("llm", "timeout", 180),
+                ("llm", "num_ctx", 2048), ("llm", "num_predict", 1024),
+                ("llm", "max_tokens", None), ("llm", "stop", None),
+                ("llm", "debug_requests", False),
+                ("game", "independent_contexts", True),
+                ("game", "prompt_augmentation", False),
+            ):
+                config.set_temporary(section, key, value)
+            desktop = OllamaConnector(typed_inference=True, capture_reasoning=True,
+                                      capture_diagnostics=True)
+            prompt = "Return exactly the single letter M, without explanation."
+            # A single actual application attempt is observed; no response is replaced.
+            with patch.object(desktop.client, "chat", wraps=desktop.client.chat) as observed:
+                answer = desktop.send_prompt_to_llm_sync(1, user_text=prompt, game_state={})
+                require(observed.call_count == 1, "desktop_retry_observed")
+            verify_response(desktop.client.last_response, answer, model_name, trim=True)
+            parsed = parse_model_response(answer)
+            require(parsed.raw_response == answer, "desktop_parser_input_mismatch")
+            require(desktop._get_history_ref(1)[-1]["content"] == answer, "desktop_history_mismatch")
+            require(child.poll() is None, "runtime_not_running")
+            require(runtime.list_models(timeout=10) == inventory, "model_changed")
+            client = ModelitoChatClient(host="http://127.0.0.1", port=port,
+                                       typed_inference=True, capture_reasoning=True,
+                                       capture_diagnostics=True)
+            research = MediatedGameRuntime(
+                client=client, initial_state=initial_state(), rules=rules(),
+                policy=InvocationPolicy(model=model_name, endpoint=runtime.endpoint + "/api/chat",
+                                        options={"timeout": 180, "num_ctx": 2048, "num_predict": 1024}),
+                prompt_augmentation=False,
+            )
+            play = research.play(bot_id=1, human_prompt=prompt)
+            verify_response(client.last_response, play["response"]["text"], model_name, trim=False)
+            require(play["attempts"] == 1, "research_retry_observed")
+            require(play["normalized_command"] ==
+                    parse_model_response(client.last_response.text).normalized_cmd,
+                    "research_parser_mismatch")
+            require(play["status"] in ("ok", "invalid-command"), "research_invocation_failed")
+            require(verify_payload(research.session_payload()).valid, "v3_verification_failed")
+            require(runtime.list_models(timeout=10) == inventory, "model_changed")
+            upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+            require(child.poll() is None, "runtime_not_running")
+            report.update(desktop_typed_answer_and_parser=True, research_typed_play_and_v3=True,
+                          reasoning_separate=True, desktop_attempts=1, research_attempts=1)
+            # Launch each Kivy app in its own interpreter on the actual display.
+            # The serving model and its private store were verified above.
+            env = {**os.environ, **graphics, "KIVY_WINDOW": "sdl2", "KCFG_GRAPHICS_MULTISAMPLES": "0",
+                   "BATLLM_WINDOW_TEST_SESSION": str(root / "native-game.json")}
+            if windows:
+                env["KIVY_GL_BACKEND"] = "angle_sdl2"
+            for app in ("game", "analyser"):
+                subprocess.run([
+                    sys.executable, "-I", "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); from util.frozen_gui import exercise_window; "
+                    "raise SystemExit(exercise_window(sys.argv[2], int(sys.argv[3]), live_model=sys.argv[4]))",
+                    str(repo / "src"), app, str(port), model_name,
+                ], env=env, check=True, timeout=270)
+            report["native_game_save_and_standalone_analyser"] = True
+    require(child.poll() is not None, "owned_child_not_reaped")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--modelito-source", type=Path, required=True)
+    parser.add_argument("--archive", type=Path, required=True)
+    report = {}
+    try:
+        run(parser.parse_args(), report)
+    except AcceptanceFailure as exc:
+        report["failure"] = str(exc)
+    except Exception as exc:
+        report["failure_type"] = type(exc).__name__
+    print(json.dumps(report, sort_keys=True))
+    return int("failure" in report or "failure_type" in report)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

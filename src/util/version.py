@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from pathlib import Path
+
+from util.paths import repo_path
 
 
-ROOT = Path(__file__).resolve().parents[2]
-VERSION_FILE = ROOT / "VERSION"
+VERSION_FILE = repo_path("VERSION")
 
 
 @lru_cache(maxsize=1)
