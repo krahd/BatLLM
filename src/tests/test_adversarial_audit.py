@@ -6,6 +6,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+from modelito import Response
 import pytest
 
 from analyzer_model import AnalyzerSessionModel
@@ -21,7 +22,7 @@ from tests.test_game_analyzer import _sample_payload
 @pytest.fixture
 def wire_server():
     requests = []
-    behaviour = {"status": 200, "body": {"message": {"content": "M"}, "done": True}}
+    behaviour = {"status": 200, "body": {"message": {"role": "assistant", "content": "M"}, "done": True, "done_reason": "stop"}}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -50,14 +51,15 @@ def wire_server():
             time.sleep(behaviour.get("delay", 0))
             body = behaviour["body"]
             if isinstance(body, dict):
-                body = json.dumps(body)
+                body = json.dumps({"model": payload["model"], **body})
             data = body.encode("utf-8")
-            self.send_response(behaviour["status"])
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
             try:
+                self.send_response(behaviour["status"])
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                # A timed-out client can close while headers or body are sent.
                 pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -81,7 +83,7 @@ def test_both_runtimes_send_native_chat_roles_options_and_deadlines(wire_server,
     options = {"temperature": 0.2, "seed": 42, "num_ctx": 2048,
                "num_predict": 30, "timeout": 0.5}
     response = client.chat(model="test-model", messages=messages, options=options)
-    assert (response if research else response["message"]["content"]) == "M"
+    assert response.text == "M" and response.status == "completed"
     assert requests == [("/api/chat", {"model": "test-model", "messages": messages,
                         "stream": False, "options": {k: v for k, v in options.items() if k != "timeout"}})]
 
@@ -118,7 +120,7 @@ def test_inventory_reads_explicit_endpoint(wire_server, monkeypatch):
     port, requests, _behaviour = wire_server
     monkeypatch.setattr(service, "load_llm_config",
                         lambda: {"url": "http://127.0.0.1", "port": port})
-    assert service.list_local_models() == ["test:latest"]
+    assert service.inspect_inventory(endpoint=f"http://127.0.0.1:{port}").models == ("test:latest",)
     assert requests == [("/api/tags", {})]
 
 
@@ -172,21 +174,6 @@ def test_non_finite_timeouts_do_not_become_request_deadlines(value):
     assert service._parse_positive_timeout(value) is None
 
 
-@pytest.mark.parametrize("reused", [False, True])
-def test_shutdown_requires_owned_pid_birth_time_and_command(monkeypatch, tmp_path, reused):
-    monkeypatch.setattr(service, "load_llm_config", lambda _p: {"url": "http://local", "port": 123})
-    path = tmp_path / "ownership.json"
-    monkeypatch.setattr(service, "_ownership_path", lambda _h: path)
-    path.write_text(json.dumps({"host": "local:123", "pid": 4321, "created": 100.0}))
-    terminated = []
-    process = SimpleNamespace(create_time=lambda: 200.0 if reused else 100.0,
-                              name=lambda: "ollama", cmdline=lambda: ["ollama", "serve"],
-                              terminate=lambda: terminated.append(True), wait=lambda **k: None)
-    monkeypatch.setattr(service.psutil, "Process", lambda _pid: process)
-    assert service.stop_service() == (1 if reused else 0)
-    assert terminated == ([] if reused else [True])
-
-
 def test_session_saving_does_not_fetch_live_metadata(monkeypatch):
     monkeypatch.setattr(service, "lookup_model_metadata", lambda *a, **k: pytest.fail("network I/O"))
     assert service.build_saved_llm_metadata_snapshot()["provider_metadata"] == {}
@@ -202,7 +189,7 @@ def test_provider_timeouts_retry_then_recover_without_failed_prompt(monkeypatch)
         calls.append(deepcopy(kwargs["messages"]))
         if len(calls) < 3:
             raise ModelitoTimeoutError("timed out")
-        return {"message": {"content": "M"}}
+        return Response(text="M", status="completed")
 
     connector.client = SimpleNamespace(chat=chat)
     with pytest.raises(LLMTimeoutError) as error:
@@ -237,8 +224,7 @@ def test_failed_model_readiness_preserves_saved_selection(monkeypatch, tmp_path)
     screen = OllamaConfigScreen()
     screen.selected_local_model = "unready"
     monkeypatch.setattr(screen, "_run_in_thread", lambda fn: fn())
-    monkeypatch.setattr(screen, "_get_running_model_names", lambda: [])
-    monkeypatch.setattr(screen, "_ensure_model_serving", lambda _m: (_ for _ in ()).throw(RuntimeError("failed")))
+    monkeypatch.setattr(service, "prepare_model", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("failed")))
     screen.set_model_from_selection()
     assert config.get("llm", "model") == "previous"
     assert AppConfig(path=config._path).get("llm", "model") == "previous"

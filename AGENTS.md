@@ -109,6 +109,7 @@ Only report checks that were actually run. Record significant unrun manual or st
 - Do not revert unrelated user changes.
 - Stage only intended paths.
 - Use a branch and pull request unless the user explicitly requests another workflow.
+- In the canonical `krahd/BatLLM` repository, `krahd` decides when to merge, including on pull requests they author. Once they authorise a merge, use the normal protected merge after the required checks pass. A second reviewer is optional.
 - Do not leave temporary workflows, marker files, downloaded artefacts, or patch payloads in the final tree.
 
 ## Communication style

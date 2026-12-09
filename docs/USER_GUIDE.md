@@ -2,7 +2,7 @@
 
 # User Guide
 
-BatLLM is a two-player battle game mediated by local language models. Each human player writes a prompt for a bot. The model reads that prompt and returns one command at a time; BatLLM executes the command in the arena.
+BatLLM is a two-player battle game mediated by language models. Each human player writes a prompt for a bot. The model reads that prompt and returns one command at a time; BatLLM executes the command in the arena.
 
 Players do not control the bots directly during ordinary play. The point is to learn how strategy, wording, model choice, prompt augmentation, and conversation history affect what the model actually does.
 
@@ -12,7 +12,7 @@ Players do not control the bots directly during ordinary play. The point is to l
 
 Install and launch BatLLM using the instructions in the [project README](../README.md).
 
-For normal play you also need:
+For play with the default Ollama provider you also need:
 
 - a local Ollama installation;
 - at least one model installed in Ollama; and
@@ -20,8 +20,32 @@ For normal play you also need:
 
 BatLLM can open the official Ollama download page and can manage the configured local service from **Settings → Ollama Config**.
 
+In **Settings → Ollama Config**, **Small model options**
+offers a short list of exact, dated catalogue tags. The standalone configurator
+has the same list under **Small models**. These are download-size estimates,
+not RAM requirements, a quality ranking or verified availability. Local host
+memory is shown separately from the configured serving host; model-store space
+is unknown until its actual path can be established. You can still use the
+ordinary catalogue or enter any model name manually. Selecting a tag does not
+download it or change the gameplay model; the existing download confirmation
+and **Use Selected** action remain separate.
+
 > [!CAUTION]
 > The Ollama controls affect the real local installation. Starting or stopping the service, downloading a model, deleting a model, or changing the selected model can affect other Ollama-based tools on the same machine.
+
+## Playing through OpenAI
+
+1. Open **Settings → Gameplay provider** and choose **OpenAI**. Enter an exact Responses-compatible model ID available to your OpenAI project, such as `gpt-4o-mini-2024-07-18`, and paste the key into the masked **OpenAI API key** field.
+2. Use **Test connection** to check model access. This sends an authenticated model lookup to OpenAI. It sends no player prompt and grants no gameplay consent.
+3. Choose **Set Temporarily** for this run or **Set as Defaults** to remember the provider and model. The key stays in memory. On macOS, **Save to Keychain** writes or replaces the “BatLLM OpenAI” password. **Load from Keychain** retrieves it on a later run. You can remove the item in Keychain Access. BatLLM excludes credentials from configuration and saved games.
+4. Submit both players’ prompts as usual. For each bot action, **Send one move** authorises one request to the displayed model. The request includes that bot’s prompt, system instructions, the active conversation history and any augmented game state. OpenAI may retain the input and charge for input and output. BatLLM requests at most 256 output tokens with storage disabled. A timeout can still incur a charge.
+5. **Cancel round** declines the request and restores the board and conversation to the start of the round. An approved request that fails records an error for that move. BatLLM makes a single attempt.
+
+![OpenAI selected in Game Settings, with the masked API key and connection and Keychain controls](screenshots/openai-settings.png)
+
+If a request fails, the player’s command history shows `ERR` and a sanitised diagnostic. For example, `rate_limit_exceeded` means to wait before sending another move. `insufficient_quota` means to check credits and spending limits. A project or API key spending-limit code identifies which limit to review. If OpenAI supplies only HTTP 429, BatLLM leaves the cause unspecified. A model identity mismatch means the returned ID differed from the requested ID. Enter the dated ID in Settings. [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes)
+
+The provider is selected at round start. Switching between Ollama and OpenAI starts a fresh conversation for the new provider.
 
 ## Your first game
 
@@ -122,6 +146,7 @@ Pressing `Esc` follows the configured exit behaviour. BatLLM may ask for confirm
 
 The settings screen controls:
 
+- gameplay provider and OpenAI model;
 - total rounds;
 - turns per round;
 - initial health;
@@ -167,6 +192,8 @@ The analyzer can:
 - reconstruct the board from the saved rules and ordered plays;
 - show prompts, raw responses, parsed commands, state changes, model metadata, and replay warnings.
 
+**Refresh** updates Recent Sessions and the current file-list directory. It keeps an existing selection and refreshes its preview; a deleted selection is cleared. Long previews and recent-file summaries can be scrolled. If the saved-session folder is unavailable, browse another folder or retry Refresh. Recent Sessions omits missing and non-regular entries; the analyser refuses to open directories and other non-regular files.
+
 The user-facing analyzer supports the current BatLLM session schema v2. Older top-level list exports are rejected rather than replayed approximately.
 
 ## Saving sessions
@@ -201,11 +228,13 @@ A local model is already installed in Ollama. **Use Selected** saves the model c
 
 BatLLM saves the model name, attempts to warm it for gameplay, and records it as the last successfully served model when warm-up succeeds.
 
+The status report treats an omitted model tag as `latest`; distinct explicit tags remain separate.
+
 The local-model timeout controls can save or remove a per-model request-timeout override.
 
 **Delete Selected** removes the model from the real local Ollama installation after confirmation.
 
-Automatic remote-catalogue discovery is currently unavailable. Use **Enter model name** in Ollama Config, enter a name from https://ollama.com/library, then press **Download Selected** and confirm. The standalone configuration editor also accepts an explicit model name before its confirmed **Pull** action. Starting Ollama never downloads a model; a missing configured model produces a recovery message. Selecting a model does not automatically unload other models used by local clients.
+Remote catalogue discovery lists Ollama model families and marks installed models. If discovery fails, use **Enter model name** in Ollama Config, enter a name from https://ollama.com/library, then press **Download Selected** and confirm. The standalone configuration editor also accepts an explicit model name before its confirmed **Pull** action. Starting Ollama never downloads a model; a missing configured model produces a recovery message. Selecting a model does not automatically unload other models used by local clients.
 
 ### Remote models
 

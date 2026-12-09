@@ -90,7 +90,7 @@ def switch_screen(manager, target: str, direction: Optional[str] = None):
 # ------ Dialogs ------------------------------------------
 
 
-def show_confirmation_dialog(title, message, on_confirm, on_cancel=None):
+def show_confirmation_dialog(title, message, on_confirm, on_cancel=None, *, action_labels=None):
     """
     Displays a modal confirmation pop-up with a title and message.
 
@@ -108,8 +108,11 @@ def show_confirmation_dialog(title, message, on_confirm, on_cancel=None):
 
     button_box = BoxLayout(size_hint_y=0.5, spacing=10)
 
-    yes_button = Button(text="Yes")
-    no_button = Button(text="No")
+    yes, no = action_labels or ("Yes", "No")
+    yes_button = Button(text=yes)
+    no_button = Button(text=no)
+    if action_labels:
+        label.bind(width=lambda widget, width: setattr(widget, "text_size", (width, None)))
 
     button_box.add_widget(yes_button)
     button_box.add_widget(no_button)
@@ -141,7 +144,7 @@ def show_confirmation_dialog(title, message, on_confirm, on_cancel=None):
 
     def on_key_down(_keyboard, keycode, _text, _modifiers):
         key = keycode[1]
-        if key in ("enter", "numpadenter"):
+        if not action_labels and key in ("enter", "numpadenter"):
             confirm()
             return True
         if key == "escape":
@@ -166,6 +169,10 @@ def show_confirmation_dialog(title, message, on_confirm, on_cancel=None):
         size=(w, h),
         auto_dismiss=False,
     )
+
+    if action_labels:
+        popup.size_hint = (.90, .75)
+        popup.size_hint_max = (640, 420)
 
     yes_button.bind(on_release=confirm)
     no_button.bind(on_release=cancel)

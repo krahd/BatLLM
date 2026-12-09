@@ -55,10 +55,20 @@ jobs:
       - name: Build release bundles
         run: python create_release_bundles.py --version 0.0.0-ci
 
+      - name: Install previous and candidate platform bundles and verify the saved profile
+        if: github.event_name == 'pull_request' && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0'
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          git worktree add --detach "$RUNNER_TEMP/previous-batllm" ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          python tools/check_bundle_upgrade.py "$RUNNER_TEMP/previous-batllm"
+
   homebrew:
     name: "Homebrew dry-run"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The generator embeds host-resolved wheels and rejects any that the
+    # Apple Silicon, Python 3.12 formula cannot install.
+    runs-on: macos-latest
+    timeout-minutes: 35
     env:
       KIVY_WINDOW: mock
       KIVY_NO_ARGS: "1"
@@ -70,7 +80,7 @@ jobs:
 
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
 
       - name: Install dependencies
@@ -87,6 +97,10 @@ jobs:
 
       - name: Run Homebrew packaging tests
         run: python -m pytest -q src/tests/test_homebrew_packaging.py
+
+      - name: Install, test and uninstall the generated Apple Silicon formula on the disposable runner
+        if: github.event_name == 'pull_request' && github.repository == 'krahd/BatLLM' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/modelito-1.5.0'
+        run: python validate_packaging_smoke.py --skip-release-bundles --run-homebrew-install-smoke --homebrew-install-timeout 1200
 
   smoke:
     name: "Smoke: Ollama integration"

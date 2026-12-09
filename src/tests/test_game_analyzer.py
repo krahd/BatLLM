@@ -17,6 +17,7 @@ from game.session_schema import (
     UnsupportedLegacySession,
     build_session_payload,
     load_session_payload,
+    recent_session_paths,
     validate_session_payload,
 )
 from util.version import current_app_version
@@ -223,6 +224,61 @@ def test_analyzer_load_screen_escape_goes_back(monkeypatch) -> None:
     assert go_back_called["value"] is True
 
 
+@pytest.mark.parametrize("browse_elsewhere", [False, True])
+def test_refresh_rescans_directory_and_preserves_selection(tmp_path, monkeypatch,
+                                                         browse_elsewhere) -> None:
+    from kivy.clock import Clock
+    from kivy.uix.filechooser import FileChooserController
+
+    saved_dir = tmp_path / "saved"
+    saved_dir.mkdir()
+    browsed_dir = tmp_path / "elsewhere" if browse_elsewhere else saved_dir
+    browsed_dir.mkdir(exist_ok=True)
+    selected = browsed_dir / "selected.json"
+    selected.write_text(json.dumps(_sample_payload()), encoding="utf-8")
+    chooser = FileChooserController(path=str(browsed_dir), filters=["*.json"])
+    # Exercise Kivy's real directory scan and refresh trigger without rendering entries.
+    monkeypatch.setattr(chooser, "_create_entry_widget", lambda ctx: SimpleNamespace(
+        path=ctx["path"], selected=False))
+    screen = AnalyzerLoadScreen()
+    screen.ids["filechooser"] = chooser
+    monkeypatch.setattr(screen, "default_saved_sessions_dir", lambda: saved_dir)
+    chooser.bind(selection=lambda _chooser, selection: screen.on_file_selection(selection))
+    Clock.tick()
+    chooser.selection = [str(selected)]
+    assert "Games: 1" in screen.summary_text
+
+    added = browsed_dir / "new.json"
+    added.write_text(json.dumps(_sample_payload()), encoding="utf-8")
+    recent = saved_dir / "recent.json"
+    recent.write_text(json.dumps(_sample_payload()), encoding="utf-8")
+    # A selected file can also change in place; its preview must be revalidated.
+    selected.write_text("[]", encoding="utf-8")
+    assert str(added) not in chooser.files
+
+    screen.refresh_recent_sessions()
+    Clock.tick()
+
+    assert str(added) in chooser.files
+    assert "recent.json" in screen.recent_sessions_text
+    assert chooser.path == str(browsed_dir)
+    assert chooser.selection == [str(selected)]
+    assert screen.selected_path == str(selected)
+    assert "legacy BatLLM format" in screen.status_text
+
+    selected.unlink()
+    added.unlink()
+    screen.refresh_recent_sessions()
+    Clock.tick()
+
+    assert str(selected) not in chooser.files
+    assert str(added) not in chooser.files
+    assert chooser.selection == []
+    assert screen.selected_path == ""
+    assert screen.status_text == "Awaiting selection."
+    chooser._update_files_ev.cancel()
+
+
 def test_analyzer_review_screen_escape_goes_back(monkeypatch) -> None:
     screen = AnalyzerReviewScreen()
     go_back_called = {"value": False}
@@ -277,10 +333,32 @@ def test_analyzer_kv_files_load_with_registered_widgets() -> None:
 import sys
 sys.path.insert(0, "src")
 from kivy.lang import Builder
+from kivy.factory import Factory
+from unittest.mock import Mock
 import view.analyzer_load_screen
 import view.analyzer_review_screen
 Builder.load_file("src/view/analyzer_load_screen.kv")
 Builder.load_file("src/view/analyzer_review_screen.kv")
+
+def descendants(rule):
+    for child in rule.children:
+        yield child
+        yield from descendants(child)
+
+# Resolve inherited KV rules as Kivy does: an extra layout can intercept
+# touches even though the file entries remain visible underneath it.
+for widget_name, child_name in (
+    ("AnalyzerFileChooserListView", "AnalyzerFileChooserListLayout"),
+    ("AnalyzerFileChooserListLayout", "TreeView"),
+):
+    target = Mock(spec=Factory.get(widget_name))
+    target.cls = []
+    children = [child for rule in Builder.match(target) for child in descendants(rule)]
+    if child_name.endswith("Layout"):
+        matching = [child for child in children if child.name.endswith("FileChooserListLayout")]
+    else:
+        matching = [child for child in children if child.name == child_name]
+    assert len(matching) == 1, (widget_name, [child.name for child in matching])
 print("kv-ok")
 """
 
@@ -295,3 +373,104 @@ print("kv-ok")
 
     assert proc.returncode == 0, proc.stderr or proc.stdout
     assert "kv-ok" in proc.stdout
+
+def test_recent_sessions_skip_stale_and_non_regular_entries(tmp_path, monkeypatch):
+    older = tmp_path / "older.json"
+    newer = tmp_path / "newer.json"
+    stale = tmp_path / "stale.json"
+    for path in (older, newer, stale):
+        path.write_text("{}", encoding="utf-8")
+    os.utime(older, (1, 1))
+    os.utime(newer, (2, 2))
+    (tmp_path / "directory.json").mkdir()
+    original_stat = Path.stat
+
+    def stat_entry(path, *args, **kwargs):
+        if path == stale:
+            raise FileNotFoundError("entry disappeared")
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_entry)
+    assert recent_session_paths(tmp_path) == [newer, older]
+
+
+def test_recent_sessions_report_unavailable_folder_and_recover(tmp_path, monkeypatch):
+    screen = AnalyzerLoadScreen()
+    folder = tmp_path / "saved"
+    selected = tmp_path / "selected.json"
+    selected.write_text(json.dumps(_sample_payload()), encoding="utf-8")
+    rescans = []
+    chooser = SimpleNamespace(path=str(tmp_path), selection=[str(selected)],
+                              _trigger_update=lambda: rescans.append(True))
+    screen.ids["filechooser"] = chooser
+    monkeypatch.setattr(screen, "default_saved_sessions_dir", lambda: folder)
+    screen.on_pre_enter()
+    assert "unavailable" in screen.recent_sessions_text
+    assert chooser.path == str(tmp_path)
+    assert rescans == [True]
+    assert "Games: 1" in screen.summary_text
+    selected.unlink()
+    screen.refresh_recent_sessions()
+    assert rescans == [True, True]
+    assert chooser.selection == []
+    assert screen.selected_path == ""
+
+    folder.mkdir()
+    (folder / "recovered.json").write_text("{}", encoding="utf-8")
+    screen.refresh_recent_sessions()
+    assert "recovered.json" in screen.recent_sessions_text
+    assert chooser.path == str(tmp_path)
+    screen.on_pre_enter()
+    assert chooser.path == str(folder)
+
+
+def test_session_loader_rejects_directory(tmp_path):
+    with pytest.raises(SessionFormatError, match="regular JSON"):
+        load_session_payload(tmp_path)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO required")
+def test_session_loader_rejects_fifo_before_read_and_after_open_race(tmp_path, monkeypatch):
+    selected = tmp_path / "selected.json"
+    fifo = tmp_path / "fifo.json"
+    os.mkfifo(fifo)
+    # Check no open is attempted for an observed FIFO.
+    original_open = os.open
+
+    def refuse_fifo(name, flags, *args, **kwargs):
+        assert Path(name) != fifo
+        return original_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refuse_fifo)
+    with pytest.raises(SessionFormatError, match="regular JSON"):
+        load_session_payload(fifo)
+    assert recent_session_paths(tmp_path) == []
+
+    selected.write_text("{}", encoding="utf-8")
+
+    def replace_then_open(name, flags, *args, **kwargs):
+        if Path(name) == selected:
+            assert flags & os.O_NONBLOCK
+            selected.unlink()
+            os.mkfifo(selected)
+        return original_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", replace_then_open)
+    with pytest.raises(SessionFormatError, match="regular JSON"):
+        load_session_payload(selected)
+
+def test_preview_reports_inaccessible_file(tmp_path, monkeypatch):
+    selected = tmp_path / "selected.json"
+    selected.write_text("{}", encoding="utf-8")
+    original_stat = Path.stat
+
+    def inaccessible(path, *args, **kwargs):
+        if path == selected:
+            raise PermissionError("session access denied")
+        return original_stat(path, *args, **kwargs)
+
+    screen = AnalyzerLoadScreen()
+    monkeypatch.setattr(Path, "stat", inaccessible)
+    screen.load_preview(selected)
+    assert "session access denied" in screen.status_text
+    assert "incompatible" in screen.summary_text

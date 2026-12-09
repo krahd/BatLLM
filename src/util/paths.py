@@ -8,10 +8,19 @@ import tempfile
 import sys
 from pathlib import Path
 
-from kivy.resources import resource_add_path
 
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+def _application_root() -> Path:
+    """The original repository in source mode, or PyInstaller's data root."""
+    if getattr(sys, "frozen", False):
+        root = getattr(sys, "_MEIPASS", None)
+        if not isinstance(root, str) or not root:
+            raise RuntimeError("Frozen BatLLM has no resource root")
+        return Path(root).resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+ROOT_DIR = _application_root()
 SRC_DIR = ROOT_DIR / "src"
 ASSETS_DIR = SRC_DIR / "assets"
 VIEW_DIR = SRC_DIR / "view"
@@ -86,6 +95,19 @@ def prompt_asset_dir() -> Path:
     return asset_path("prompts")
 
 
+def prompt_save_dir() -> Path:
+    """Keep user-created prompts outside a read-only frozen application."""
+    if getattr(sys, "frozen", False):
+        return active_batllm_home() / "prompts"
+    return prompt_asset_dir()
+
+
+def default_prompt_load_dir() -> Path:
+    """Prefer saved user prompts while retaining packaged examples as fallback."""
+    saved = prompt_save_dir()
+    return saved if saved.is_dir() else prompt_asset_dir()
+
+
 def theme_colors_path() -> Path:
     """Return the path to the Kivy theme colour properties file."""
     return view_path("theme_colors.properties")
@@ -139,8 +161,39 @@ def resolve_saved_sessions_dir(folder_name: str | Path) -> Path:
     return path
 
 
+def frozen_helper_executable() -> Path | None:
+    """Locate only the packaged sibling helper; never search ambient Python."""
+    if not getattr(sys, "frozen", False):
+        return None
+    executable = Path(sys.executable).resolve()
+    if sys.platform == "darwin":
+        # apps/BatLLM.app/Contents/MacOS/BatLLM
+        if (executable.parent.name != "MacOS"
+                or executable.parent.parent.name != "Contents"
+                or executable.parent.parent.parent.name != "BatLLM.app"):
+            return None
+        apps = executable.parents[3]
+    else:
+        # apps/BatLLM/BatLLM[.exe]
+        if executable.parent.name != "BatLLM":
+            return None
+        apps = executable.parents[1]
+    suffix = ".exe" if sys.platform.startswith("win") else ""
+    helper = apps / "BatLLM-Helper" / ("BatLLM-Helper" + suffix)
+    # A symlink or Windows junction in the parent directory must not redirect
+    # the exact sibling name to an executable elsewhere.
+    try:
+        if helper.resolve(strict=True) != helper or helper.is_symlink():
+            return None
+        return helper if helper.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def register_kivy_resource_paths() -> None:
     """Register the app resource directories with Kivy."""
+    from kivy.resources import resource_add_path
+
     for path in (
         SRC_DIR,
         ASSETS_DIR,

@@ -19,10 +19,16 @@ import shutil
 import tempfile
 import threading
 from pathlib import Path
+from functools import partial
 from typing import Any, Dict, List, Optional
 import yaml
-from llm.chat import Client as ChatClient
+from llm.chat import Client as ChatClient, completed_answer_text
+from modelito import AnswerDelta, ChatFinished
 from llm import service as ollama_service
+from llm import model_guidance, model_operations
+from view import installation_dialog, model_mutation_dialog
+from llm.downloads import PreparedDownload
+from llm.readiness import PreparedInventory
 from util.utils import show_confirmation_dialog
 from kivy.app import App
 from kivy.clock import Clock
@@ -142,14 +148,22 @@ class ConfigManager:
         self.backup()
         self.save(data)
 
+def _readiness_target_current(app, client, endpoint):
+    try:
+        return (app.ollama is client and ollama_service.readiness_backend() == "modelito"
+                and client.readiness_target() == endpoint)
+    except (TypeError, ValueError):
+        return False
+
+
 class OllamaClient:
     """Standalone-editor adapter using the application's endpoint and transport policy."""
-    def __init__(self, base_url='http://localhost', port=11434, timeout=None, model_timeouts=None):
-        self.base_url = base_url.rstrip('/')
-        self.port = port
+    def __init__(self, base_url='http://localhost', port=11434, timeout=None, model_timeouts=None,
+                 *, runtime_endpoint=None):
+        self.base_url, self.port = (base_url, port) if runtime_endpoint is None else runtime_endpoint
         self.timeout = timeout
         self.model_timeouts = model_timeouts or {}
-        self.client = ChatClient(ollama_service.endpoint_url(self.base_url, port, ""))
+
 
     def _options(self, model, num_predict):
         settings = {"timeout": ollama_service.resolve_request_timeout(
@@ -158,44 +172,87 @@ class OllamaClient:
             settings["num_predict"] = num_predict
         return settings
 
-    def _u(self, path):
-        return ollama_service.endpoint_url(self.base_url, self.port, path)
+    def _candidate_endpoint_values(self):
+        return self.base_url, self.port
 
-    def list_local_models(self):
-        return [{"name": name} for name in ollama_service.list_local_models(
-            url=self.base_url, port=self.port)]
+    def readiness_target(self):
+        return ollama_service.candidate_readiness_endpoint(*self._candidate_endpoint_values())
+
+    def list_local_models(self, *, backend=None, endpoint=None, timeout=5.0,
+                          cancellation=None, runtime_factory=None):
+        selected = ollama_service.readiness_backend(backend)
+        target = self.readiness_target() if endpoint is None else endpoint
+        inventory = ollama_service.inspect_inventory(
+            endpoint=target, timeout=timeout, backend=selected,
+            cancellation=cancellation, runtime_factory=runtime_factory)
+        return [{"name": name} for name in inventory.models]
 
     def run_once(self, model, prompt='test', num_predict=8):
-        return self.client.chat(model=model, messages=[{"role": "user", "content": prompt}],
-                                options=self._options(model, num_predict))["message"]["content"]
+        target = self.readiness_target()
+        result = ChatClient(target).chat(model=model, messages=[{"role": "user", "content": prompt}],
+                                         options=self._options(model, num_predict))
+        return completed_answer_text(result)
+
+    def _prepare_generation(self, model, prompt, num_predict=None):
+        endpoint = self.readiness_target()
+        request = partial(
+            ChatClient(endpoint).stream_events, model=model,
+            messages=[{"role": "user", "content": prompt}],
+            options=self._options(model, num_predict),
+        )
+        return endpoint, request
 
     def stream_generate(self, model, prompt, num_predict=None):
-        return self.client.stream_text(model=model, messages=[{"role": "user", "content": prompt}],
-                                       options=self._options(model, num_predict))
+        _, request = self._prepare_generation(model, prompt, num_predict)
+        return request()
 
-    def stop(self, model=None):
-        if model:
-            ollama_service.stop_model(model, url=self.base_url, port=self.port)
-            return {"ok": True}
-        return {"ok": ollama_service.stop_service(url=self.base_url, port=self.port) == 0}
+    def stop(self, model=None, *, backend=None, cancellation=None, runtime_factory=None):
+        if model is not None:
+            raise ValueError("Use the digest-confirmed model unload action.")
+        selected = ollama_service.lifecycle_backend(backend)
+        raw = self._candidate_endpoint_values()
+        target = ollama_service.lifecycle_target(llm={}, url=raw[0], port=raw[1], backend=selected)
+        result = ollama_service.stop_candidate_service(
+            target, cancellation=cancellation, runtime_factory=runtime_factory)
+        return {"ok": result.disposition == "already_stopped", "disposition": result.disposition,
+                "endpoint": result.endpoint, "message": ollama_service.lifecycle_stop_message(result)}
 
-    def delete_model(self, name):
-        return {"ok": ollama_service.delete_model(name, url=self.base_url, port=self.port)}
+    def pull_model(self, name, stream_callback=None, *, backend=None, cancellation=None,
+                   timeout=600.0, runtime_factory=None):
+        selected = ollama_service.download_backend(backend)
+        target = self._candidate_endpoint_values()
+        return self._pull_model_at_endpoint(
+            *target, name, stream_callback=stream_callback,
+            backend=selected, cancellation=cancellation, timeout=timeout,
+            runtime_factory=runtime_factory,
+        )
 
-    def pull_model(self, name, stream_callback=None):
+    def prepare_download(self):
+        target = self._candidate_endpoint_values()
+        return PreparedDownload(
+            ollama_service.candidate_download_endpoint(*target),
+            partial(OllamaClient._pull_model_at_endpoint, *target),
+        )
+
+    @staticmethod
+    def _pull_model_at_endpoint(base_url, port, name, stream_callback=None, *, backend=None,
+                                cancellation=None, timeout=600.0, runtime_factory=None):
+        selected = ollama_service.download_backend(backend)
         last = {}
         for state in ollama_service.download_model_progress(
-                name, timeout=600.0, url=self.base_url, port=self.port):
-            last = {"model": state.model, "phase": state.phase, "message": state.message,
-                    "progress": state.progress, "error": state.error}
+                name, timeout=timeout, url=base_url, port=port,
+                backend=selected, cancellation=cancellation, runtime_factory=runtime_factory):
+            last = ollama_service.download_state_event(state)
             if stream_callback:
                 stream_callback(last)
+        if last.get("verified") is not True:
+            raise RuntimeError("Download ended without verified completion.")
         return last
 
     @staticmethod
-    def list_remote_models():
+    def list_remote_models(*, url=None, port=None):
         return [{"name": entry.name, "installed": entry.installed}
-                for entry in ollama_service.list_remote_model_catalog()]
+                for entry in ollama_service.list_remote_model_catalog(url=url, port=port)]
 
 
 LLM_FIELDS = [
@@ -385,15 +442,15 @@ class SnapshotPanel(BoxLayout):
             info_popup('Error', str(e))
 
 class LocalModelsPanel(BoxLayout):
-    def __init__(self, list_fn, run_fn, stop_fn, delete_fn, set_model_fn, set_and_snapshot_fn, **kw):
+    def __init__(self, run_fn, set_model_fn, set_and_snapshot_fn,
+                 *, prepare_inventory_fn=None, mutation_client_fn=None, **kw):
         super().__init__(**kw)
         self.orientation = 'vertical'
-        self.list_fn = list_fn
         self.run_fn = run_fn
-        self.stop_fn = stop_fn
-        self.delete_fn = delete_fn
         self.set_model_fn = set_model_fn
         self.set_and_snapshot_fn = set_and_snapshot_fn
+        self.prepare_inventory_fn = prepare_inventory_fn
+        self.mutation_client_fn = mutation_client_fn
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.35, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
@@ -408,14 +465,44 @@ class LocalModelsPanel(BoxLayout):
         out_wrap.add_widget(self.output)
         self.add_widget(out_wrap)
     def refresh(self):
+        self._inventory_generation = getattr(self, "_inventory_generation", 0) + 1
+        generation = self._inventory_generation
+        try:
+            prepared = self.prepare_inventory_fn()
+        except Exception as exc:
+            self._invalidate_inventory()
+            info_popup('Error', f'List failed: {exc}')
+            return
+        if getattr(self, "_inventory_endpoint", None) != prepared.endpoint:
+            self._invalidate_inventory()
+            self._inventory_endpoint = prepared.endpoint
+
+        def current():
+            if generation != self._inventory_generation:
+                return False
+            if not prepared.is_current():
+                self._invalidate_inventory()
+                return False
+            return True
+
+        def failed(message):
+            if current():
+                self._invalidate_inventory()
+                info_popup('Error', f'List failed: {message}')
+
         def work():
             try:
-                models = self.list_fn()
+                models = prepared.list_models()
                 names = [m.get('name', '') for m in models if m.get('name')]
-                Clock.schedule_once(lambda *_: self._update(names))
+                Clock.schedule_once(lambda *_: self._update(names) if current() else None)
             except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'List failed: {message}'))
+                Clock.schedule_once(lambda *_, message=str(e): failed(message))
         threading.Thread(target=work, daemon=True).start()
+    def _invalidate_inventory(self):
+        self._inventory_endpoint = None
+        self.spinner.values = []
+        self.spinner.text = '(refresh)'
+        self.output.text = 'Model inventory unavailable. Refresh to inspect the endpoint.'
     def _update(self, names):
         self.spinner.values = names
         self.spinner.text = names[0] if names else '(refresh)'
@@ -431,35 +518,40 @@ class LocalModelsPanel(BoxLayout):
             except Exception as e:
                 Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Run failed: {message}'))
         threading.Thread(target=work, daemon=True).start()
+    def _request_candidate_mutation(self, operation, name):
+        client = self.mutation_client_fn()
+        def verified(result):
+            self.output.text = (
+                f"{operation.capitalize()} verified: {result.model} at {result.endpoint}")
+            if operation == "delete":
+                self.refresh()
+        model_mutation_dialog.request_mutation(
+            self, operation=operation, model=name, get_endpoint=client.readiness_target,
+            set_status=lambda message: setattr(self.output, "text", message),
+            on_verified=verified,
+            context_current=lambda: self.mutation_client_fn() is client and self.spinner.text == name,
+        )
+
     def stop(self):
         n = self.spinner.text
         if not n or n.startswith('('):
             return info_popup('Stop', 'Select a model to unload')
-        def confirmed():
-            def work():
-                try:
-                    out = self.stop_fn(n)
-                    Clock.schedule_once(lambda *_: setattr(self.output, 'text', f'Stop: {out}'))
-                except Exception as exc:
-                    Clock.schedule_once(lambda *_, message=str(exc): info_popup('Error', message))
-            threading.Thread(target=work, daemon=True).start()
-        show_confirmation_dialog('Unload Model', f"Unload '{n}' from the shared Ollama service?", confirmed)
-
+        try:
+            model_operations.model_operations_backend()
+            self._request_candidate_mutation("unload", n)
+            return
+        except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+            return info_popup('Error', str(exc))
     def delete(self):
         n = self.spinner.text
         if not n or n.startswith('('):
             return info_popup('Delete', 'Select model')
-        def confirmed():
-            def work():
-                try:
-                    out = self.delete_fn(n)
-                    Clock.schedule_once(lambda *_: setattr(self.output, 'text', f'Delete: {out}'))
-                    Clock.schedule_once(lambda *_: self.refresh())
-                except Exception as exc:
-                    Clock.schedule_once(lambda *_, message=str(exc): info_popup('Error', message))
-            threading.Thread(target=work, daemon=True).start()
-        show_confirmation_dialog('Delete Model', f"Delete '{n}' from the configured Ollama service?", confirmed)
-
+        try:
+            model_operations.model_operations_backend()
+            self._request_candidate_mutation("delete", n)
+            return
+        except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+            return info_popup('Error', str(exc))
     def set_model(self):
         n = self.spinner.text
         if not n or n.startswith('('):
@@ -480,17 +572,24 @@ class LocalModelsPanel(BoxLayout):
             info_popup('Error', str(e))
 
 class RemoteModelsPanel(BoxLayout):
-    def __init__(self, list_fn, pull_fn, **kw):
+    def __init__(self, list_fn, pull_fn, *, prepare_download_fn=None, **kw):
         super().__init__(**kw)
         self.orientation = 'vertical'
         self.list_fn = list_fn
         self.pull_fn = pull_fn
+        self.prepare_download_fn = prepare_download_fn
+        self._download_generation = 0
+        self._download_cancellation = None
         row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT, spacing=6)
         self.spinner = Spinner(text='(refresh)', values=[], size_hint_x=0.55, font_size=FONT_SMALL)
         row.add_widget(self.spinner)
-        for label, cb in [('Refresh', self.refresh), ('Pull', self.pull)]:
-            b = Button(text=label, size_hint_x=None, width=170, font_size=FONT_SMALL)
+        actions = [('Refresh', self.refresh), ('Small models', self.show_small_models), ('Pull', self.pull)]
+        for label, cb in actions:
+            b = Button(text=label, size_hint_x=None, width=230 if label == 'Small models' else 170,
+                       font_size=FONT_SMALL)
             b.bind(on_release=lambda *_, _cb=cb: _cb())
+            if label == 'Pull':
+                self.pull_button = b
             row.add_widget(b)
         self.add_widget(row)
         self.model_name = TextInput(hint_text='Model name from https://ollama.com/library',
@@ -502,6 +601,12 @@ class RemoteModelsPanel(BoxLayout):
         out_wrap.add_widget(self.output)
         self.add_widget(out_wrap)
     def refresh(self):
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
+        generation = self._remote_catalogue_generation
+
+        def current():
+            return generation == self._remote_catalogue_generation
+
         def work():
             try:
                 models = self.list_fn()
@@ -510,31 +615,106 @@ class RemoteModelsPanel(BoxLayout):
                     nm = m.get('name') or m.get('id') or ''
                     if nm:
                         names.append(nm)
-                Clock.schedule_once(lambda *_: self._update(names))
-            except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Remote list failed: {message}'))
+                Clock.schedule_once(lambda *_: self._update(names) if current() else None)
+            except Exception as exc:
+                def failed(*_, message=str(exc)):
+                    if current():
+                        info_popup('Error', f'Remote list failed: {message}')
+                Clock.schedule_once(failed)
         threading.Thread(target=work, daemon=True).start()
     def _update(self, names):
         self.spinner.values = names
         self.spinner.text = names[0] if names else '(refresh)'
         self.output.text = f'Found {len(names)} remote models.'
+    def show_small_models(self):
+        """Display static exact-tag options without selecting or downloading one."""
+        if getattr(self, '_download_cancellation', None) is not None:
+            return
+        choices = model_guidance.small_model_choices()
+        if not choices:
+            self.output.text = 'Small model guidance unavailable; enter a model name instead.'
+            return
+        self._remote_catalogue_generation = getattr(self, '_remote_catalogue_generation', 0) + 1
+        self.spinner.values = [choice.name for choice in choices]
+        self.spinner.text = '(select small model)'
+        self.output.text = (
+            model_guidance.guidance_note(choices)
+            + '\nSelect a tag or enter a model name. Manual entry takes precedence.'
+        )
+
     def pull(self):
+        if getattr(self, '_download_cancellation', None) is not None:
+            self.cancel_active_download()
+            return
         raw = self.model_name.text.strip() or self.spinner.text
         try:
             name = ollama_service.validate_model_name(raw)
+            backend = ollama_service.download_backend()
+            prepare = getattr(self, 'prepare_download_fn', None)
+            if not callable(prepare):
+                raise ValueError('Downloads require an explicitly bound endpoint.')
+            prepared = prepare()
         except ValueError as exc:
             return info_popup('Pull', str(exc))
         def confirmed():
-            self.output.text = f'Pulling {name}...\n'
-            def work():
-                try:
-                    last = self.pull_fn(name, stream_callback=lambda obj: Clock.schedule_once(
-                        lambda *_, event=obj: self._append(json.dumps(event))))
-                    Clock.schedule_once(lambda *_: self._append(f'Done: {last}'))
-                except Exception as exc:
-                    Clock.schedule_once(lambda *_, message=str(exc): info_popup('Pull failed', message))
-            threading.Thread(target=work, daemon=True).start()
-        show_confirmation_dialog('Download Model', f"Download model '{name}' now?", confirmed)
+            return self._pull_candidate(name, backend, prepared)
+        target = f" using Ollama at {prepared.endpoint}"
+        show_confirmation_dialog('Download Model', f"Download model '{name}'{target} now?", confirmed)
+
+    def _post_download_update(self, generation, action):
+        def update(*_):
+            if generation == self._download_generation:
+                action()
+        Clock.schedule_once(update)
+
+    def _finish_candidate_download(self):
+        self._download_cancellation = None
+        self.pull_button.text = 'Pull'
+
+    def cancel_active_download(self):
+        token = self._download_cancellation
+        if token is None:
+            return False
+        self._download_generation += 1
+        self._finish_candidate_download()
+        token.cancel()
+        self._append('Download cancelled. Server download status is unknown.')
+        return True
+
+    def _pull_candidate(self, name, backend, prepared):
+        if self._download_cancellation is not None:
+            return
+        try:
+            cancellation = ollama_service.new_download_cancellation(backend)
+        except Exception as exc:
+            return info_popup('Pull failed', str(exc))
+        self._download_generation += 1
+        generation = self._download_generation
+        self._download_cancellation = cancellation
+        self.pull_button.text = 'Cancel'
+        self.output.text = f'Pulling {name} at {prepared.endpoint}...\n'
+
+        def progress(event):
+            def update():
+                self._append(json.dumps(event))
+                if event.get('verified') is True:
+                    self._finish_candidate_download()
+            self._post_download_update(generation, update)
+
+        def work():
+            try:
+                last = prepared.pull(name, stream_callback=progress,
+                                     backend=backend, cancellation=cancellation)
+                if not isinstance(last, dict) or last.get('verified') is not True:
+                    raise RuntimeError('Download ended without verified completion.')
+                self._post_download_update(generation, lambda: self._append(f'Done: {last}'))
+            except ollama_service.DownloadCancelled as exc:
+                self._post_download_update(generation, lambda message=str(exc): self._append(message))
+            except Exception as exc:
+                self._post_download_update(generation, lambda message=str(exc): info_popup('Pull failed', message))
+            finally:
+                self._post_download_update(generation, self._finish_candidate_download)
+        threading.Thread(target=work, daemon=True).start()
 
     def _append(self, text): self.output.text += text + '\n'
 
@@ -566,24 +746,55 @@ class ConsolePanel(BoxLayout):
         self._gen_thread = None
         self._stop_flag = False
     def refresh_models(self):
+        self._inventory_generation = getattr(self, "_inventory_generation", 0) + 1
+        generation = self._inventory_generation
+        try:
+            prepared = self.app_ref._prepare_inventory()
+        except Exception as exc:
+            self._invalidate_inventory()
+            info_popup('Error', f'Model list failed: {exc}')
+            return
+        if getattr(self, "_inventory_endpoint", None) != prepared.endpoint:
+            self._invalidate_inventory()
+            self._inventory_endpoint = prepared.endpoint
+
+        def current():
+            if generation != self._inventory_generation:
+                return False
+            if not prepared.is_current():
+                self._invalidate_inventory()
+                return False
+            return True
+
+        def failed(message):
+            if current():
+                self._invalidate_inventory()
+                info_popup('Error', f'Model list failed: {message}')
+
         def work():
             try:
-                models = self.app_ref._local_models()
+                models = prepared.list_models()
                 names = [m.get('name', '') for m in models if m.get('name')]
-                Clock.schedule_once(lambda *_: self._set_models(names))
+                Clock.schedule_once(lambda *_: self._set_models(names) if current() else None)
             except Exception as e:
-                Clock.schedule_once(lambda *_, message=str(e): info_popup('Error', f'Model list failed: {message}'))
+                Clock.schedule_once(lambda *_, message=str(e): failed(message))
         threading.Thread(target=work, daemon=True).start()
+    def _invalidate_inventory(self):
+        self._inventory_endpoint = None
+        self.model_spinner.values = []
+        self.model_spinner.text = '(models)'
     def _set_models(self, names: List[str]):
         self.model_spinner.values = names
         self.model_spinner.text = names[0] if names else '(models)'
     def stop(self):
-        # Cancel only this console's output. The worker closes its iterator on exit;
-        # a pending transport read remains bounded by the request deadline.
+        # Retire queued output before closing the client-side transport.
         self._stop_flag = True
         cancelled = getattr(self, "_cancel_generation", None)
         if cancelled is not None:
             cancelled.set()
+        stream = getattr(self, "_active_stream", None)
+        if stream is not None:
+            stream.close()
 
     def generate(self):
         if self._gen_thread and self._gen_thread.is_alive():
@@ -594,26 +805,44 @@ class ConsolePanel(BoxLayout):
         prompt = self.prompt.text.strip()
         if not prompt:
             return info_popup('Generate', 'Enter prompt')
+        client = self.app_ref.ollama
+        try:
+            endpoint, request = client._prepare_generation(model, prompt)
+        except Exception as exc:
+            return info_popup('Error', str(exc))
         self.output.text = ''
         self._stop_flag = False
         cancelled = threading.Event()
         self._cancel_generation = cancelled
+
+        def current():
+            return (self._cancel_generation is cancelled and not cancelled.is_set()
+                    and _readiness_target_current(self.app_ref, client, endpoint))
+
         def work():
             stream = None
             try:
-                stream = self.app_ref.ollama.stream_generate(model, prompt)
-                for fragment in stream:
-                    if cancelled.is_set():
+                if not current():
+                    return
+                stream = request()
+                self._active_stream = stream
+                if not current():
+                    return
+                for event in stream:
+                    if not current():
                         break
-                    if fragment:
-                        Clock.schedule_once(lambda _dt, text=str(fragment):
-                                            self._append(text) if not cancelled.is_set() else None)
+                    if isinstance(event, ChatFinished):
+                        completed_answer_text(event.response)
+                    elif isinstance(event, AnswerDelta):
+                        Clock.schedule_once(lambda _dt, text=event.text:
+                                            self._append(text) if current() else None)
             except Exception as exc:
                 if not cancelled.is_set():
                     Clock.schedule_once(lambda *_, message=str(exc): info_popup('Error', message)
-                                        if not cancelled.is_set() else None)
+                                        if current() else None)
             finally:
-                if stream is not None and hasattr(stream, 'close'):
+                self._active_stream = None
+                if stream is not None:
                     stream.close()
         self._gen_thread = threading.Thread(target=work, daemon=True)
         self._gen_thread.start()
@@ -642,6 +871,9 @@ class BatLLMConfigApp(App):
         btn_test.bind(on_release=lambda *_: self.test_connection())
         path_row.add_widget(btn_load)
         path_row.add_widget(btn_test)
+        setup = Button(text="Ollama setup", size_hint_x=None, width=220, font_size=FONT_SMALL)
+        setup.bind(on_release=lambda *_: self.request_install_ollama())
+        path_row.add_widget(setup)
         root.add_widget(path_row)
         save_row = BoxLayout(size_hint_y=None, height=ROW_HEIGHT - 4, spacing=1)
         for label, cb in [('Save LLM', self.save_llm), ('Save RAW', self.save_raw_yaml),
@@ -661,11 +893,13 @@ class BatLLMConfigApp(App):
         self._add_tab(self.tabs, 'Snapshots', self.snap_panel)
         self.other_panel = OtherSettingsPanel()
         self._add_tab(self.tabs, 'Other', self.other_panel)
-        self.local_panel = LocalModelsPanel(self._local_models, self._run_model,
-                                            self._stop_models, self._delete_model,
-                                            self._set_llm_model, self._set_llm_model_and_snapshot)
+        self.local_panel = LocalModelsPanel(self._run_model,
+                                            self._set_llm_model, self._set_llm_model_and_snapshot,
+                                            prepare_inventory_fn=self._prepare_inventory,
+                                            mutation_client_fn=lambda: self.ollama)
         self._add_tab(self.tabs, 'Local Models', self.local_panel)
-        self.remote_panel = RemoteModelsPanel(self._remote_models, self._pull_model)
+        self.remote_panel = RemoteModelsPanel(
+            self._remote_models, self._pull_model, prepare_download_fn=self._prepare_download)
         self._add_tab(self.tabs, 'Remote Models', self.remote_panel)
         self.console_panel = ConsolePanel(self)
         self._add_tab(self.tabs, 'Console', self.console_panel)
@@ -693,16 +927,15 @@ class BatLLMConfigApp(App):
                 pass
         self.tabs.do_layout()
     def _ensure_config_file(self, path: str):
-        if os.path.exists(path):
-            return
+        """Prepare the user config location without writing any values.
+
+        A missing user file means "use shipped defaults"; ``load_config_data``
+        already handles that. Writing placeholder values here would override
+        the shipped model, timeout and context defaults.
+        """
         base = os.path.dirname(path)
         if base:
             os.makedirs(base, exist_ok=True)
-        minimal = {'llm': {'url': 'http://localhost', 'port': 11434, 'model': '',
-                           'temperature': None, 'top_p': None, 'top_k': None, 'timeout': 10.0,
-                           'max_tokens': None, 'stop': None, 'seed': None, 'num_thread': None,
-                           'num_ctx': None, 'num_predict': None}}
-        ConfigManager(path).save(minimal)
     # Unified load/save methods (duplicates removed)
     def load_config(self):
         # Ensure cfg_path exists (can be called before build finishes)
@@ -775,19 +1008,73 @@ class BatLLMConfigApp(App):
     def _write_cfg(self, cfg: Dict[str, Any]): self._mgr().save(cfg)
     def _update_ollama_from_cfg(self, cfg: Dict[str, Any]):
         llm = cfg.get('llm', {}) if isinstance(cfg.get('llm'), dict) else {}
-        url = (llm.get('url') or 'http://localhost').rstrip('/')
-        port = int(llm.get('port') or 11434)
-        self.ollama = OllamaClient(url, port, llm.get('timeout'), llm.get('model_timeouts'))
+        raw_url, raw_port = llm.get('url'), llm.get('port')
+        installation_dialog.retire_setup(self)
+        self.ollama = OllamaClient(
+            "http://localhost" if raw_url is None else raw_url,
+            11434 if raw_port is None else raw_port, llm.get("timeout"), llm.get("model_timeouts"))
+        for name in ("local_panel", "console_panel"):
+            panel = getattr(self, name, None)
+            if panel is None:
+                continue
+            if name == "console_panel" and getattr(panel, "_cancel_generation", None) is not None:
+                panel.stop()
+            if getattr(panel, "_inventory_endpoint", None) is not None:
+                panel._inventory_generation = getattr(panel, "_inventory_generation", 0) + 1
+                panel._invalidate_inventory()
+    def request_install_ollama(self):
+        client = self.ollama
+        installation_dialog.request_setup(
+            self, get_endpoint=client.readiness_target, set_status=self._set_status,
+            context_current=lambda: self.ollama is client)
+
     def test_connection(self):
+        self._inspection_generation = getattr(self, "_inspection_generation", 0) + 1
+        try:
+            ollama_service.readiness_backend()
+            self._test_runtime_connection()
+            return
+        except Exception as exc:
+            self._set_status('Ollama unavailable')
+            info_popup('Ollama', f'Unavailable: {exc}')
+            return
+
+    def _test_runtime_connection(self):
+        self._inspection_generation = getattr(self, "_inspection_generation", 0) + 1
+        generation = self._inspection_generation
+        client = self.ollama
+        endpoint = client.readiness_target()
+
+        def update(inspection=None, error=None):
+            if (generation != self._inspection_generation
+                    or not _readiness_target_current(self, client, endpoint)):
+                return
+            if inspection is not None and inspection.failure is None and inspection.verified_runtime is True:
+                self._set_status(f'Ollama protocol verified at {endpoint}; model readiness not tested')
+                return
+            self._set_status('Ollama unavailable')
+            if inspection is not None and inspection.failure is not None:
+                error = f'{inspection.failure.message} {inspection.failure.action}'
+            info_popup('Ollama', f'Unavailable: {error or "Protocol not verified"}')
+
         def work():
             try:
-                self.ollama.list_local_models()
-                Clock.schedule_once(lambda *_: self._set_status('Ollama OK'))
-            except Exception as e:
-                msg = str(e)
-                Clock.schedule_once(lambda *_: (self._set_status('Ollama unavailable'),
-                                                info_popup('Ollama', f'Unavailable: {msg}')))
+                inspection = ollama_service.inspect_runtime(endpoint=endpoint, backend="modelito")
+            except Exception as exc:
+                Clock.schedule_once(lambda *_, message=str(exc): update(error=message))
+                return
+            Clock.schedule_once(lambda *_: update(inspection=inspection))
+
         threading.Thread(target=work, daemon=True).start()
+
+    def _prepare_inventory(self):
+        ollama_service.readiness_backend()
+        client = self.ollama
+        endpoint = client.readiness_target()
+        return PreparedInventory(
+            endpoint, partial(client.list_local_models, backend="modelito", endpoint=endpoint),
+            lambda: _readiness_target_current(self, client, endpoint),
+        )
     def _set_status(self, msg: str): self.status.text = msg
     def _snap_list(self) -> List[str]: return self._mgr().list_snapshots(self._snapshot_dir())
     def _snap_activate(self, path: str):
@@ -809,16 +1096,6 @@ class BatLLMConfigApp(App):
             return self.ollama.run_once(model=name, prompt='ping', num_predict=8)
         except Exception as e:
             return f'Error: {e}'
-    def _stop_models(self, name: Optional[str] = None) -> Dict[str, Any]:
-        try:
-            return self.ollama.stop(model=name)
-        except Exception as e:
-            return {'error': str(e)}
-    def _delete_model(self, name: str) -> Dict[str, Any]:
-        try:
-            return self.ollama.delete_model(name)
-        except Exception as e:
-            return {'error': str(e)}
     def _set_llm_model(self, name: str):
         cfg = self._read_cfg()
         llm = cfg.get('llm', {}) or {}
@@ -836,9 +1113,12 @@ class BatLLMConfigApp(App):
         self.snap_panel.refresh()
         return snap
     def _remote_models(self):
-        return OllamaClient.list_remote_models()
-    def _pull_model(self, name: str, stream_callback=None) -> Dict[str, Any]:
-        return self.ollama.pull_model(name, stream_callback=stream_callback)
+        return OllamaClient.list_remote_models(
+            url=self.ollama.base_url, port=self.ollama.port)
+    def _pull_model(self, name: str, stream_callback=None, **kwargs) -> Dict[str, Any]:
+        return self.ollama.pull_model(name, stream_callback=stream_callback, **kwargs)
+    def _prepare_download(self):
+        return self.ollama.prepare_download()
 
 if __name__ == '__main__':
     BatLLMConfigApp().run()

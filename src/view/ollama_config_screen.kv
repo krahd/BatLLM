@@ -272,12 +272,22 @@
                     halign: "left"
                     text_size: self.width, None
 
-                Button:
-                    text: "Enter model name"
-                    font_size: sp(18)
+                BoxLayout:
                     size_hint_y: None
                     height: dp(42)
-                    on_press: root.enter_remote_model_name()
+                    spacing: dp(8)
+
+                    Button:
+                        text: "Enter model name"
+                        font_size: sp(18)
+                        on_press: root.enter_remote_model_name()
+
+                    Button:
+                        text: "Small model options"
+                        font_size: sp(18)
+                        size_hint_x: 1
+                        opacity: 1
+                        on_press: root.open_small_model_selector()
 
                 BoxLayout:
                     size_hint_y: None
@@ -299,12 +309,13 @@
                         on_press: root.open_remote_model_selector()
 
                     Button:
-                        text: "Download Selected"
+                        text: "Cancel Download" if root.download_cancellable else "Download Selected"
+                        disabled: root.download_in_progress and not root.download_cancellable
                         font_size: sp(18)
                         size_hint_x: 0.28
                         background_color: .6, .8, .9, .8
                         color: 1, 1, 1, 1
-                        on_press: root.request_pull_selected_model()
+                        on_press: root.cancel_active_download() if root.download_cancellable else root.request_pull_selected_model()
 
                 Label:
                     text: root.selected_remote_timeout_details

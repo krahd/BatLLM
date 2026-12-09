@@ -17,7 +17,7 @@ The project is both playable software and a research and teaching instrument. It
 | Repository version | `0.3.6` |
 | Python | `3.10`, `3.11`, or `3.12` (`3.12` recommended) |
 | Platforms | macOS, Linux, and Windows |
-| Model runtime | Local Ollama, accessed through `modelito` |
+| Model runtime | Ollama by default, or OpenAI Responses with per-move consent |
 | Game mode | Two human players, two model-mediated bots |
 | Analysis | Saved-session review in the built-in or standalone Game Analyzer |
 | Licence | MIT |
@@ -47,6 +47,10 @@ brew install krahd/tap/batllm
 batllm
 ```
 
+The formula is published with tagged releases. If Homebrew reports that
+`batllm` is unavailable, the current version has not been published to the tap
+yet; install from source instead.
+
 Launch the standalone analyser with:
 
 ```bash
@@ -58,15 +62,20 @@ batllm-analyzer
 ```bash
 git clone https://github.com/krahd/BatLLM.git
 cd BatLLM
-python3 -m venv .venv_BatLLM
+python3.12 -m venv .venv_BatLLM
 source .venv_BatLLM/bin/activate
 python -m pip install -r requirements.txt
 python run_batllm.py
 ```
 
-On Windows PowerShell, activate the environment with:
+Install Python 3.12 first. The unversioned `python3` or `py` command may select an
+unsupported interpreter. For workshop work, clone your personal fork instead of
+the canonical repository; see [workshop forks](docs/CONTRIBUTING.md#workshop-forks).
+
+On Windows PowerShell, create and activate the environment with:
 
 ```powershell
+py -3.12 -m venv .venv_BatLLM
 .\.venv_BatLLM\Scripts\Activate.ps1
 ```
 
@@ -76,7 +85,7 @@ Launch the standalone analyser from a source checkout with:
 python run_game_analyzer.py
 ```
 
-BatLLM requires a local Ollama installation for normal play. The application can open the official installer and can start, stop, and manage the configured local Ollama service.
+Ollama is the default gameplay provider. The application can open its installer and manage the local service. To play through OpenAI, choose **Settings → Gameplay provider → OpenAI**, enter a model and API key, then apply the settings. BatLLM asks before each hosted move. [OpenAI gameplay and key storage](docs/USER_GUIDE.md#playing-through-openai)
 
 > [!CAUTION]
 > BatLLM's Ollama controls operate on the real local Ollama installation. Starting or stopping Ollama, downloading a model, or deleting a model can affect other tools on the same machine.

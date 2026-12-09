@@ -17,18 +17,22 @@ BatLLM is a Python/Kivy game, a research artefact, and an educational project. C
 
 For larger features or architecture changes, open an issue before implementation.
 
+In the canonical `krahd/BatLLM` repository, `krahd` is the sole maintainer. They may merge their own pull requests once the branch is up to date with `main` and the required status checks pass. Review by another contributor is optional.
+
 ## Development setup
 
 ### Python
 
 BatLLM supports Python `3.10`, `3.11`, and `3.12`. Python `3.12` is recommended.
+Install it before creating the environment; an unversioned `python3` or `py`
+may select a newer, unsupported interpreter.
 
 macOS and Linux:
 
 ```bash
 git clone https://github.com/krahd/BatLLM.git
 cd BatLLM
-python3 -m venv .venv_BatLLM
+python3.12 -m venv .venv_BatLLM
 source .venv_BatLLM/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
@@ -39,7 +43,7 @@ Windows PowerShell:
 ```powershell
 git clone https://github.com/krahd/BatLLM.git
 cd BatLLM
-py -m venv .venv_BatLLM
+py -3.12 -m venv .venv_BatLLM
 .\.venv_BatLLM\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
@@ -63,13 +67,76 @@ The repository also contains `scripts/cmr-r`, a small Unix convenience launcher 
 
 ### Ollama
 
-Most tests do not require Ollama. Live gameplay and the explicitly live test mode require:
+Most tests use isolated fixtures. Live Ollama gameplay and the explicitly live Ollama test mode require:
 
 - the `ollama` CLI;
 - a reachable local Ollama service; and
 - at least one installed model.
 
 BatLLM uses `modelito` for gameplay requests and model-management helpers. The repository-supported version is pinned in `requirements.txt`; contributors should install the complete requirements file rather than installing individual packages manually.
+
+## Workshop forks
+
+The coordinator forks canonical `krahd/BatLLM` into the workshop organisation.
+Students then fork that workshop repository into their own accounts. Use the
+reviewed canonical `main` as the starting point; old audit or stabilisation
+branches are not alternative workshop baselines.
+
+| Checkout | `origin` | `upstream` | Pull request destination |
+| --- | --- | --- | --- |
+| Coordinator | workshop organisation's BatLLM fork | `https://github.com/krahd/BatLLM.git` | canonical repository for selected upstream contributions |
+| Student | student's BatLLM fork | workshop organisation's BatLLM fork | workshop repository |
+
+Clone the appropriate fork URL, then follow the Python 3.12 setup above. Add the
+corresponding `upstream` URL with `git remote add upstream URL`, replacing `URL`
+with the repository URL from the table. Check `git remote -v` and the target
+repository shown on GitHub before opening a pull request. Use one task branch
+per issue, with ordinary pull requests into the workshop's `main`.
+
+Enable GitHub Actions on the workshop fork and protect its `main` with the
+available test checks. Keep upstream publishing credentials out of forks; the
+Homebrew publishing job runs only in `krahd/BatLLM`.
+
+The normal BatLLM setup installs the published `modelito==1.5.2`. A Modelito fork
+is needed only for library changes. To test such changes, install the local
+Modelito checkout into the active BatLLM environment with
+`python -m pip install -e ../modelito`, then rerun BatLLM's non-live suite. Record
+both repositories' commit IDs in the pull request. Restore the published
+dependency with `python -m pip install --force-reinstall modelito==1.5.2` before
+checking the standard workshop baseline again.
+
+Modelito's [consolidation plan](https://github.com/krahd/modelito/pull/28) remains
+maintainer-led; [BatLLM #75](https://github.com/krahd/BatLLM/issues/75) tracks its
+consumer migration. Direct reusable provider/runtime work upstream rather than
+adding independent implementations to the workshop game. Defer the Modelito
+workshop fork until the local interfaces and BatLLM integration are stable.
+Normal workshop installations continue to use the verified published dependency.
+
+The integration branch uses typed Modelito by default. Ordinary CI installs the verified public wheel. Additional consumer jobs compare the installed code to the release source and exercise the native runtime. See the [local integration contract](MODELITO_INTEGRATION.md).
+
+Before the first session, run:
+
+```bash
+python run_tests.py non-live
+python tools/check_docs.py
+python -m pip check
+```
+
+For desktop play, install Ollama and download the agreed small model beforehand
+(the shipped default is `smollm2`; `ollama pull smollm2` downloads it). Select that
+installed model in **Settings → Ollama Config**. Expand the game window if
+headings or footer controls overlap at 800×600. Pre-downloading also avoids spending classroom time on model transfers.
+
+An exercise without Ollama or a graphical display is also available:
+
+```bash
+python run_batllm_research.py --provider scripted --output saved_sessions/workshop-v3.json
+python run_batllm_verify.py saved_sessions/workshop-v3.json
+```
+
+This creates a scripted v3 trace for the CLI verifier. It does not run an LLM and
+does not create a v2 desktop Game Analyzer save. Keep a short issue/PR record of
+the problem, change, validation and remaining uncertainty for each task.
 
 ## Repository structure
 
@@ -108,6 +175,12 @@ flowchart LR
     H --> G[GameBoard]
     G --> O[OllamaConnector]
     O --> M[modelito]
+    G --> C[OpenAI move confirmation]
+    C --> OC[OpenAIGameConnector]
+    OC --> M
+    M --> OA[OpenAI Responses]
+    OA --> OC
+    OC --> G
     M --> L[Local Ollama model]
     L --> O
     O --> G
@@ -122,8 +195,8 @@ flowchart LR
 
 1. `HomeScreen` collects one prompt per player.
 2. `GameBoard` starts the round when both prompts are ready.
-3. `OllamaConnector` builds the model messages and maintains independent or shared histories.
-4. The shared `src/llm/chat.py` adapter uses strict Modelito 1.4.6 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
+3. The connector builds model messages and maintains independent or shared histories. OpenAI requires fresh consent on the Kivy thread before the bot queues each move. Each desktop approval is consumed at dispatch, including failed attempts, and cannot be reused; headless research retains its separately consented multi-play policy. It uses one attempt and its own model and output budget.
+4. The shared `src/llm/chat.py` adapter uses typed Modelito 1.5.2 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
 5. `replay_engine.parse_model_response()` converts the returned text into BatLLM's bounded command grammar.
 6. The live bot executes the command.
 7. `HistoryManager` records prompts, responses, commands, states, and outcomes.
@@ -132,7 +205,7 @@ Cancelled rounds restore their initial conversation snapshot; each new game rece
 
 ### Saved sessions and analysis
 
-The graphical application exports session schema v2. Each saved round includes a frozen gameplay-settings snapshot; the top-level envelope also records model/runtime metadata. Only completed turns are exported.
+The graphical application exports session schema v2. New desktop rounds include the provider and configured model alongside their frozen gameplay-settings snapshot; the top-level envelope also records model/runtime metadata. Only completed turns are exported.
 
 The Game Analyzer validates the saved file, replays the ordered commands using the frozen rules, and reports state differences, response–command disagreement, and continuity breaks between turns. Legacy top-level list exports are intentionally rejected.
 
@@ -215,7 +288,9 @@ export KIVY_NO_CONSOLELOG=1
 export PYTHONPATH=src
 ```
 
-Tests already set an isolated `BATLLM_HOME`; do not point tests at user state.
+Tests already set an isolated `BATLLM_HOME` and remove inherited proxy settings
+for their test-owned HTTP endpoints; do not point tests at user state. These
+test fixtures do not change the application's proxy configuration.
 
 ### Lint and compilation
 
@@ -246,6 +321,8 @@ doxygen docs/code/dox_config.properties
 Review generated changes carefully; `docs/code/` is large and noisy.
 
 ### Packaging checks
+
+Bundle installers check the default interpreter, then supported versioned interpreters, before creating the environment. If Python 3.10–3.12 is unavailable they stop before installation. The installer smoke check also validates the created environment against the launchers' Python compatibility check.
 
 Release bundles and formula rendering:
 
@@ -325,6 +402,10 @@ python create_homebrew_formula.py \
   --github-tag v$(cat VERSION) \
   --formula-out /path/to/homebrew-krahd/Formula/batllm.rb
 ```
+
+Run the generator with Python 3.12 on Apple Silicon macOS. It embeds the wheels
+that `pip download` resolves for the host and refuses resolutions containing
+wheels for another platform.
 
 Tagged publication to `krahd/homebrew-tap` is handled by `.github/workflows/publish-homebrew-tap.yml` when the repository secret `HOMEBREW_TAP_TOKEN` is configured.
 

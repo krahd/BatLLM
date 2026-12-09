@@ -4,6 +4,159 @@
 
 ## Unreleased
 
+### Desktop OpenAI gameplay
+
+- Added an OpenAI selector, model-access check and per-move confirmation to the desktop game. Ollama remains the default.
+- Show sanitised OpenAI diagnostics in the player’s history and saved failed plays, with distinct messages for rate limits, credits, spending limits and model identity mismatches.
+- Added memory-only credential entry and optional macOS Keychain save/load. New desktop rounds record the provider and model in v2 exports.
+
+### Modelito 1.5.1 integration — 8 December 2026
+
+- Migrated gameplay, research, console streaming and conversation chat to typed responses.
+- Routed downloads, installation, readiness, inventory and local lifecycle through Modelito, with endpoint and digest checks before mutations.
+- Removed the direct Python Ollama SDK dependency. Retained the application timeout catalogue after measuring the source and wheel differences. [Integration contract](MODELITO_INTEGRATION.md)
+
+### Modelito model operations candidate — 4 December 2026
+
+- delegated explicit model deletion and standalone unload to typed Modelito operations after target-bound confirmation;
+- retained published dependency defaults and separate native acceptance gates.
+
+### Modelito installation candidate — 4 December 2026
+
+- delegated local installation discovery, user-mediated setup plans and explicit CLI version verification to Modelito #36;
+- shared the guarded setup interaction across management interfaces and exposed distinct headless outcomes;
+- retained published defaults and separate native installation, signature and readiness gates.
+
+### Modelito lifecycle candidate — 4 December 2026
+
+- added independent explicit lifecycle selection for application startup/quit,
+  the main configuration screen, helper CLI and standalone service adapter;
+- delegated direct local inspection, start/attach and provenance to Modelito,
+  preserving installation consent and the already-running no-warm-up branch;
+- captured endpoint, model, readiness backend, timeouts and preference destination
+  before work, and saved only a current successful preparation;
+- reported preserved services and unknown shutdown authority without claiming
+  termination; standalone confirmed model unload retains its separate meaning;
+- retained worker handles and bounded quit-time waits for cancelled startup
+  cleanup, with explicit uncertainty when cleanup remains incomplete; and
+- verified the combined candidate and published 1.4.9 baseline, preserving
+  default selections and the native, Windows ACL, release and removal gates.
+
+### Modelito readiness candidate — 4 December 2026
+
+- added separate explicit inventory, protocol inspection and model preparation
+  selection through Modelito; existing dependency defaults remain unchanged;
+- preserved model/preference timing and standalone Set/Run behaviour, captured
+  endpoint/model/timeout before asynchronous work, and retired stale results;
+- cleared obsolete model choices after target changes or failed inventory;
+- verified the combined candidate and published dependency baseline, with
+  independent review and separate native/release/removal gates.
+
+### Modelito download candidate — 4 December 2026
+
+- added explicit development selection of Modelito's native download runtime
+  through the shared service and both management interfaces;
+- preserved per-layer/unknown progress and required verified endpoint inventory
+  before success, with active cancellation and stale callback retirement;
+- bound model, backend and endpoint before confirmation so later configuration
+  changes cannot redirect an accepted operation;
+- rejected malformed endpoint inputs before normalisation and remote/cloud
+  aliases before claiming local download success; and
+- retained the named legacy path and published default pending release activation
+  and its explicit removal. Default A4 remains open.
+
+### Typed Modelito inference candidate — 4 December 2026
+
+- added explicit typed inference selection for desktop and research consumers,
+  returning Modelito's exact Response and checking completion before parsing;
+- preserved both retry policies, histories, command grammar, experimental
+  modes, cancellation rollback and standard v2/v3 exports;
+- separated optional readable reasoning and latest-response diagnostics, with
+  capture rejected under redacted/hashed research profiles;
+- tested the actual native HTTP path against loopback fixtures and the published
+  1.4.9 baseline; added CI against an exact upstream candidate revision; and
+- retained current release pins and defaults pending native/release acceptance.
+
+### Modelito consumer audit — 30 November 2026
+
+- verified the published Modelito 1.4.9 dependency through BatLLM's strict
+  adapter and connector; no application regression was reproduced;
+- added twelve wire-level regressions covering reasoning/tool-call chunks,
+  malformed answer fields, partial-stream errors and truncation, and gameplay
+  history rollback and recovery; and
+- retained the current runtime and Homebrew pins and the outstanding native
+  UI/download acceptance gates.
+
+### Modelito 1.4.9 dependency
+
+- updated the runtime and Homebrew dependency pins to Modelito 1.4.9, including
+  its stream and response contract repairs.
+
+### Homebrew publishing repair — 10 November 2026
+
+- moved the tap publishing job to an Apple Silicon macOS runner, because the
+  formula embeds the wheels that `pip download` resolves for the host and the
+  previous Linux runner would have produced Linux wheels for a macOS-only formula;
+- made the formula generator refuse dependency resolutions that contain wheels
+  for another platform or Python version;
+- moved the CI Homebrew dry-run from Linux with Python 3.11 to Apple Silicon
+  macOS with Python 3.12, so it renders the formula the tap would receive; and
+- noted in the README that the formula is published with tagged releases. No
+  `batllm` formula is in `krahd/homebrew-tap` yet; publication still requires a
+  `v0.3.6` release tag and a run of the publishing workflow.
+
+### Urgent audit repairs — 10 November 2026
+
+- fixed a crash when the prompt-history retrieve button was pressed before any
+  prompt had been submitted, including after New Game;
+- stopped the standalone configurator writing a placeholder user configuration on
+  first run, which replaced the shipped model, timeout and context-size defaults;
+- substituted the `[BULLET_DAMAGE]` and `[STEP_LENGTH]` placeholders in augmented
+  system instructions with the configured rules, documented `M{distance}`, and
+  corrected the `B` example, which previously showed an invalid command;
+- made `start_ollama.sh` and `stop_ollama.sh` work from any directory by adding
+  the checkout's `src` to the module path and selecting the project environment
+  or a supported interpreter (`BATLLM_PYTHON` overrides the choice); and
+- added regression tests for each repair, including executing both scripts.
+
+### Workshop fork preparation — 6 November 2026
+
+- made source setup select Python 3.12 explicitly on Unix and Windows;
+- documented the organisation → student fork workflow, pinned Modelito baseline,
+  contributor checks and scripted trace exercise;
+- isolated non-live HTTP tests from inherited proxy settings;
+- fixed research and verifier CLI options being intercepted by Kivy in a clean
+  shell, and tested both launchers outside CI's Kivy environment;
+- restricted Homebrew publishing to the canonical repository; and
+- excluded local poster-capture state from newly built research packages, with a
+  regression check. The last two fixes carry forward focused changes from draft
+  PR #64 without its repository-wide cleanup or historical status snapshot.
+
+### Targeted installer and analyser repairs — 30 October 2026
+
+- made bundle installers select a supported interpreter before creating an environment, and made installer smoke validation check the resulting interpreter;
+- removed overlapping inherited file-list layouts so analyser row clicks update the selected file and preview; and
+- verified actual macOS bundle installation, both launchers and native row selection. Only findings A1 and A2 are repaired; A3 and A4 remain open. See [repair verification](MAIN_AUDIT_2026_10_30.md#targeted-repair-verification--30-october-2026).
+
+### Modelito 1.4.8 integration and main audit — 30 October 2026
+
+- merged the published Modelito 1.4.8 consumer migration, restoring remote model-family discovery while preserving explicit endpoints, no-download startup and owned-service shutdown;
+- verified merged main with all five hosted workflows, the full 310-test suite, real-model native gameplay/save/replay, research experiments and install-level Homebrew checks; and
+- recorded four open findings in [the main audit](MAIN_AUDIT_2026_10_30.md): unsupported interpreter selection in bundle installers, unresponsive analyser file-row selection, small-window gameplay clipping and a download deadline overrun. These are findings, not repairs or release sign-off.
+
+### Native audit repairs — 27 October 2026
+
+- confirmed and repaired the three native-rehearsal findings: preview overflow, stale file-list refresh and false stopped status for an untagged model alias;
+- contained long-filename overflow in the Recent Sessions footer found during native resize checks;
+- added directory-refresh/selection and model-alias regressions, with native layout checks at three sizes; and
+- preserved gameplay, prompting, inference, v2/v3 formats, defaults and version while retaining the unsigned release gates in [the audit follow-up](NATIVE_REHEARSAL_2026_10_27.md#verification-and-repair--27-october-2026).
+
+### Native source rehearsal — 27 October 2026
+
+- completed two native macOS games with real Ollama responses, session saving, in-app and standalone analysis, malformed-output handling and save-on-exit;
+- independently replayed all 24 saved positions without a mismatch and ran all 293 automated tests with live smoke enabled; and
+- recorded three open usability findings, selected evidence and unrun release gates in [the native rehearsal audit](NATIVE_REHEARSAL_2026_10_27.md).
+
 ### Post-merge audit repair — 26 October 2026
 
 - routed the standalone editor through strict, deadline-aware inference and explicit-endpoint service operations; confirmed deletion, unload and download actions; made console cancellation local to its request/output;

@@ -7,6 +7,7 @@ from kivy.uix.screenmanager import Screen
 from kivy.properties import NumericProperty, BooleanProperty
 from configs.app_config import config
 from util.utils import switch_screen
+from view.provider_panel import ProviderPanel  # pylint: disable=unused-import  # KV widget
 
 
 class SettingsScreen(Screen):
@@ -30,10 +31,12 @@ class SettingsScreen(Screen):
     stop_ollama_on_exit = BooleanProperty(bool(config.get("ui", "stop_ollama_on_exit")))
 
     def on_pre_enter(self, *_args):
+        self.ids.provider_panel.refresh()
         Window.unbind(on_key_down=self.handle_window_key_down)
         Window.bind(on_key_down=self.handle_window_key_down)
 
     def on_pre_leave(self, *_args):
+        self.ids.provider_panel.clear_draft()
         Window.unbind(on_key_down=self.handle_window_key_down)
 
     def handle_window_key_down(self, _window, key, *_args):
@@ -49,7 +52,8 @@ class SettingsScreen(Screen):
     def set_as_defaults(self):
         """Sets the configuration values to the default values defined in app_config.py.
         """
-        self.update_config()
+        if not self.update_config():
+            return
         config.save()
         self.go_to_home_screen()
 
@@ -58,6 +62,8 @@ class SettingsScreen(Screen):
         """
 
         set_value = config.set_temporary if temporary else config.set
+        if not self.ids.provider_panel.apply(set_value):
+            return False
         # TODO should settings changes be stored in HistoryManager?
 
         set_value("game", "total_rounds", int(self.ids.rounds_slider.value))
@@ -72,11 +78,13 @@ class SettingsScreen(Screen):
         set_value("ui", "prompt_save_on_exit", self.ids.save_on_exit_checkbox.active)
         set_value("ui", "auto_start_ollama", self.ids.auto_start_ollama_checkbox.active)
         set_value("ui", "stop_ollama_on_exit", self.ids.stop_ollama_on_exit_checkbox.active)
+        return True
 
     def set_and_return(self):
         """Updates the configuration and returns to the home screen.
         """
-        self.update_config(temporary=True)
+        if not self.update_config(temporary=True):
+            return
         self.go_to_home_screen()
 
 

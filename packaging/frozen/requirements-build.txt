@@ -1,0 +1,2 @@
+# Build-time only; not a BatLLM runtime dependency.
+PyInstaller==6.22.3
