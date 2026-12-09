@@ -1,7 +1,7 @@
 # Deliberation output-budget control
 
-Original: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
-Budget control: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberation_budget/20260825T185106Z`
+Original: `research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
+Budget control: `research/lxai2026/controls/deliberation_budget/20260825T185106Z`
 
 ## Overall
 

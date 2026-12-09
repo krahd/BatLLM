@@ -1,6 +1,6 @@
 {
-  "original": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
-  "budget": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberation_budget/20260825T185106Z",
+  "original": "research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
+  "budget": "research/lxai2026/controls/deliberation_budget/20260825T185106Z",
   "n_pairs": 256,
   "by_model_language": {
     "mistral-small3.2:24b-instruct-2506-q4_K_M": {

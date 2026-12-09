@@ -1,5 +1,5 @@
 {
-  "run": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
+  "run": "research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
   "n_rows": 512,
   "aggregate": {
     "deliberative": {

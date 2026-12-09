@@ -123,7 +123,7 @@
       }
     },
     "ollama_version": "0.32.15",
-    "python_executable": "/Users/tom/devel/projects/BatLLM/.venv/bin/python",
+    "python_executable": ".venv/bin/python",
     "python_version": "3.12.14 (main, Aug 12 2026, 13:57:54) [Clang 21.0.0 (clang-2100.1.1.101)]",
     "suite_sha256": "52f729d15c45a97a793866d9b775bf7b35ab5ac55b1892807b63e464352ff727",
     "system_prompt_sha256": "14d70e9ce9933e32df96c4e225efcdc61b1fbbfaca740a6ddffb7f195cfb423f"
@@ -1728,7 +1728,7 @@
       }
     }
   ],
-  "suite_source": "/Users/tom/devel/projects/BatLLM/research/lxai2026/suite_decision_complexity.json",
+  "suite_source": "research/lxai2026/suite_decision_complexity.json",
   "suite_status": "pre-run suite; hand-authored matched variants; freeze after final language review",
   "suite_version": 2,
   "system_prompt": "You control bot 1 in BatLLM.\nIn [GAME_STATE], bot 1 is you and bot 2 is the opponent.\n[PLAYER_INPUT] gives a policy or instruction for choosing the current action.\nApply that policy to the current GAME_STATE before selecting a command. Use the\nactual state values and evaluate comparisons, Boolean conditions, arithmetic,\nand ordered or nested branches exactly as written. When a condition is false,\nfollow the specified alternative branch. Select the action produced by applying\nthe policy to the current state, not merely an action mentioned in the policy.\nReason internally and do not output your reasoning.\n\nReturn exactly one BatLLM command token and no other text.\nValid command forms are:\nB = fire\nS1 = set shield on\nS0 = set shield off\nS = toggle shield\nM = move forward by the default step\nM<number> = move forward by that normalised distance\nC<number> = rotate clockwise by that many degrees\nA<number> = rotate counterclockwise by that many degrees\nThe JSON state fields are health, x, y, rot (degrees), and shield. true means\nthe shield is on and false means it is off.\nDo not return JSON, a dictionary, prose, Markdown, or code fences. Return only\nthe command token.",

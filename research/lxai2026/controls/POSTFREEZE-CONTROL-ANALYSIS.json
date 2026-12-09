@@ -1,7 +1,7 @@
 {
-  "frozen_main": "/Users/tom/devel/projects/BatLLM/research/lxai2026/results/20260825T094526Z",
+  "frozen_main": "research/lxai2026/results/20260825T094526Z",
   "deliberation": {
-    "directory": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberation/20260825T153148Z",
+    "directory": "research/lxai2026/controls/deliberation/20260825T153148Z",
     "paired_change": {
       "mistral-small3.2:24b-instruct-2506-q4_K_M": {
         "es_rioplatense": {
@@ -69,7 +69,7 @@
     "max_full_response_chars": 809
   },
   "branch_order": {
-    "directory": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/branch_order/20260825T161504Z",
+    "directory": "research/lxai2026/controls/branch_order/20260825T161504Z",
     "paired_change": {
       "mistral-small3.2:24b-instruct-2506-q4_K_M": {
         "en": {

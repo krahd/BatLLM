@@ -73,9 +73,9 @@
     }
   },
   "directories": {
-    "main": "/Users/tom/devel/projects/BatLLM/research/lxai2026/results/20260825T094526Z",
-    "direct_reordered": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/branch_order/20260825T161504Z",
-    "deliberative_original": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberation/20260825T153148Z",
-    "deliberative_reordered": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberative_branch_order/20260825T162635Z"
+    "main": "research/lxai2026/results/20260825T094526Z",
+    "direct_reordered": "research/lxai2026/controls/branch_order/20260825T161504Z",
+    "deliberative_original": "research/lxai2026/controls/deliberation/20260825T153148Z",
+    "deliberative_reordered": "research/lxai2026/controls/deliberative_branch_order/20260825T162635Z"
   }
 }

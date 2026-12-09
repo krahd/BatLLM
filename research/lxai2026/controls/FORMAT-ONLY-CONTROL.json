@@ -1,6 +1,6 @@
 {
-  "format_run": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/format_only/20260825T194809Z",
-  "factorial_run": "/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
+  "format_run": "research/lxai2026/controls/format_only/20260825T194809Z",
+  "factorial_run": "research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z",
   "arms": {
     "direct": {
       "summary": {

@@ -1,7 +1,7 @@
 # Format-only control
 
-Format-only run: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/format_only/20260825T194809Z`
-Reference factorial: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
+Format-only run: `research/lxai2026/controls/format_only/20260825T194809Z`
+Reference factorial: `research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
 
 The format-only arm requires exactly `FINAL: <command>` but explicitly forbids intermediate reasoning. It therefore tests whether the deliberative rescue is attributable merely to the final-output convention rather than permission for intermediate computation.
 

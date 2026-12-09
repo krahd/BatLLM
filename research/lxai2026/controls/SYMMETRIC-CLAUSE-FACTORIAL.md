@@ -1,6 +1,6 @@
 # Symmetric clause-order interface factorial
 
-Run: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
+Run: `research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
 Rows: 512; provider errors: 0; final extraction errors: 15
 
 ## Pooled interface result

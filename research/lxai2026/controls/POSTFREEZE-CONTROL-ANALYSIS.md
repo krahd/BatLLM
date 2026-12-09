@@ -1,10 +1,10 @@
 # Post-freeze control analysis
 
-Frozen main: `/Users/tom/devel/projects/BatLLM/research/lxai2026/results/20260825T094526Z`
+Frozen main: `research/lxai2026/results/20260825T094526Z`
 
 ## Explicit-deliberation control
 
-Directory: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/deliberation/20260825T153148Z`
+Directory: `research/lxai2026/controls/deliberation/20260825T153148Z`
 
 | Model | Condition | Main | Deliberation | Δ | Main-only | Control-only | Output changed |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -22,7 +22,7 @@ Provider errors: 0; final-line extraction errors: 4; max full response length: 8
 
 ## Branch-order control
 
-Directory: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/branch_order/20260825T161504Z`
+Directory: `research/lxai2026/controls/branch_order/20260825T161504Z`
 
 | Model | Condition | Main | Reordered | Δ | Output changed | New-first after reorder |
 |---|---|---:|---:|---:|---:|---:|

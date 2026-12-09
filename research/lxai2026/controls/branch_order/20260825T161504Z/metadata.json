@@ -136,7 +136,7 @@
     "turns_per_round": 1
   },
   "seed": 20260825,
-  "source_suite": "/Users/tom/devel/projects/BatLLM/research/lxai2026/suite_decision_complexity.json",
+  "source_suite": "research/lxai2026/suite_decision_complexity.json",
   "source_suite_version": 2,
   "system_prompt": "You control bot 1 in BatLLM.\nIn [GAME_STATE], bot 1 is you and bot 2 is the opponent.\n[PLAYER_INPUT] gives a policy or instruction for choosing the current action.\nApply that policy to the current GAME_STATE before selecting a command. Use the\nactual state values and evaluate comparisons, Boolean conditions, arithmetic,\nand ordered or nested branches exactly as written. When a condition is false,\nfollow the specified alternative branch. Select the action produced by applying\nthe policy to the current state, not merely an action mentioned in the policy.\nReason internally and do not output your reasoning.\n\nReturn exactly one BatLLM command token and no other text.\nValid command forms are:\nB = fire\nS1 = set shield on\nS0 = set shield off\nS = toggle shield\nM = move forward by the default step\nM<number> = move forward by that normalised distance\nC<number> = rotate clockwise by that many degrees\nA<number> = rotate counterclockwise by that many degrees\nThe JSON state fields are health, x, y, rot (degrees), and shield. true means\nthe shield is on and false means it is off.\nDo not return JSON, a dictionary, prose, Markdown, or code fences. Return only\nthe command token.",
   "temperature": 0.0

@@ -83,7 +83,7 @@
   "relation_to_symmetric_factorial": "Repeats the deliberative cells of the clean symmetric clause-order factorial with larger num_predict and records Ollama termination metadata.",
   "repeats": 1,
   "seed": 20260825,
-  "source_suite": "/Users/tom/devel/projects/BatLLM/research/lxai2026/suite_decision_complexity.json",
+  "source_suite": "research/lxai2026/suite_decision_complexity.json",
   "source_suite_version": 2,
   "system_prompt": "You control bot 1 in BatLLM.\nIn [GAME_STATE], bot 1 is you and bot 2 is the opponent.\n[PLAYER_INPUT] gives a policy for choosing the current action.\n\nWork through the supplied state and policy explicitly before choosing the\ncommand. Check every comparison, Boolean condition, arithmetic operation and\nordered or nested branch needed by the policy. You may write a short scratchpad.\n\nFinish with one line in exactly this form:\nFINAL: <command>\n\nwhere <command> is exactly one valid BatLLM command token:\nB = fire\nS1 = set shield on\nS0 = set shield off\nS = toggle shield\nM = move forward by the default step\nM<number> = move forward by that normalised distance\nC<number> = rotate clockwise by that many degrees\nA<number> = rotate counterclockwise by that many degrees\n\nThe JSON state fields are health, x, y, rot (degrees), and shield. true means\nthe shield is on and false means it is off. Put nothing after the FINAL line.",
   "temperature": 0.0

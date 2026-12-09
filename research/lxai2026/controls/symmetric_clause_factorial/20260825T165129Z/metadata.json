@@ -239,7 +239,7 @@
     "turns_per_round": 1
   },
   "seed": 20260825,
-  "source_suite": "/Users/tom/devel/projects/BatLLM/research/lxai2026/suite_decision_complexity.json",
+  "source_suite": "research/lxai2026/suite_decision_complexity.json",
   "source_suite_version": 2,
   "temperature": 0.0
 }

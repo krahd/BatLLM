@@ -1,6 +1,6 @@
 # Symmetric factorial mechanism audit
 
-Run: `/Users/tom/devel/projects/BatLLM/research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
+Run: `research/lxai2026/controls/symmetric_clause_factorial/20260825T165129Z`
 
 ## Truth × first-position split
 
