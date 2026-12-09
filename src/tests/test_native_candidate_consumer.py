@@ -231,3 +231,32 @@ def test_startup_rejects_listening_endpoint():
         listener.listen(1)
         with pytest.raises(AcceptanceFailure, match="startup_endpoint_not_refused"):
             check(listener.getsockname()[1])
+
+
+@pytest.mark.parametrize("last,expected", [
+    ("RuntimeError: Unexpected startup consent prompt.", "unexpected_prompt"),
+    ("RuntimeError: Expected exactly one enabled button: Start Ollama", "start_control"),
+    ("RuntimeError: Settings did not open after declining startup.", "settings_navigation"),
+    ("RuntimeError: private response content", "unknown"),
+    ("ValueError: Unexpected startup consent prompt.", "unknown"),
+])
+def test_startup_diagnostic_is_bounded_and_allowlisted(tmp_path, last, expected):
+    path = tmp_path / "diagnostic.txt"
+    path.write_bytes(b"x" * 100000 + b"\n" + last.encode() + b"\r\n")
+    assert HARNESS["startup_diagnostic_code"](path) == expected
+
+
+def test_hosted_report_destination_requires_scope_and_fresh_path(monkeypatch, tmp_path):
+    check = HARNESS["hosted_report_path"]
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "krahd/BatLLM")
+    monkeypatch.setenv("BATLLM_NATIVE_PAIR", "self-hosted")
+    with pytest.raises(AcceptanceFailure, match="explicit_standard_hosted_only"):
+        check()
+    monkeypatch.setenv("BATLLM_NATIVE_PAIR", "github-hosted")
+    path = check()
+    assert path == tmp_path / "batllm-native-pair-report.json"
+    path.write_text("existing")
+    with pytest.raises(AcceptanceFailure, match="report_destination_exists"):
+        check()
