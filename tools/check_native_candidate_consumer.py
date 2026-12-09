@@ -84,6 +84,8 @@ def require_stopped_endpoint(port):
             pass
     except ConnectionRefusedError:
         return
+    except OSError:
+        raise AcceptanceFailure("startup_endpoint_probe_failed") from None
     raise AcceptanceFailure("startup_endpoint_not_refused")
 
 
@@ -99,8 +101,13 @@ def run_frozen_startup(directory, root, port, state, graphics, *, windows):
     if windows:
         env["KIVY_GL_BACKEND"] = "angle_sdl2"
     command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
-    subprocess.run(command, env=env, check=True, timeout=80)
-    require(not diagnostic.exists(), "startup_window_diagnostic")
+    try:
+        subprocess.run(command, env=env, check=True, timeout=80)
+    except subprocess.TimeoutExpired:
+        raise AcceptanceFailure("startup_" + state + "_window_timeout") from None
+    except subprocess.CalledProcessError:
+        raise AcceptanceFailure("startup_" + state + "_window_failed") from None
+    require(not diagnostic.exists(), "startup_" + state + "_window_diagnostic")
     require_stopped_endpoint(port)
     require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
     if state == "missing":
