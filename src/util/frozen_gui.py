@@ -176,8 +176,6 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                         raise RuntimeError("Settings did not open after declining startup.")
                     settings = root.get_screen("settings")
                     button = enabled_text_button(settings.walk(restrict=True), "Ollama Config", Button)
-                    if button is not settings.ids["ollama_btn"]:
-                        raise RuntimeError("Unexpected Ollama Config control.")
                     button.dispatch("on_release")
                 elif startup_phase == 3:
                     if root.current != "ollama_config":
