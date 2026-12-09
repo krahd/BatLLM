@@ -446,6 +446,51 @@ def test_installer_dependency_probe_in_real_isolated_venv(
         assert "foreign import" not in result.stderr
 
 
+@pytest.mark.parametrize("pin,installed,layout,catalogue,success", [
+    ("1.4.9", "1.4.9", "historical-bundle-1.4.9", None, True),
+    ("1.4.9", "1.4.9", "bundle", None, False),
+    ("1.4.9", "1.4.9", "homebrew", None, False),
+    ("1.5.2", "1.5.2", "historical-bundle-1.4.9", None, False),
+    ("1.4.9", "1.5.2", "historical-bundle-1.4.9", None, False),
+    ("1.4.9", "1.4.9", "historical-bundle-1.4.9", "{", False),
+    ("1.4.9", "1.4.9", "historical-bundle-1.4.9", "{}", False),
+    ("1.5.2", "1.5.2", "bundle", None, False),
+])
+def test_historical_catalogue_exception_is_exact_and_candidate_stays_strict(
+    tmp_path, pin, installed, layout, catalogue, success
+):
+    import venv
+
+    (tmp_path / "requirements.txt").write_text(f"modelito=={pin}\n", encoding="utf-8")
+    environment = tmp_path / ".venv_BatLLM"
+    venv.EnvBuilder(with_pip=False).create(environment)
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    site = Path(subprocess.check_output(
+        [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        text=True,
+    ).strip())
+    info = site / f"modelito-{installed}.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: modelito\nVersion: {installed}\n", encoding="utf-8"
+    )
+    package = site / "modelito"
+    package.mkdir()
+    (package / "__init__.py").write_text("class Client: pass\n", encoding="utf-8")
+    if catalogue is not None:
+        data = package / "data"
+        data.mkdir()
+        (data / "ollama_remote_timeout_catalog.json").write_text(catalogue, encoding="utf-8")
+    result = subprocess.run(
+        [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE,
+         str(tmp_path), str(environment), layout],
+        capture_output=True, text=True, check=False,
+    )
+    assert (result.returncode == 0) == success, result.stderr
+    if success:
+        assert "Historical Modelito 1.4.9 baseline: timeout catalogue absent" in result.stdout
+
+
 @pytest.mark.parametrize("suffix", [".zip", ".tar.gz"])
 @pytest.mark.parametrize("case", [
     "valid", "traversal", "absolute", "other_root", "backslash", "drive",

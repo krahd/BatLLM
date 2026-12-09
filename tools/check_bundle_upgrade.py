@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+HISTORICAL_BASELINE = "ebe2153b4e8fd421866edebbd75f9647297bcd8a"
 
 
 def run(previous: Path):
@@ -35,7 +36,17 @@ def run(previous: Path):
 
         for phase, checkout in (("previous", previous), ("candidate", ROOT)):
             subprocess.run([sys.executable, "create_release_bundles.py"], cwd=checkout, check=True)
-            errors = run_release_installer_smoke(checkout, timeout_seconds=600, check_profile=inspect_installed)
+            # Only the exact historical checkout may omit its known missing
+            # catalogue. The candidate always runs the full current probe.
+            historical = (phase == "previous" and subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=checkout, text=True
+            ).strip() == HISTORICAL_BASELINE)
+            if historical:
+                print("Checking exact historical 1.4.9 baseline with known catalogue omission.")
+            errors = run_release_installer_smoke(
+                checkout, timeout_seconds=600, check_profile=inspect_installed,
+                historical_baseline=historical,
+            )
             if errors:
                 raise RuntimeError("\n".join(errors))
             if phase == "previous":
