@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import runpy
+import socket
 import subprocess
 import sys
 from unittest.mock import patch
@@ -62,14 +63,48 @@ def fresh_archive_destination(path, temp):
     return path
 
 
-def frozen_window_command(directory, app, port, model_name, *, windows):
+def frozen_window_command(directory, app, port, model_name, *, windows, startup_state=None):
     """Select the exact native executable, never an ambient Python launcher."""
     require(app in ("game", "analyser"), "unexpected_frozen_application")
     name = "BatLLM" if app == "game" else "BatLLM-Analyzer"
     executable = directory / name / (name + ".exe" if windows else name)
     require(executable.is_file() and executable.resolve() == executable,
             "missing_or_redirected_frozen_executable")
+    if startup_state is not None:
+        require(app == "game" and model_name is None and startup_state in ("missing", "stopped"),
+                "unexpected_startup_acceptance")
+        return [str(executable), "--packaging-startup-test", str(port), startup_state]
     return [str(executable), "--packaging-window-test", str(port), model_name]
+
+
+def require_stopped_endpoint(port):
+    """Only an observed loopback connection refusal establishes the stopped precondition."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+    except ConnectionRefusedError:
+        return
+    raise AcceptanceFailure("startup_endpoint_not_refused")
+
+
+def run_frozen_startup(directory, root, port, state, graphics, *, windows):
+    """Exercise the real decline and recovery controls without starting a runtime."""
+    require_stopped_endpoint(port)
+    require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
+    if state == "missing":
+        require(not any((root / "install").iterdir()), "unexpected_startup_install")
+    diagnostic = root / ("startup-" + state + "-diagnostic.txt")
+    env = {**os.environ, **graphics, "KIVY_WINDOW": "sdl2", "KCFG_GRAPHICS_MULTISAMPLES": "0",
+           "BATLLM_WINDOW_TEST_DIAGNOSTIC": str(diagnostic)}
+    if windows:
+        env["KIVY_GL_BACKEND"] = "angle_sdl2"
+    command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
+    subprocess.run(command, env=env, check=True, timeout=80)
+    require(not diagnostic.exists(), "startup_window_diagnostic")
+    require_stopped_endpoint(port)
+    require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
+    if state == "missing":
+        require(not any((root / "install").iterdir()), "unexpected_startup_install")
 
 
 def run(args, report):
@@ -125,6 +160,10 @@ def run(args, report):
     model_name = upstream["MODEL"]
     preflight = RuntimeManager(endpoint=upstream["new_endpoint"](),
                                application_id="hosted-native-paired-consumer")
+    if frozen_apps is not None:
+        startup_port = int(preflight.endpoint.rsplit(":", 1)[1])
+        run_frozen_startup(frozen_apps, root, startup_port, "missing", graphics, windows=windows)
+        report["frozen_startup_missing_declined"] = True
     plan = preflight.plan_installation()
     if windows:
         cli = upstream["install_windows_zip"](artifact, root / "install", report)
@@ -161,6 +200,9 @@ def run(args, report):
         cli = (install / "bin" / "ollama").resolve(strict=True)
         require(cli.is_relative_to(install), "installed_cli_outside_staging")
     upstream["verify_native_cli"](preflight, plan, cli, windows, report)
+    if frozen_apps is not None:
+        run_frozen_startup(frozen_apps, root, startup_port, "stopped", graphics, windows=windows)
+        report["frozen_startup_stopped_declined"] = True
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "src"))
     from configs.app_config import config
