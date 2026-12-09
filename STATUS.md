@@ -1,6 +1,6 @@
 # BatLLM status
 
-Last updated: 2026-11-30 16:21
+Last updated: 2026-12-08 20:43
 
 ## Project and release phase
 
@@ -43,8 +43,8 @@ Headless validation uses `KIVY_WINDOW=mock`, `KIVY_NO_ARGS=1` and `KIVY_NO_CONSO
 - `src/util/paths.py`: resources, user state and legacy-session copying.
 - `src/view/` and `src/analyzer_model.py`: Kivy screens and analyser presentation.
 - `create_release_bundles.py`: full source archives and smaller platform runtime bundles; research packaging is separate.
-- `research/urucon2026/`: implementation-owned corpus, results, schema, claims and reproducibility package. The editable paper remains in `krahd/academic-writing`.
-- `.github/workflows/`: platform, dependency, research and release checks, with actions pinned by commit.
+- `research/urucon2026/`: reference corpus, results and trace schema. The main BatLLM repository publishes the [canonical URUCON package](https://github.com/krahd/BatLLM/tree/main/research/urucon2026/artifact).
+- `.github/workflows/`: platform, dependency and release checks, with actions pinned by commit.
 - `README.md`, `docs/USER_GUIDE.md`, `docs/CONTRIBUTING.md` and `docs/RELEASE_CRITERIA_1_0.md`: public, user, developer and release references.
 
 ## Configuration and mutable state
@@ -94,7 +94,7 @@ Workshop preparation now selects Python 3.12 explicitly in source-install
 commands, documents coordinator/student fork targets and keeps test-owned HTTP
 traffic independent of inherited proxies. Research CLI launchers prevent Kivy
 from consuming their arguments, and newly built research packages exclude local
-poster-capture state. Historical committed artefacts remain unchanged. See
+poster-capture state. See
 [workshop setup](docs/CONTRIBUTING.md#workshop-forks).
 
 The targeted A1/A2 repairs passed **314 non-live tests, 2 live tests skipped**, the four-test core preflight, Pylint **8.83/10**, compilation and documentation checks. A fresh macOS bundle selected Python **3.12.16** despite a default Python **3.15.2**; both native launchers opened successfully. Physical analyser row selection, preview changes and opening the selected save passed in source and installed-bundle checks at 800×600. Directory navigation and Refresh also passed. See [repair verification](docs/MAIN_AUDIT_2026_10_30.md#targeted-repair-verification--30-october-2026).
@@ -127,4 +127,4 @@ Earlier evidence remains in the [27 October native rehearsal](docs/NATIVE_REHEAR
 - Finish the UI consistency and accessibility work in `docs/UI_UNIFICATION_PLAN_1_0.md` before 1.0 sign-off.
 - Longer term: separate remaining Kivy coordination, then design the server contract for networked play before adding clients or shared repositories.
 
-Last updated: 2026-11-30 16:21
+Last updated: 2026-12-08 20:43

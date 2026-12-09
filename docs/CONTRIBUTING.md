@@ -151,7 +151,7 @@ the problem, change, validation and remaining uncertainty for each task.
 | `src/configs/` | shipped defaults, alternate profiles, and config loader |
 | `src/util/paths.py` | repository, asset, user-state, and saved-session path resolution |
 | `src/tests/` | automated tests and smoke helpers |
-| `research/urucon2026/` | research runtime, schema, experiments, corpus, results, and artefact |
+| `research/urucon2026/` | research runtime, schema, experiments, corpus and results |
 | `create_release_bundles.py` | cross-platform release archive generator |
 | `create_homebrew_formula.py` | Homebrew formula generator |
 | `validate_packaging_smoke.py` | release-bundle and Homebrew validation |
@@ -338,7 +338,6 @@ Current pull requests to `main` are covered by:
 - **Multiplatform Validation:** release-bundle generation on all three operating systems, Homebrew formula/package tests, and a mock-Ollama integration smoke.
 - **Python dependency audit:** `pip-audit` against `requirements.txt`.
 - **Dependency review:** high-severity dependency-diff review when the repository dependency graph is available.
-- **URUCON research validation:** focused research-facing tests, schema validation, experiments, and research-artefact packaging on Ubuntu/Python 3.12 when relevant paths change.
 
 Repository protection may require workflow-level checks rather than every matrix job individually. `docs/RELEASE_CRITERIA_1_0.md` records the current release gate.
 
