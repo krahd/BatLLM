@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT / "VERSION"
 HOMEBREW_REQUIREMENTS = ROOT / "packaging" / "homebrew" / "requirements.txt"
+MODELITO_LOCK = ROOT / "packaging" / "frozen" / "requirements-modelito.txt"
 DEFAULT_FORMULA_OUTPUT = ROOT / "packaging" / "homebrew" / "Formula" / "batllm.rb"
 DEFAULT_PYTHON = Path("/opt/homebrew/bin/python3.12")
 PYPI_USER_AGENT = "BatLLM Homebrew Formula Generator"
@@ -188,9 +189,35 @@ def resolve_runtime_resources(
         resources: list[dict[str, str]] = []
         for artifact_path in artifact_paths:
             project_name, version = parse_downloaded_artifact_name(artifact_path.name)
-            resources.append(pypi_release_file(project_name, version, artifact_path.name))
+            resource = pypi_release_file(project_name, version, artifact_path.name)
+            if sha256_file(artifact_path) != resource["sha256"]:
+                raise ValueError(f"Downloaded artifact differs from PyPI digest: {artifact_path.name}")
+            resources.append(resource)
 
     return sorted(resources, key=lambda resource: resource["name"].casefold())
+
+
+def verify_modelito_resource(requirements: list[str], resources: list[dict[str, str]]) -> None:
+    """Require the Homebrew resource to match the independently verified wheel lock."""
+    locked = read_requirements(MODELITO_LOCK)
+    if len(locked) != 1:
+        raise ValueError("Expected one verified Modelito wheel lock.")
+    parts = locked[0].split()
+    if len(parts) != 2 or not parts[0].startswith("modelito=="):
+        raise ValueError("Invalid Modelito wheel lock.")
+    pin, hash_option = parts
+    prefix = "--hash=sha256:"
+    digest = hash_option.removeprefix(prefix)
+    if (not hash_option.startswith(prefix) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)):
+        raise ValueError("Invalid Modelito wheel digest.")
+    version = pin.removeprefix("modelito==")
+    matches = [resource for resource in resources
+               if resource["name"].casefold() == "modelito"]
+    if (not version or requirements.count(pin) != 1 or len(matches) != 1
+            or matches[0]["filename"] != f"modelito-{version}-py3-none-any.whl"
+            or matches[0]["sha256"] != digest):
+        raise ValueError("Homebrew Modelito resource differs from the verified wheel lock.")
 
 
 def git_ls_files(*args: str) -> list[Path]:
@@ -429,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
     requirements = read_requirements(HOMEBREW_REQUIREMENTS)
     source_url, source_sha256 = resolve_source(args)
     resources = resolve_runtime_resources(requirements, python_executable=args.python_executable)
+    verify_modelito_resource(requirements, resources)
     formula = render_formula(
         version=args.version,
         source_url=source_url,
