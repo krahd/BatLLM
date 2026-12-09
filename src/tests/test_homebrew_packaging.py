@@ -129,6 +129,12 @@ def test_render_formula_includes_expected_homebrew_runtime_wrapper() -> None:
     assert 'resource "Kivy"' in formula
     assert 'export BATLLM_HOME="${BATLLM_HOME:-$HOME/Library/Application Support/BatLLM}"' in formula
     assert 'exec "#{libexec}/venv/bin/python" "#{pkgshare}/run_batllm.py" "$@"' in formula
+    assert 'system libexec/"venv/bin/python", "-I", "-c", <<~PY, pkgshare.to_s, (libexec/"venv").to_s' in formula
+    assert '_verify_installed_dependencies(root, Path(sys.executable), 60, expected_prefix=prefix)' in formula
+    # Check the exact Python body emitted by the generator, not a rewritten fixture.
+    python_body = formula.split("<<~PY, pkgshare.to_s, (libexec/\"venv\").to_s\n", 1)[1].split("\n    PY", 1)[0]
+    import textwrap
+    compile(textwrap.dedent(python_body), "<Homebrew formula test>", "exec")
 
 
 def test_create_worktree_archive_contains_launchers(tmp_path: Path) -> None:
