@@ -357,14 +357,14 @@ def test_installer_dependency_checks_fail_closed(monkeypatch, tmp_path, failure)
     errors = packaging_smoke._verify_installed_dependencies(tmp_path, python, 10)
     assert bool(errors) == (failure is not None)
     assert calls[0][:2] == ["-I", "-c"]
-    assert calls[0][-2:] == [str(tmp_path), str(tmp_path / ".venv_BatLLM")]
+    assert calls[0][-3:] == [str(tmp_path), str(tmp_path / ".venv_BatLLM"), "bundle"]
     if failure in {"pin", "timeout"}:
         assert len(calls) == 1
     else:
         assert calls[1] == ["-I", "-m", "pip", "check"]
 
 
-@pytest.mark.parametrize("layout", ["bundle", "homebrew"])
+@pytest.mark.parametrize("layout", ["bundle", "homebrew", "shared_bundle"])
 @pytest.mark.parametrize("installed_version,package_state,expected_success", [
     ("1.5.2", "valid", True),
     ("1.5.1", "valid", False),
@@ -386,9 +386,9 @@ def test_installer_dependency_probe_in_real_isolated_venv(
     stage = tmp_path / "bundle with spaces"
     stage.mkdir()
     (stage / "requirements.txt").write_text("modelito==1.5.2\n", encoding="utf-8")
-    environment = (stage / ".venv_BatLLM" if layout == "bundle"
+    environment = (stage / ".venv_BatLLM" if layout != "homebrew"
                    else tmp_path / "libexec" / "venv")
-    venv.EnvBuilder(with_pip=False).create(environment)
+    venv.EnvBuilder(with_pip=False, system_site_packages=layout != "bundle").create(environment)
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if installed_version is not None:
         # Supply disposable package metadata and source; no network or model access.
@@ -427,11 +427,13 @@ def test_installer_dependency_probe_in_real_isolated_venv(
     expected_prefix = environment if package_state != "wrong_prefix" else tmp_path / "other"
     result = subprocess.run(
         [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE,
-         str(stage), str(expected_prefix)],
+         str(stage), str(expected_prefix), "homebrew" if layout == "homebrew" else "bundle"],
         capture_output=True, text=True, check=False,
     )
-    assert (result.returncode == 0) == expected_success, result.stderr
-    if package_state == "shadowed":
+    assert (result.returncode == 0) == (expected_success and layout != "shared_bundle"), result.stderr
+    if layout == "shared_bundle":
+        assert "permits system packages" in result.stderr
+    elif package_state == "shadowed":
         assert "would not resolve" in result.stderr
         assert "foreign import" not in result.stderr
 
