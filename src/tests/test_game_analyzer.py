@@ -474,3 +474,41 @@ def test_preview_reports_inaccessible_file(tmp_path, monkeypatch):
     screen.load_preview(selected)
     assert "session access denied" in screen.status_text
     assert "incompatible" in screen.summary_text
+
+
+@pytest.mark.parametrize("defect", [None, "path", "payload", "command", "original",
+                                   "state", "unfinished", "navigation", "missing_turn"])
+def test_frozen_window_requires_saved_payload_and_replay_navigation(tmp_path, defect):
+    """The real analyser model must reproduce the saved state, not just load a path."""
+    from util.frozen_gui import verify_window_replay
+
+    payload = _sample_payload()
+    turn = payload["games"][0]["rounds"][0]["turns"][0]
+    original = deepcopy(turn["plays"])
+    if defect == "command":
+        turn["plays"][0]["llm_response"] = "S1"
+    elif defect == "state":
+        turn["post_state"]["2"]["health"] = 30
+    elif defect == "unfinished":
+        turn["end_time"] = None
+    elif defect == "missing_turn":
+        payload["games"][0]["rounds"][0]["turns"].append(deepcopy(turn))
+    elif defect == "original":
+        original[0]["llm_response"] = "S1"
+
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps(payload), encoding="utf-8")
+    model_payload = deepcopy(payload)
+    if defect == "payload":
+        model_payload["saved_at"] = "different"
+    model = AnalyzerSessionModel(model_payload, tmp_path / "other.json" if defect == "path" else session)
+    review = SimpleNamespace(
+        model=model, first_step=lambda: model.set_flat_index(0),
+        next_step=lambda: model.set_flat_index(model.flat_index + (0 if defect == "navigation" else 1)),
+    )
+    if defect is None:
+        verify_window_replay(review, session, live_model="qwen3:0.6b", original_plays=original)
+        assert model.flat_index == 2
+    else:
+        with pytest.raises(RuntimeError):
+            verify_window_replay(review, session, live_model="qwen3:0.6b", original_plays=original)
