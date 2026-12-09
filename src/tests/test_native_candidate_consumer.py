@@ -78,3 +78,60 @@ def test_native_pair_refuses_dangling_archive_symlink(tmp_path):
 def test_distribution_diagnostic_contains_only_allowlisted_code(code, expected):
     error = SimpleNamespace(code=code, message="private response body")
     assert HARNESS["distribution_failure_code"](error) == expected
+
+
+@pytest.mark.parametrize("windows,app,name", [
+    (False, "game", "BatLLM"), (True, "analyser", "BatLLM-Analyzer"),
+])
+def test_frozen_native_command_selects_exact_built_binary(tmp_path, windows, app, name):
+    binary = tmp_path / name / (name + ".exe" if windows else name)
+    binary.parent.mkdir()
+    binary.touch()
+    assert HARNESS["frozen_window_command"](
+        tmp_path, app, 12345, "qwen3:0.6b", windows=windows,
+    ) == [str(binary), "--packaging-window-test", "12345", "qwen3:0.6b"]
+    binary.unlink()
+    with pytest.raises(AcceptanceFailure, match="missing_or_redirected_frozen_executable"):
+        HARNESS["frozen_window_command"](
+            tmp_path, app, 12345, "qwen3:0.6b", windows=windows,
+        )
+
+
+def test_frozen_native_window_requires_explicit_supported_model(monkeypatch):
+    import sys
+    from util import frozen_gui
+
+    calls = []
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(frozen_gui, "exercise_window",
+                        lambda app, port, **kwargs: calls.append((app, port, kwargs)) or 0)
+    assert frozen_gui.check_window("game", 12345) == 0
+    assert frozen_gui.check_window("game", 12345, live_model="qwen3:0.6b") == 0
+    assert frozen_gui.check_window("game", 12345, live_model="unknown:cloud") == 2
+    assert frozen_gui.check_window("game", 0, live_model="qwen3:0.6b") == 2
+    monkeypatch.setattr(sys, "frozen", False)
+    assert frozen_gui.check_window("game", 12345, live_model="qwen3:0.6b") == 2
+    assert calls == [
+        ("game", 12345, {"live_model": None}),
+        ("game", 12345, {"live_model": "qwen3:0.6b"}),
+    ]
+
+
+@pytest.mark.parametrize("response,command", [
+    ("not a command", "ERR"), ("M", "S"), ("", "M"),
+])
+def test_live_window_rejects_invalid_or_repaired_answers(response, command):
+    from util.frozen_gui import verify_window_plays
+
+    plays = [{"bot_id": 1, "llm_response": "M", "cmd": "M"},
+             {"bot_id": 2, "llm_response": response, "cmd": command}]
+    with pytest.raises(RuntimeError):
+        verify_window_plays(plays, live_model="qwen3:0.6b")
+
+
+def test_live_window_accepts_two_unmodified_valid_commands():
+    from util.frozen_gui import verify_window_plays
+
+    verify_window_plays([{"bot_id": 1, "llm_response": "M", "cmd": "M"},
+                         {"bot_id": 2, "llm_response": "M0.3", "cmd": "M0.3"}],
+                        live_model="qwen3:0.6b")
