@@ -192,7 +192,8 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
         candidate = commands / name
         candidate.write_text(
             f"#!{sys.executable}\n"
-            "import sys\nfrom pathlib import Path\n"
+            "import os, sys\nfrom pathlib import Path\n"
+            "if os.environ.get('PIP_CONFIG_FILE') != os.devnull: sys.exit(3)\n"
             f"with Path({str(log)!r}).open('a') as log:\n"
             f"    log.write({name!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
             "args = sys.argv[1:]\n"
@@ -203,20 +204,21 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
             "    target.parent.mkdir(parents=True)\n"
             "    target.write_text(Path(__file__).read_text())\n"
             "    target.chmod(0o755)\n"
-            "elif args == ['-I', '-m', 'pip', 'install', '--force-reinstall', '--no-deps', "
+            "elif args == ['-I', '-m', 'pip', '--isolated', 'install', '--force-reinstall', '--no-deps', "
             "'--only-binary=:all:', '--require-hashes', '-r', 'packaging/frozen/requirements-modelito.txt']:\n"
             f"    sys.exit({0 if lock_ok else 1})\n"
             "elif args not in (\n"
             "    ['-I', 'src/util/compat.py', '--bundle-venv'],\n"
-            "    ['-I', '-m', 'pip', 'install', '--upgrade', 'pip'],\n"
-            "    ['-I', '-m', 'pip', 'install', '-r', 'requirements.txt'],\n"
+            "    ['-I', '-m', 'pip', '--isolated', 'install', '--upgrade', 'pip'],\n"
+            "    ['-I', '-m', 'pip', '--isolated', 'install', '-r', 'requirements.txt'],\n"
             "): sys.exit(2)\n"
         )
         candidate.chmod(0o755)
 
     result = subprocess.run(
         [shutil.which("bash"), str(script)], cwd=tmp_path,
-        env={**os.environ, "PATH": str(commands)}, capture_output=True, text=True, check=False,
+        env={**os.environ, "PATH": str(commands), "PIP_CONFIG_FILE": str(tmp_path / "ambient.conf"),
+             "PIP_FORCE_REINSTALL": "1"}, capture_output=True, text=True, check=False,
     )
     calls = log.read_text().splitlines()
     discovery = ["python3 -I src/util/compat.py", "python3.12 -I src/util/compat.py"]
@@ -225,10 +227,10 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
         assert calls == discovery + [
             "python3.12 -I -m venv .venv_BatLLM",
             "python3.12 -I src/util/compat.py --bundle-venv",
-            "python3.12 -I -m pip install --upgrade pip",
-            "python3.12 -I -m pip install --force-reinstall --no-deps --only-binary=:all: "
+            "python3.12 -I -m pip --isolated install --upgrade pip",
+            "python3.12 -I -m pip --isolated install --force-reinstall --no-deps --only-binary=:all: "
             "--require-hashes -r packaging/frozen/requirements-modelito.txt",
-        ] + (["python3.12 -I -m pip install -r requirements.txt"] if lock_ok else [])
+        ] + (["python3.12 -I -m pip --isolated install -r requirements.txt"] if lock_ok else [])
         assert (bundle / ".venv_BatLLM/bin/python").exists()
     else:
         assert result.returncode != 0
@@ -659,9 +661,12 @@ def test_platform_bundle_modelito_lock_validation(tmp_path, pin, lock, valid):
 def test_windows_installer_checks_locked_wheel_before_other_dependencies():
     from create_release_bundles import windows_wrapper_contents
     script = windows_wrapper_contents("0.3.6")["install-batllm.bat"]
+    assert 'set "PIP_CONFIG_FILE=nul"\r\n' in script
+    assert script.index('PIP_CONFIG_FILE=nul') < script.index('-m pip --isolated')
+    assert script.count('-m pip --isolated install') == 3
     assert (
         "pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes "
         "-r packaging\\frozen\\requirements-modelito.txt\r\n"
         "if errorlevel 1 exit /b 1\r\n"
-        ".\\.venv_BatLLM\\Scripts\\python -I -m pip install -r requirements.txt"
+        ".\\.venv_BatLLM\\Scripts\\python -I -m pip --isolated install -r requirements.txt"
     ) in script

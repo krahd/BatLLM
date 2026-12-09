@@ -84,8 +84,9 @@ def windows_wrapper_contents(version: str) -> dict[str, str]:
     return {
         "install-batllm.bat": (
             "@echo off\r\n"
-            "setlocal\r\n"
-            "cd /d \"%~dp0\"\r\n"
+            "setlocal DisableDelayedExpansion\r\n"
+            "cd /d \"%~dp0\" || exit /b 1\r\n"
+            "set \"PIP_CONFIG_FILE=nul\"\r\n"
             "for %%P in (\"py\" \"py -3.12\" \"py -3.11\" \"py -3.10\" \"python\") do (\r\n"
             "  %%~P -I src\\util\\compat.py >nul 2>nul\r\n"
             "  if not errorlevel 1 (\r\n"
@@ -100,12 +101,12 @@ def windows_wrapper_contents(version: str) -> dict[str, str]:
             "if errorlevel 1 exit /b 1\r\n"
             ".\\.venv_BatLLM\\Scripts\\python -I src\\util\\compat.py --bundle-venv\r\n"
             "if errorlevel 1 exit /b 1\r\n"
-            ".\\.venv_BatLLM\\Scripts\\python -I -m pip install --upgrade pip\r\n"
+            ".\\.venv_BatLLM\\Scripts\\python -I -m pip --isolated install --upgrade pip\r\n"
             "if errorlevel 1 exit /b 1\r\n"
-            ".\\.venv_BatLLM\\Scripts\\python -I -m pip install --force-reinstall --no-deps "
+            ".\\.venv_BatLLM\\Scripts\\python -I -m pip --isolated install --force-reinstall --no-deps "
             "--only-binary=:all: --require-hashes -r packaging\\frozen\\requirements-modelito.txt\r\n"
             "if errorlevel 1 exit /b 1\r\n"
-            ".\\.venv_BatLLM\\Scripts\\python -I -m pip install -r requirements.txt\r\n"
+            ".\\.venv_BatLLM\\Scripts\\python -I -m pip --isolated install -r requirements.txt\r\n"
         ),
         "run-batllm.bat": _windows_launcher_contents("run_batllm.py"),
         "run-game-analyzer.bat": _windows_launcher_contents("run_game_analyzer.py"),
@@ -122,6 +123,7 @@ def _posix_installer_contents() -> str:
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
         "cd \"$(dirname \"$0\")\"\n"
+        "export PIP_CONFIG_FILE=/dev/null\n"
         "PYTHON=\n"
         "for candidate in python3 python3.12 python3.11 python3.10 python; do\n"
         "  if \"$candidate\" -I src/util/compat.py >/dev/null 2>&1; then\n"
@@ -135,10 +137,10 @@ def _posix_installer_contents() -> str:
         "fi\n"
         "\"$PYTHON\" -I -m venv .venv_BatLLM\n"
         "./.venv_BatLLM/bin/python -I src/util/compat.py --bundle-venv\n"
-        "./.venv_BatLLM/bin/python -I -m pip install --upgrade pip\n"
-        "./.venv_BatLLM/bin/python -I -m pip install --force-reinstall --no-deps "
+        "./.venv_BatLLM/bin/python -I -m pip --isolated install --upgrade pip\n"
+        "./.venv_BatLLM/bin/python -I -m pip --isolated install --force-reinstall --no-deps "
         "--only-binary=:all: --require-hashes -r packaging/frozen/requirements-modelito.txt\n"
-        "./.venv_BatLLM/bin/python -I -m pip install -r requirements.txt\n"
+        "./.venv_BatLLM/bin/python -I -m pip --isolated install -r requirements.txt\n"
     )
 
 
