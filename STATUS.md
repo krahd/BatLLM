@@ -1,12 +1,12 @@
 # BatLLM project status
 
-Last updated: 2026-12-08 17:32
+Last updated: 2026-12-08 18:30
 
 BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. The application uses published Modelito 1.5.2. The current public BatLLM release predates this migration.
 
 ## Application and state
 
-- Ollama is the default desktop provider. OpenAI Responses uses an editable model, masked in-memory key, optional macOS Keychain save/load and explicit consent for each move. The connection test looks up model access. Hosted play makes one attempt with a 256-output-token limit and storage disabled. Failed moves show the sanitised OpenAI code and distinguish temporary rate limits, exhausted quota and spending limits.
+- Ollama is the default desktop provider. OpenAI Responses uses an editable model, masked in-memory key, optional macOS Keychain save/load and explicit consent for each move. The connection test looks up model access. Hosted play consumes each desktop move approval before its single provider attempt, including ambiguous failures, with a 256-output-token limit and storage disabled. Failed moves show the sanitised OpenAI code and distinguish temporary rate limits, exhausted quota and spending limits.
 - Desktop gameplay uses completed typed answers. BatLLM owns prompts, parsing, turn execution, timeout policy, retries and rollback. Research captures exact answer text and emits verifiable v3 traces. The graphical game writes v2 sessions. The built-in and standalone Game Analyzer read saved games.
 - The configurator captures its console generation endpoint, prompt and timeout before queueing work; replacing configuration retires its provisional output and closes any active stream.
 - Both model-management interfaces use Modelito for installation discovery, readiness, inventory, downloads, service lifecycle and digest-confirmed mutations. Setup requires the complete pinned installation API before offering actions. Installing, downloading and deleting require separate consent. Startup can use a verified remote endpoint. Service control requires an eligible local origin and private state.
@@ -36,4 +36,4 @@ The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-20
 - Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
 - Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live OpenAI gameplay from a packaged BatLLM application remains unverified. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-Last updated: 2026-12-08 17:32
+Last updated: 2026-12-08 18:30

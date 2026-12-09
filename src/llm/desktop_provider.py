@@ -35,7 +35,8 @@ def gameplay_client(model: str, api_key: str, *, consent: bool) -> Client:
     """Prepare the fixed hosted policy for a confirmed desktop move."""
     validate_fields(model, api_key)
     return Client.for_openai_responses(model=model, api_key=api_key, timeout=TIMEOUT,
-                                       max_output_tokens=OUTPUT_TOKENS, consent=consent)
+                                       max_output_tokens=OUTPUT_TOKENS, consent=consent,
+                                       single_request=True)
 
 
 _CODE_DETAILS = {
