@@ -92,7 +92,7 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'ollama-windows-amd64.zip'
           if (Test-Path -LiteralPath $archive) { throw 'Expected an unused archive destination' }
-          curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output $archive
+          curl.exe --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify actual paired consumer inference, GUI save and standalone analysis
         env:
