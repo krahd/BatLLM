@@ -35,6 +35,8 @@ DEFAULTS = {
         "stop_ollama_on_exit": False,
     },
     "llm": {
+        "provider": "ollama",
+        "openai_model": "gpt-4o-mini-2024-07-18",
         "last_served_model": "",
         "timeout": None,
         "model_timeouts": {},

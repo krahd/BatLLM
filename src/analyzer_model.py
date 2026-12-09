@@ -338,8 +338,9 @@ class AnalyzerSessionModel:
         warmup_timeout = metadata.get("warmup_timeout")
         if warmup_timeout is not None:
             lines.append(f"[b]Warmup timeout[/b]: {escape_markup(repr(warmup_timeout))}s")
-        endpoint = f"{metadata.get('url') or 'http://localhost'}:{metadata.get('port') or 11434}"
-        lines.append(f"[b]Ollama endpoint[/b]: {escape_markup(endpoint)}")
+        if "url" in metadata or "port" in metadata:
+            endpoint = f"{metadata.get('url') or 'http://localhost'}:{metadata.get('port') or 11434}"
+            lines.append(f"[b]Ollama endpoint[/b]: {escape_markup(endpoint)}")
 
         config_snapshot = metadata.get("config_snapshot")
         if isinstance(config_snapshot, dict) and config_snapshot:

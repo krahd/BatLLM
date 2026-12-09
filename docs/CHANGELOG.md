@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Desktop OpenAI gameplay
+
+- Added an OpenAI selector, model-access check and per-move confirmation to the desktop game. Ollama remains the default.
+- Show sanitised OpenAI diagnostics in the player’s history and saved failed plays, with distinct messages for rate limits, credits, spending limits and model identity mismatches.
+- Added memory-only credential entry and optional macOS Keychain save/load. New desktop rounds record the provider and model in v2 exports.
+
 ### Modelito 1.5.1 integration — 8 December 2026
 
 - Migrated gameplay, research, console streaming and conversation chat to typed responses.

@@ -67,7 +67,7 @@ The repository also contains `scripts/cmr-r`, a small Unix convenience launcher 
 
 ### Ollama
 
-Most tests do not require Ollama. Live gameplay and the explicitly live test mode require:
+Most tests use isolated fixtures. Live Ollama gameplay and the explicitly live Ollama test mode require:
 
 - the `ollama` CLI;
 - a reachable local Ollama service; and
@@ -97,12 +97,12 @@ Enable GitHub Actions on the workshop fork and protect its `main` with the
 available test checks. Keep upstream publishing credentials out of forks; the
 Homebrew publishing job runs only in `krahd/BatLLM`.
 
-The normal BatLLM setup installs the published `modelito==1.5.1`. A Modelito fork
+The normal BatLLM setup installs the published `modelito==1.5.2`. A Modelito fork
 is needed only for library changes. To test such changes, install the local
 Modelito checkout into the active BatLLM environment with
 `python -m pip install -e ../modelito`, then rerun BatLLM's non-live suite. Record
 both repositories' commit IDs in the pull request. Restore the published
-dependency with `python -m pip install --force-reinstall modelito==1.5.1` before
+dependency with `python -m pip install --force-reinstall modelito==1.5.2` before
 checking the standard workshop baseline again.
 
 Modelito's [consolidation plan](https://github.com/krahd/modelito/pull/28) remains
@@ -175,6 +175,12 @@ flowchart LR
     H --> G[GameBoard]
     G --> O[OllamaConnector]
     O --> M[modelito]
+    G --> C[OpenAI move confirmation]
+    C --> OC[OpenAIGameConnector]
+    OC --> M
+    M --> OA[OpenAI Responses]
+    OA --> OC
+    OC --> G
     M --> L[Local Ollama model]
     L --> O
     O --> G
@@ -189,8 +195,8 @@ flowchart LR
 
 1. `HomeScreen` collects one prompt per player.
 2. `GameBoard` starts the round when both prompts are ready.
-3. `OllamaConnector` builds the model messages and maintains independent or shared histories.
-4. The shared `src/llm/chat.py` adapter uses typed Modelito 1.5.1 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
+3. The connector builds model messages and maintains independent or shared histories. OpenAI requires fresh consent on the Kivy thread before the bot queues each move. It uses one attempt and its own model and output budget.
+4. The shared `src/llm/chat.py` adapter uses typed Modelito 1.5.2 requests with native options, structured roles, `stream: false`, and an explicit transport timeout.
 5. `replay_engine.parse_model_response()` converts the returned text into BatLLM's bounded command grammar.
 6. The live bot executes the command.
 7. `HistoryManager` records prompts, responses, commands, states, and outcomes.
@@ -199,7 +205,7 @@ Cancelled rounds restore their initial conversation snapshot; each new game rece
 
 ### Saved sessions and analysis
 
-The graphical application exports session schema v2. Each saved round includes a frozen gameplay-settings snapshot; the top-level envelope also records model/runtime metadata. Only completed turns are exported.
+The graphical application exports session schema v2. New desktop rounds include the provider and configured model alongside their frozen gameplay-settings snapshot; the top-level envelope also records model/runtime metadata. Only completed turns are exported.
 
 The Game Analyzer validates the saved file, replays the ordered commands using the frozen rules, and reports state differences, response–command disagreement, and continuity breaks between turns. Legacy top-level list exports are intentionally rejected.
 
