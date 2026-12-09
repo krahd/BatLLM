@@ -200,14 +200,34 @@ def test_startup_decline_recognises_exact_consent_controls(state, defect):
             startup_decline_button(popup, state, endpoint, StartupButton)
 
 
-def test_startup_requires_actual_connection_refusal():
+@pytest.mark.parametrize("error,expected", [
+    (ConnectionRefusedError(), None),
+    (TimeoutError(), "startup_endpoint_probe_failed"),
+    (OSError(), "startup_endpoint_probe_failed"),
+])
+def test_startup_probe_requires_refusal(monkeypatch, error, expected):
+    import socket
+
+    check = HARNESS["require_stopped_endpoint"]
+
+    def fail(address, *, timeout):
+        assert address == ("127.0.0.1", 12345) and timeout == 2
+        raise error
+
+    monkeypatch.setattr(socket, "create_connection", fail)
+    if expected is None:
+        check(12345)
+    else:
+        with pytest.raises(AcceptanceFailure, match=expected):
+            check(12345)
+
+
+def test_startup_rejects_listening_endpoint():
     import socket
 
     check = HARNESS["require_stopped_endpoint"]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-        check(port)
         listener.listen(1)
         with pytest.raises(AcceptanceFailure, match="startup_endpoint_not_refused"):
-            check(port)
+            check(listener.getsockname()[1])
