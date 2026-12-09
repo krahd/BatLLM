@@ -1,4 +1,4 @@
-"""Exercise the packaged Kivy windows against a disposable loopback test server."""
+"""Exercise packaged Kivy windows against a fixture or an explicitly selected private Ollama runtime."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import tempfile
 import traceback
 
 
-def check_window(application: str, port: int) -> int:
-    """Run one game, save and reopen it, or open the standalone analyser."""
+def check_window(application: str, port: int, *, live_model: str | None = None) -> int:
+    """Run a packaged window test; live inference requires the explicit acceptance model."""
     import sys
-    if not getattr(sys, "frozen", False) or not 1 <= port <= 65535:
+    if (not getattr(sys, "frozen", False) or not 1 <= port <= 65535
+            or live_model not in (None, "qwen3:0.6b")):
         return 2
     try:
-        return exercise_window(application, port)
+        return exercise_window(application, port, live_model=live_model)
     except BaseException:
         # Windowed executables can have no console or stderr. The driver creates
         # an unused path inside its own disposable directory for diagnostics.
@@ -24,6 +25,24 @@ def check_window(application: str, port: int) -> int:
                 handle.write(traceback.format_exc())
             return 1
         raise
+
+
+def verify_window_plays(plays, *, live_model: str | None = None) -> None:
+    """Require two actual, valid commands without repairing a model's answer."""
+    if (len(plays) != 2 or {play.get("bot_id") for play in plays} != {1, 2}
+            or any(not isinstance(play.get("llm_response"), str)
+                   or not play["llm_response"].strip() for play in plays)):
+        raise RuntimeError("The game did not record two model answers.")
+    if live_model is None:
+        if any(play["cmd"] != "M" for play in plays):
+            raise RuntimeError("Packaged game did not execute both fixture commands.")
+        return
+    from game.replay_engine import parse_model_response
+
+    for play in plays:
+        parsed = parse_model_response(play["llm_response"])
+        if not parsed.valid or parsed.normalized_cmd != play["cmd"]:
+            raise RuntimeError("Live game did not execute the recorded model command.")
 
 
 def exercise_window(application: str, port: int, *, live_model: str | None = None) -> int:
@@ -76,10 +95,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 if not rounds or not rounds[0]["turns"] or not rounds[0]["turns"][0].get("end_time"):
                     return
                 plays = rounds[0]["turns"][0]["plays"]
-                if len(plays) != 2 or any(not play["llm_response"].strip() for play in plays):
-                    raise RuntimeError("The game did not record two model answers.")
-                if not live_model and any(play["cmd"] != "M" for play in plays):
-                    raise RuntimeError("Packaged game did not execute both fixture commands.")
+                verify_window_plays(plays, live_model=live_model)
                 if not home._save_session_file("window-check.json"):
                     raise RuntimeError("Packaged game could not save the session.")
                 session = Path(area) / "saved_sessions" / "window-check.json"
