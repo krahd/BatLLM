@@ -1,6 +1,6 @@
 # BatLLM project status
 
-Last updated: 2026-12-08 13:53
+Last updated: 2026-12-08 20:45
 
 BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. This integration branch adopts published Modelito 1.5.1. The current public BatLLM release predates this migration.
 
@@ -10,6 +10,8 @@ BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players p
 - Both model-management interfaces use Modelito for installation discovery, readiness, inventory, downloads, service lifecycle and digest-confirmed mutations. Setup requires the complete pinned installation API before offering actions. Installing, downloading and deleting require separate consent. Startup can use a verified remote endpoint. Service control requires an eligible local origin and private state.
 - Configuration defaults ship under `src/configs/`. Preferences, sessions and Modelito runtime state live in the platform user directory or `BATLLM_HOME`. Older checkout sessions are copied without overwriting existing files. Older service receipts remain user data and confer no authority on the new manager.
 - `src/game/` contains gameplay, replay, persistence and research. `src/llm/` maps application settings to the provider and runtime. `src/view/` and `src/configs/configurator.py` provide the two management interfaces. BatLLM retains its parameter-size timeout catalogue and the existing per-model and global override precedence. [Migration contract and measurements](docs/MODELITO_INTEGRATION.md)
+
+The main BatLLM repository publishes the [URUCON research package](https://github.com/krahd/BatLLM/tree/main/research/urucon2026/artifact). The workshop includes the trace schema and reference data used by the game tests.
 
 ## Development and validation
 
@@ -32,4 +34,4 @@ Tests isolate application state and use loopback fixtures. The full runner can s
 - Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
 - Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live hosted-provider acceptance requires separate consent. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-Last updated: 2026-12-08 13:53
+Last updated: 2026-12-08 20:45

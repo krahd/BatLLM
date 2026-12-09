@@ -50,7 +50,7 @@ This directory contains the maintained documentation for BatLLM. Each page has o
 
 ## Research documentation
 
-The implementation and reproducibility material for the URUCON 2026 work is under [research/urucon2026](../research/urucon2026/README.md). The editable manuscript is intentionally maintained in the separate `academic-writing` repository; this repository contains the software and research artefact only.
+The workshop includes the [trace schema and reference data](../research/urucon2026/README.md). The main BatLLM repository publishes the [canonical URUCON package](https://github.com/krahd/BatLLM/tree/main/research/urucon2026/artifact).
 
 ## Current support summary
 
