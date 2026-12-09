@@ -263,6 +263,7 @@ def run_release_installer_smoke(
     timeout_seconds: float,
     artifact_key: str | None = None,
     check_profile: Callable[[Path, Path], None] | None = None,
+    historical_baseline: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     version = read_version(root)
@@ -341,7 +342,11 @@ def run_release_installer_smoke(
                     errors.append("installer smoke failed: virtualenv Python compatibility check failed")
                     errors.extend(value.strip() for value in (out, err) if value.strip())
             if not errors:
-                errors.extend(_verify_installed_dependencies(stage_root, expected_python, timeout_seconds))
+                if historical_baseline:
+                    errors.extend(_verify_installed_dependencies(
+                        stage_root, expected_python, timeout_seconds, historical_baseline=True))
+                else:
+                    errors.extend(_verify_installed_dependencies(stage_root, expected_python, timeout_seconds))
             if not errors and check_profile is not None:
                 check_profile(stage_root, expected_python)
 
@@ -377,6 +382,9 @@ pins = [line.partition("==")[2].strip()
         if line.strip().lower().startswith("modelito==")]
 if len(pins) != 1 or not pins[0]:
     raise SystemExit("bundle does not contain exactly one explicit Modelito pin")
+historical = sys.argv[3] == "historical-bundle-1.4.9"
+if historical and pins != ["1.4.9"]:
+    raise SystemExit("historical catalogue exception requires the exact Modelito 1.4.9 pin")
 distribution = metadata.distribution("modelito")
 if not Path(distribution.locate_file("")).resolve().is_relative_to(expected_prefix.resolve()):
     raise SystemExit("Modelito distribution is not installed in the bundle environment")
@@ -394,24 +402,36 @@ if Path(modelito.__file__).resolve() != expected_module or not callable(getattr(
 # The 1.5.0 wheel silently fell back to defaults when this resource was missing.
 import json
 catalogue = expected_module.parent / "data" / "ollama_remote_timeout_catalog.json"
-if not catalogue.resolve().is_relative_to(expected_prefix) or not catalogue.is_file():
-    raise SystemExit("installed Modelito timeout catalogue is missing or outside the environment")
-try:
-    data = json.loads(catalogue.read_text(encoding="utf-8"))
-except (OSError, ValueError) as exc:
-    raise SystemExit("installed Modelito timeout catalogue is unreadable") from exc
-if not isinstance(data, dict) or not isinstance(data.get("size_bands"), list) or not data["size_bands"]:
-    raise SystemExit("installed Modelito timeout catalogue has no size bands")
+if not catalogue.resolve().is_relative_to(expected_prefix):
+    raise SystemExit("installed Modelito timeout catalogue is outside the environment")
+# The pinned historical 1.4.9 wheel also omitted this resource. An upgrade
+# must start from that real published baseline, not a repaired old package.
+# Only absence is permitted, and never for the candidate or Homebrew.
+if historical and not catalogue.exists() and not catalogue.is_symlink():
+    print("Historical Modelito 1.4.9 baseline: timeout catalogue absent")
+else:
+    if not catalogue.is_file():
+        raise SystemExit("installed Modelito timeout catalogue is missing or outside the environment")
+    try:
+        data = json.loads(catalogue.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("installed Modelito timeout catalogue is unreadable") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("size_bands"), list) or not data["size_bands"]:
+        raise SystemExit("installed Modelito timeout catalogue has no size bands")
 """
 
 
 def _verify_installed_dependencies(
     stage_root: Path, python: Path, timeout_seconds: float, *,
     expected_prefix: Path | None = None, homebrew: bool = False,
+    historical_baseline: bool = False,
 ) -> list[str]:
     """Check installed dependency metadata, import and resources without launching a GUI."""
+    if historical_baseline and homebrew:
+        return ["historical Modelito catalogue exception is not available for Homebrew"]
     prefix = expected_prefix if expected_prefix is not None else stage_root / ".venv_BatLLM"
-    layout = "homebrew" if homebrew else "bundle"
+    layout = ("historical-bundle-1.4.9" if historical_baseline else
+              "homebrew" if homebrew else "bundle")
     for args, description in (
         (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root), str(prefix), layout],
          "Modelito pin and resources in the expected environment"),

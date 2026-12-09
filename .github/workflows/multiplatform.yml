@@ -7,6 +7,12 @@ on:
       - "feature/**"
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_platform_bundle_acceptance:
+        description: Install previous and candidate Python bundles in disposable runner environments (no Ollama or system installer)
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -56,7 +62,13 @@ jobs:
         run: python create_release_bundles.py --version 0.0.0-ci
 
       - name: Install previous and candidate platform bundles and verify the saved profile
-        if: github.event_name == 'pull_request' && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0'
+        # Explicit opt-in only; fork PRs and ordinary CI must not execute installers.
+        if: >-
+          github.repository == 'krahd/BatLLM' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            startsWith(github.head_ref, 'acceptance/platform-bundle-install-')) ||
+           (github.event_name == 'workflow_dispatch' && inputs.run_platform_bundle_acceptance))
         shell: bash
         run: |
           git fetch --no-tags --depth=1 origin ebe2153b4e8fd421866edebbd75f9647297bcd8a
