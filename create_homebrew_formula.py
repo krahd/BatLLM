@@ -21,7 +21,10 @@ DEFAULT_PYTHON = Path("/opt/homebrew/bin/python3.12")
 PYPI_USER_AGENT = "BatLLM Homebrew Formula Generator"
 GITHUB_OWNER = "krahd"
 GITHUB_REPO = "BatLLM"
-EXTRA_BUILD_REQUIREMENTS = ["maturin>=1.9.4,<1.13"]
+# Homebrew exposes brewed Python tooling in its virtualenv. Recent wheel
+# releases require the separately distributed packaging library at runtime.
+# Resolve it with the other hashed resources rather than exempting it from pip check.
+EXTRA_BUILD_REQUIREMENTS = ["maturin>=1.9.4,<1.13", "packaging"]
 
 
 def read_version() -> str:
