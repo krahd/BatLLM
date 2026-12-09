@@ -1,6 +1,6 @@
 # BatLLM project status
 
-Last updated: 2026-12-08 22:09
+Last updated: 2026-12-08 23:12
 
 BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. The application uses published Modelito 1.5.2. The current public BatLLM release predates this migration.
 
@@ -36,7 +36,7 @@ The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-20
 - Modelito 1.5.1 ships the timeout data omitted from 1.5.0. The frozen check requires both catalogues. The frozen build includes the KivyMD icon definitions and analyser theme referenced by KV at runtime. [Modelito packaging fix](https://github.com/krahd/modelito/pull/96)
 - The platform matrix exercises source-bundle installation and upgrades, frozen graphical first launch, and model-backed gameplay. Both hosted macOS architectures failed to create an accelerated SDL/OpenGL pixel format. The macOS workflow records that limitation when the unmodified Kivy wheel reproduces it. Native graphical verification ran on physical Apple Silicon. Interactive installer and desktop sign-off still require a person on each supported system. Signing, distribution trust and accessibility still need native acceptance. The A3 small-window interaction and central runtime acceptance issues retain their existing owners. The default download path now uses the deadline-bound implementation covered by stalled-transfer tests.
 - Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
-- The Homebrew generator checks downloaded resource bytes against PyPI metadata and requires the Modelito wheel digest and version to match the verified packaging lock. All #123 main workflows passed; native formula generation passed, but the install step was skipped. The install-level formula test now reuses the bundle dependency probe against the Homebrew virtual environment (which intentionally permits brewed Python site packages), checking the exact Modelito pin, import provenance, timeout catalogue and dependency consistency. Native installation must still be revalidated.
+- The Homebrew generator checks downloaded resource bytes against PyPI metadata and requires the Modelito wheel digest and version to match the verified packaging lock. All #123 main workflows passed; native formula generation passed, but the install step was skipped. The install-level formula test now reuses the bundle dependency probe against the Homebrew virtual environment (which intentionally permits brewed Python site packages), checking the exact Modelito pin, import provenance, timeout catalogue and dependency consistency. All three post-merge workflows for #124 passed. Platform bundle installers now carry and use the existing verified Modelito wheel lock before the ordinary dependencies. Native installation must still be revalidated.
 - Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live OpenAI gameplay from a packaged BatLLM application remains unverified. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-Last updated: 2026-12-08 22:09
+Last updated: 2026-12-08 23:12

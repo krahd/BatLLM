@@ -168,9 +168,9 @@ def test_run_homebrew_install_smoke_reports_missing_brew(monkeypatch, tmp_path: 
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX installer execution")
-@pytest.mark.parametrize("supported_available", [True, False])
+@pytest.mark.parametrize("supported_available,lock_ok", [(True, True), (True, False), (False, True)])
 @pytest.mark.parametrize("channel", ["macos", "linux"])
-def test_bundle_installer_skips_unsupported_default(tmp_path, supported_available, channel):
+def test_bundle_installer_skips_unsupported_default(tmp_path, supported_available, lock_ok, channel):
     from create_release_bundles import linux_wrapper_contents, macos_wrapper_contents
 
     bundle = tmp_path / "Bundle with spaces"
@@ -203,6 +203,9 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
             "    target.parent.mkdir(parents=True)\n"
             "    target.write_text(Path(__file__).read_text())\n"
             "    target.chmod(0o755)\n"
+            "elif args == ['-I', '-m', 'pip', 'install', '--force-reinstall', '--no-deps', "
+            "'--only-binary=:all:', '--require-hashes', '-r', 'packaging/frozen/requirements-modelito.txt']:\n"
+            f"    sys.exit({0 if lock_ok else 1})\n"
             "elif args not in (\n"
             "    ['-I', 'src/util/compat.py', '--bundle-venv'],\n"
             "    ['-I', '-m', 'pip', 'install', '--upgrade', 'pip'],\n"
@@ -218,13 +221,14 @@ def test_bundle_installer_skips_unsupported_default(tmp_path, supported_availabl
     calls = log.read_text().splitlines()
     discovery = ["python3 -I src/util/compat.py", "python3.12 -I src/util/compat.py"]
     if supported_available:
-        assert result.returncode == 0, result.stderr
+        assert (result.returncode == 0) == lock_ok, result.stderr
         assert calls == discovery + [
             "python3.12 -I -m venv .venv_BatLLM",
             "python3.12 -I src/util/compat.py --bundle-venv",
             "python3.12 -I -m pip install --upgrade pip",
-            "python3.12 -I -m pip install -r requirements.txt",
-        ]
+            "python3.12 -I -m pip install --force-reinstall --no-deps --only-binary=:all: "
+            "--require-hashes -r packaging/frozen/requirements-modelito.txt",
+        ] + (["python3.12 -I -m pip install -r requirements.txt"] if lock_ok else [])
         assert (bundle / ".venv_BatLLM/bin/python").exists()
     else:
         assert result.returncode != 0
@@ -630,3 +634,34 @@ def test_windows_job_accounting_layout_matches_win32_abi():
     # mistake an exited installer for a running descendant.
     assert ctypes.sizeof(JobAccounting) == 48
     assert JobAccounting.active_processes.offset == 40
+
+
+@pytest.mark.parametrize("pin,lock,valid", [
+    ("modelito==1.5.2", "modelito==1.5.2 --hash=sha256:" + "a" * 64, True),
+    ("modelito==1.5.1", "modelito==1.5.2 --hash=sha256:" + "a" * 64, False),
+    ("modelito==1.5.2", "modelito==1.5.2 --hash=sha256:bad", False),
+    ("modelito==1.5.2", "modelito==1.5.2 --hash=sha256:" + "a" * 64 + "\n--extra-index-url https://example.invalid", False),
+    ("modelito==1.5.2\nmodelito==1.5.2", "modelito==1.5.2 --hash=sha256:" + "a" * 64, False),
+])
+def test_platform_bundle_modelito_lock_validation(tmp_path, pin, lock, valid):
+    from create_release_bundles import MODELITO_LOCK, validate_modelito_lock
+    lock_path = tmp_path / MODELITO_LOCK
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text(lock, encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text(pin, encoding="utf-8")
+    if valid:
+        validate_modelito_lock(tmp_path)
+    else:
+        with pytest.raises(ValueError, match="verified wheel lock"):
+            validate_modelito_lock(tmp_path)
+
+
+def test_windows_installer_checks_locked_wheel_before_other_dependencies():
+    from create_release_bundles import windows_wrapper_contents
+    script = windows_wrapper_contents("0.3.6")["install-batllm.bat"]
+    assert (
+        "pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes "
+        "-r packaging\\frozen\\requirements-modelito.txt\r\n"
+        "if errorlevel 1 exit /b 1\r\n"
+        ".\\.venv_BatLLM\\Scripts\\python -I -m pip install -r requirements.txt"
+    ) in script

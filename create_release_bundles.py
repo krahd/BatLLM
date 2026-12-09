@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 DIST_DIR = ROOT / "dist" / "releases"
 VERSION_FILE = ROOT / "VERSION"
+MODELITO_LOCK = "packaging/frozen/requirements-modelito.txt"
 
 
 def read_version() -> str:
@@ -100,6 +102,9 @@ def windows_wrapper_contents(version: str) -> dict[str, str]:
             "if errorlevel 1 exit /b 1\r\n"
             ".\\.venv_BatLLM\\Scripts\\python -I -m pip install --upgrade pip\r\n"
             "if errorlevel 1 exit /b 1\r\n"
+            ".\\.venv_BatLLM\\Scripts\\python -I -m pip install --force-reinstall --no-deps "
+            "--only-binary=:all: --require-hashes -r packaging\\frozen\\requirements-modelito.txt\r\n"
+            "if errorlevel 1 exit /b 1\r\n"
             ".\\.venv_BatLLM\\Scripts\\python -I -m pip install -r requirements.txt\r\n"
         ),
         "run-batllm.bat": _windows_launcher_contents("run_batllm.py"),
@@ -131,6 +136,8 @@ def _posix_installer_contents() -> str:
         "\"$PYTHON\" -I -m venv .venv_BatLLM\n"
         "./.venv_BatLLM/bin/python -I src/util/compat.py --bundle-venv\n"
         "./.venv_BatLLM/bin/python -I -m pip install --upgrade pip\n"
+        "./.venv_BatLLM/bin/python -I -m pip install --force-reinstall --no-deps "
+        "--only-binary=:all: --require-hashes -r packaging/frozen/requirements-modelito.txt\n"
         "./.venv_BatLLM/bin/python -I -m pip install -r requirements.txt\n"
     )
 
@@ -171,8 +178,26 @@ def write_text_file(path: Path, contents: str) -> None:
         path.chmod(0o755)
 
 
+def validate_modelito_lock(root: Path) -> None:
+    """Require a single exact wheel lock matching the ordinary runtime pin."""
+    lines = [
+        line.strip() for line in (root / MODELITO_LOCK).read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    pattern = r"(modelito==[0-9]+\.[0-9]+\.[0-9]+) --hash=sha256:[0-9a-f]{64}"
+    match = re.fullmatch(pattern, lines[0]) if len(lines) == 1 else None
+    pins = [
+        line.strip() for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip().lower().startswith("modelito")
+    ]
+    if match is None or pins != [match.group(1)]:
+        raise ValueError("Platform bundle Modelito pin differs from the verified wheel lock")
+
+
 def stage_release(base_name: str, extra_files: dict[str, str] | None = None) -> Path:
     """Stage the tracked tree plus any generated platform files into a temp directory."""
+    if extra_files is not None:
+        validate_modelito_lock(ROOT)
     tempdir = Path(tempfile.mkdtemp(prefix="batllm-release-"))
     stage_root = tempdir / base_name
     stage_root.mkdir(parents=True, exist_ok=True)
@@ -181,8 +206,8 @@ def stage_release(base_name: str, extra_files: dict[str, str] | None = None) -> 
         rel = src.relative_to(ROOT)
         if extra_files is not None and not (
             rel.parts[0] == "src" and (len(rel.parts) < 2 or rel.parts[1] != "tests")
-            or str(rel) in {"requirements.txt", "run_batllm.py", "run_game_analyzer.py",
-                            "VERSION", "CITATION.cff", "LICENSE", "README.md"}
+            or rel.as_posix() in {"requirements.txt", "run_batllm.py", "run_game_analyzer.py",
+                            "VERSION", "CITATION.cff", "LICENSE", "README.md", MODELITO_LOCK}
         ):
             continue
         dest = stage_root / rel
@@ -190,6 +215,7 @@ def stage_release(base_name: str, extra_files: dict[str, str] | None = None) -> 
         shutil.copy2(src, dest)
 
     if extra_files is not None:
+        validate_modelito_lock(stage_root)
         schema = stage_root / "src/assets/batllm-session-v3.schema.json"
         schema.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "research/urucon2026/schema/batllm-session-v3.schema.json", schema)

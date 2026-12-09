@@ -36,15 +36,18 @@ def required_members_for_artifact(filename: str) -> tuple[str, ...]:
     if filename.endswith("-source.zip") or filename.endswith("-source.tar.gz"):
         return ("run_batllm.py", "run_game_analyzer.py")
     if filename.endswith("-windows.zip"):
-        return ("install-batllm.bat", "run-batllm.bat", "run-game-analyzer.bat")
+        return ("install-batllm.bat", "run-batllm.bat", "run-game-analyzer.bat",
+                "packaging/frozen/requirements-modelito.txt")
     if filename.endswith("-macos.zip"):
         return (
             "install-batllm.command",
             "run-batllm.command",
             "run-game-analyzer.command",
+            "packaging/frozen/requirements-modelito.txt",
         )
     if filename.endswith("-linux.tar.gz"):
-        return ("install-batllm.sh", "run-batllm.sh", "run-game-analyzer.sh")
+        return ("install-batllm.sh", "run-batllm.sh", "run-game-analyzer.sh",
+                "packaging/frozen/requirements-modelito.txt")
     return ()
 
 
