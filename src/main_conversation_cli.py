@@ -5,7 +5,7 @@ main_conversation_cli.py
 Entry point for running the interactive ConversationCLI with the BatLLM model.
 """
 
-from tests.conversation_cli import ConversationCLI
+from llm.conversation_cli import ConversationCLI
 
 
 

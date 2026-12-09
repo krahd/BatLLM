@@ -1,97 +1,28 @@
 """
-Ollama connector: manages chat requests and per-bot/shared message histories.
-
-This connector targets Ollama's /api/chat contract. It does NOT use the deprecated
-`context` field. Instead, it sends the whole `messages` list each call.
+Desktop chat connectors maintain per-bot or shared histories and send complete
+message lists through the selected Modelito provider.
 """
 
 from __future__ import annotations
 from util.utils import _maybe_float, _maybe_int
 from util.paths import resolve_repo_relative
 from configs.app_config import config
+from game.replay_engine import GameplaySettingsSnapshot
+from llm.desktop_provider import openai_error_message
 from llm import service as ollama_service
-from modelito import Client as ModelitoClient
-from modelito import Message as ModelitoMessage, OllamaProvider
+from llm.chat import Client, completed_answer_text, ModelResponseNotExecutable
 
 import json
 
-from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
-
-try:
-    import httpcore
-except ImportError:  # pragma: no cover - dependency is normally present via ollama/httpx
-    httpcore = None
-
-try:
-    import httpx
-except ImportError:  # pragma: no cover - dependency is normally present via ollama/httpx
-    httpx = None
-
-def _normalize_host_and_port(host: str) -> tuple[str, int]:
-    raw_host = str(host or "http://127.0.0.1").strip()
-    parsed = urlparse(raw_host if "://" in raw_host else f"http://{raw_host}")
-    scheme = parsed.scheme or "http"
-    hostname = parsed.hostname or "127.0.0.1"
-    port = int(parsed.port or 11434)
-    return f"{scheme}://{hostname}", port
-
-
-def _to_modelito_messages(messages: List[Dict[str, str]]) -> List[ModelitoMessage]:
-    return [
-        ModelitoMessage(
-            role=str(message.get("role") or "user"),
-            content=str(message.get("content") or ""),
-        )
-        for message in messages
-    ]
-
-
-class Client:
-    """Thin internal seam over modelito for BatLLM gameplay requests."""
-
-    def __init__(self, host: str, timeout: Optional[float | str] = None) -> None:
-        self.host = host.rstrip("/")
-        try:
-            self.timeout = float(timeout) if timeout is not None else None
-        except (TypeError, ValueError):
-            self.timeout = None
-        base_host, port = _normalize_host_and_port(self.host)
-        self._provider = OllamaProvider(host=base_host, port=port)
-        self._client = ModelitoClient(provider=self._provider)
-
-    def chat(
-        self,
-        *,
-        model: str,
-        messages: List[Dict[str, str]],
-        options: Optional[Dict[str, Any]] = None,
-        stream: bool = False,
-    ) -> Dict[str, Any]:
-        settings: Dict[str, Any] = dict(options or {})
-        if self.timeout is not None and "timeout" not in settings:
-            settings["timeout"] = self.timeout
-        self._provider.model = model
-        self._client.model = model
-        normalized_messages = _to_modelito_messages(messages)
-        if stream:
-            text = "".join(self._client.stream(normalized_messages, settings=settings))
-        else:
-            text = self._client.summarize(normalized_messages, settings=settings)
-        return {"message": {"content": text}, "response": text}
-
+from modelito.exceptions import (ModelitoBadResponseError, ModelitoConnectionError,
+                                 ModelitoModelMismatchError, ModelitoProviderError, ModelitoTimeoutError)
+from copy import deepcopy
 
 Message = Dict[str, str]  # {"role": "system"|"user"|"assistant", "content": str}
 
 
-TIMEOUT_EXCEPTIONS: tuple[type[BaseException], ...] = (TimeoutError,)
-if httpx is not None:
-    TIMEOUT_EXCEPTIONS += (httpx.TimeoutException,)
-if httpcore is not None:
-    TIMEOUT_EXCEPTIONS += (httpcore.TimeoutException,)
-
-
+TIMEOUT_EXCEPTIONS: tuple[type[BaseException], ...] = (TimeoutError, ModelitoTimeoutError,)
 class LLMTimeoutError(RuntimeError):
     """Raised when Ollama times out even after a retry."""
 
@@ -125,6 +56,10 @@ class LLMRequestError(RuntimeError):
         self.original_exception = original_exception
 
 
+class OpenAIMoveError(LLMRequestError):
+    """Content-free hosted diagnostic suitable for the player’s command history."""
+
+
 class OllamaConnector:
     """
     Lean sync connector for Ollama.
@@ -133,7 +68,22 @@ class OllamaConnector:
     """
 
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, typed_inference: bool = True, capture_reasoning: bool = False,
+        capture_diagnostics: bool = False,
+    ) -> None:
+        for name, value in (
+            ("typed_inference", typed_inference),
+            ("capture_reasoning", capture_reasoning),
+            ("capture_diagnostics", capture_diagnostics),
+        ):
+            if type(value) is not bool:
+                raise ValueError(f"{name} must be a boolean")
+        if not typed_inference:
+            raise ValueError("BatLLM requires typed Modelito inference.")
+        self.typed_inference = True
+        self.capture_reasoning = capture_reasoning
+        self.capture_diagnostics = capture_diagnostics
         self.independent_contexts: bool = False
         self.augmenting_prompt: bool = False
 
@@ -150,7 +100,7 @@ class OllamaConnector:
         self.num_predict: int | None = None
 
         self.client = None
-        self._client_host: str | None = None
+        self._client_host: tuple | None = None
         self._client_timeout: float | str | None = None
         self._system_instructions: str = ""
         self._history_by_bot: dict[int, list[Message]] = {}
@@ -189,6 +139,14 @@ class OllamaConnector:
         self._history_shared.clear()  # type: ignore[attr-defined]
 
 
+
+    def snapshot_histories(self):
+        """Freeze conversation state before a round starts."""
+        return deepcopy((self._history_by_bot, self._history_shared))
+
+    def restore_histories(self, snapshot):
+        """Replace histories so retired requests cannot modify active context."""
+        self._history_by_bot, self._history_shared = deepcopy(snapshot)
 
     def _build_user_message(self, *, game_state: Dict[str, Any], player_text: str) -> Message:
         """Build the user message content for the game mode
@@ -278,9 +236,18 @@ class OllamaConnector:
 
 
 
+    def _load_game_modes(self, force):
+        old_mode = (self.independent_contexts, self.augmenting_prompt)
+        self.independent_contexts = config.get("game", "independent_contexts")
+        self.augmenting_prompt = config.get("game", "prompt_augmentation")
+
+        # Reset contexts when requested
+        if force or old_mode != (self.independent_contexts, self.augmenting_prompt):
+            self.reset_histories()
+
     def load_options(self, force: bool = False) -> None:
         """Load configuration and ensure client and contexts are consistent."""
-        # TODO create a yaml for default settings
+        self._load_game_modes(force)
 
         # Read from config (cast to proper types)
         self.temperature = _maybe_float(config.get("llm", "temperature"))
@@ -310,14 +277,7 @@ class OllamaConnector:
         port = config.get("llm", "port")
         path = config.get("llm", "path")
         self.endpoint = f"{url}:{port}{path}"
-        host = f"{url}:{port}"
-
-        self.independent_contexts = config.get("game", "independent_contexts")
-        self.augmenting_prompt = config.get("game", "prompt_augmentation")
-
-        # Reset contexts when requested
-        if force:
-            self.reset_histories()
+        host = (url, type(port), port)
 
         # Client setup
         if (
@@ -326,9 +286,9 @@ class OllamaConnector:
             or host != self._client_host
             or self.timeout != self._client_timeout
         ):
-            # Use the module-level `Client` symbol so tests can monkeypatch
-            # `game.ollama_connector.Client` as the legacy code did.
-            self.client = Client(host=host, timeout=self.timeout)
+            self.client = Client(host=url, port=port, timeout=self.timeout,
+                                 capture_reasoning=self.capture_reasoning,
+                                 capture_diagnostics=self.capture_diagnostics)
             self._client_host = host
             self._client_timeout = self.timeout
 
@@ -354,12 +314,12 @@ class OllamaConnector:
         if augmenting_prompt is not None:
             self.augmenting_prompt = augmenting_prompt
             # store change in config without saving it
-            config.set("game", "prompt_augmentation", augmenting_prompt)
+            config.set_temporary("game", "prompt_augmentation", augmenting_prompt)
 
         if independent_contexts is not None:
             self.independent_contexts = independent_contexts
             # store change in config without saving it
-            config.set("game", "independent_contexts", independent_contexts)
+            config.set_temporary("game", "independent_contexts", independent_contexts)
 
         # Histories from a prior mode might be not compatible with the new mode so we allow them to be reset them if the mode changed.
         if reset_histories_on_mode_change and mode_changed:
@@ -369,11 +329,12 @@ class OllamaConnector:
         self._system_instructions = self._get_system_instructions_text()
         self._ensure_system_message(self._get_history_ref(bot_id))
 
-    def gen_options(self) -> Dict[str, Any]:
+    def gen_options(self, *, refresh=True) -> Dict[str, Any]:
         """Refresh connector options and return generation options for chat."""
 
-        # Load or refresh the options from the config and the UI
-        self.load_options()
+        # A request freezes options before building its messages.
+        if refresh:
+            self.load_options()
 
         res: Dict[str, Any] = {}
 
@@ -419,6 +380,7 @@ class OllamaConnector:
         reset: bool = False,
         new_augmenting_prompt: Optional[bool] = None,
         new_independent_contexts: Optional[bool] = None,
+        approved_client: Client | None = None,
 
     ) -> str:
         """Send a synchronous chat request using message histories.
@@ -438,6 +400,7 @@ class OllamaConnector:
 
 
 
+        self.load_options()
         self.process_settings(bot_id=bot_id,
                               augmenting_prompt=new_augmenting_prompt,
                               independent_contexts=new_independent_contexts,
@@ -448,82 +411,69 @@ class OllamaConnector:
         if reset:
             self.reset_histories()
 
-        self.load_options()
-
-
         history = self._get_history_ref(bot_id)
         user_message = self._build_user_message(game_state=game_state, player_text=user_text)
         history.append(user_message)
         self._ensure_system_message(history)
         self._trim_history_inplace(history)
 
-        options = self.gen_options()
-        res: dict[str, Any] | Any
-        last_timeout: BaseException | None = None
-
         try:
-            for attempt in range(1, 3):
-                try:
-                    res = self.client.chat(
-                        model=self.model, messages=history, options=options, stream=False
-                    )
-                    break
-                except TIMEOUT_EXCEPTIONS as exc:
-                    last_timeout = exc
-                    if attempt == 2:
-                        raise LLMTimeoutError(
-                            model=self.model, timeout=self.timeout, attempts=attempt,
-                            original_exception=exc,
-                        ) from exc
-            else:  # pragma: no cover
-                raise AssertionError("Unreachable Ollama retry state.")
-        except LLMTimeoutError:
+            content = self._request_answer(history, approved_client)
+        except ModelResponseNotExecutable as exc:
+            self._remove_message_instance(history, user_message)
+            raise LLMRequestError(str(exc), exc) from exc
+        except (LLMRequestError, LLMTimeoutError):
             self._remove_message_instance(history, user_message)
             raise
-        except Exception as exc:
-            self._remove_message_instance(history, user_message)
-            raise LLMRequestError(f"LLM request failed: {exc}", exc) from exc
-
-        # ---- Extract assistant text ----
-        content = ""
-        # Preferred path: ChatResponse object
-        try:
-            # res.message is a ChatMessage; .content is the text
-            content = (res.message.content or "").strip()  # type: ignore[attr-defined]
-
-        except Exception:
-            # Fallback for environments that return a dict
-
-            if isinstance(res, dict):
-                msg = res.get("message")
-
-                if isinstance(msg, dict):
-                    content = (msg.get("content") or "").strip()
-
-                elif isinstance(res.get("response"), str):
-                    content = (res["response"] or "").strip()
-
-        if not content:
-            # Helpful debug info without dumping the entire object
-            typename = type(res).__name__
-            self._remove_message_instance(history, user_message)
-            raise LLMRequestError(f"Empty or unparseable content from model (type={typename}).")
-
-        last_served_model = str(config.get("llm", "last_served_model") or "").strip()
-        if self.model and self.model != last_served_model:
-            config.set("llm", "last_served_model", self.model)
-            config.save()
 
         # Persist llm reply into our history
         history.append({"role": "assistant", "content": content})
         self._trim_history_inplace(history)
 
-        # Optionally trim again if you enforce a hard cap:
-        # self._trim_history_inplace(history)
-
         return content
 
 
+
+    def _request_answer(self, history, approved_client):
+        if approved_client is not None:
+            raise LLMRequestError("A hosted request requires the OpenAI gameplay provider.")
+        options = self.gen_options(refresh=False)
+
+        for attempt in range(1, 3):
+            try:
+                res = self.client.chat(model=self.model, messages=history, options=options, stream=False)
+                break
+            except TIMEOUT_EXCEPTIONS as exc:
+                if attempt == 2:
+                    raise LLMTimeoutError(model=self.model, timeout=self.timeout, attempts=attempt,
+                                          original_exception=exc) from exc
+            except Exception as exc:
+                raise LLMRequestError(f"LLM request failed: {exc}", exc) from exc
+
+        content = completed_answer_text(res).strip()
+        last_served_model = str(config.get("llm", "last_served_model") or "").strip()
+        if self.model and self.model != last_served_model:
+            config.set("llm", "last_served_model", self.model)
+            config.save()
+
+        return content
+
+    @staticmethod
+    def _render_system_instructions(template: str) -> str:
+        """Replace rule placeholders in a system-instruction template.
+
+        ``[BULLET_DAMAGE]`` and ``[STEP_LENGTH]`` take the configured gameplay
+        values. ``[GAME_STATE]`` and ``[PLAYER_INPUT]`` are literal section
+        labels used by augmented prompts and are left untouched.
+        """
+        rules = GameplaySettingsSnapshot.from_config(config)
+        replacements = {
+            "[BULLET_DAMAGE]": f"{rules.bullet_damage:g}",
+            "[STEP_LENGTH]": f"{rules.bot_step_length:g}",
+        }
+        for placeholder, value in replacements.items():
+            template = template.replace(placeholder, value)
+        return template
 
     def _get_system_instructions_text(self) -> str:
         """Loads from assets/headers the header (system prompt) text for the LLM request based on the mode.
@@ -554,7 +504,46 @@ class OllamaConnector:
         try:
             with path.open("r", encoding="utf-8") as f:
                 inst = f.read()
-                return inst
+                return self._render_system_instructions(inst)
 
         except FileNotFoundError as exc:
             raise FileNotFoundError(f"System instructions file not found: {path}") from exc
+
+
+class OpenAIGameConnector(OllamaConnector):
+    """Use the desktop conversation and parser with one authorised Responses call."""
+
+    def __init__(self, model: str):
+        self.selected_model = model
+        super().__init__()
+
+    def load_options(self, force: bool = False) -> None:
+        self.model = self.selected_model
+        self._load_game_modes(force)
+
+    def _request_answer(self, history, approved_client):
+        invocation = approved_client.hosted_invocation if approved_client else None
+        if not invocation or invocation["model"] != self.selected_model:
+            raise LLMRequestError("Confirm the OpenAI move before sending.")
+        try:
+            response = approved_client.chat(model=self.selected_model, messages=history,
+                                            options=invocation["options"])
+            return completed_answer_text(response).strip()
+        except ModelResponseNotExecutable as exc:
+            known = ("incomplete", "refused", "tool_call", "no_answer")
+            status = exc.status if exc.status in known else "invalid_response"
+            raise OpenAIMoveError(f"OpenAI returned no executable answer ({status}).") from None
+        except TIMEOUT_EXCEPTIONS:
+            raise OpenAIMoveError("OpenAI timed out. The request may have been charged.") from None
+        except ModelitoProviderError as exc:
+            raise OpenAIMoveError(openai_error_message(exc.http_status, exc.provider_code)) from None
+        except ModelitoModelMismatchError:
+            raise OpenAIMoveError(
+                "OpenAI returned a different model ID. Enter an exact dated model in Settings."
+            ) from None
+        except ModelitoBadResponseError:
+            raise OpenAIMoveError("OpenAI returned an unsupported response.") from None
+        except ModelitoConnectionError:
+            raise OpenAIMoveError("Could not connect to OpenAI.") from None
+        except Exception:
+            raise OpenAIMoveError("The OpenAI request failed.") from None

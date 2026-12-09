@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/**']
   push:
     branches: [main]
 
@@ -27,13 +27,13 @@ jobs:
       KIVY_NO_CONSOLELOG: "1"
       KIVY_WINDOW: mock
       PYTHONPATH: src
-      VENV_PYTHON: ${{ runner.os == 'Windows' && './.venv_BatLLM/Scripts/python.exe' || './.venv_BatLLM/bin/python' }}
+      VENV_PYTHON: ${{ matrix.os == 'windows-latest' && './.venv_BatLLM/Scripts/python.exe' || './.venv_BatLLM/bin/python' }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ matrix.python-version }}
           cache: "pip"
@@ -43,7 +43,8 @@ jobs:
       - name: Install dependencies
         run: |
           "$VENV_PYTHON" -m pip install --upgrade pip
-          "$VENV_PYTHON" -m pip install -r requirements.txt
+          "$VENV_PYTHON" -m pip download --no-deps --require-hashes --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pin"
+          "$VENV_PYTHON" -m pip install -r requirements.txt "$RUNNER_TEMP/pin/"*.whl
           "$VENV_PYTHON" -m pip install pytest "pylint>=4,<5"
       - name: Compile sources
         run: |
@@ -58,3 +59,72 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
         run: |
           "$VENV_PYTHON" -m pylint src run_batllm.py run_game_analyzer.py create_release_bundles.py create_homebrew_formula.py
+
+  typed-modelito-candidate:
+    name: Typed Modelito candidate on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      MODELITO_CANDIDATE_REF: 814c6ff439f6d040be4119905959f4dc8b8b0c46
+      MODELITO_CANDIDATE_WHEEL_SHA256: 376b5482c7a472f7743773d4d38384af6c1cbdff4732d4055ec21398c295bd09
+      BATLLM_RUN_OLLAMA_SMOKE: "0"
+      KIVY_NO_ARGS: "1"
+      KIVY_NO_CONSOLELOG: "1"
+      KIVY_WINDOW: mock
+      PYTHONPATH: src
+      VENV_PYTHON: ${{ matrix.os == 'windows-latest' && './.venv_BatLLM/Scripts/python.exe' || './.venv_BatLLM/bin/python' }}
+    steps:
+      - name: Checkout BatLLM
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Checkout exact Modelito release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: krahd/modelito
+          ref: ${{ env.MODELITO_CANDIDATE_REF }}
+          path: _modelito_candidate
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Acquire the exact published candidate wheel
+        run: |
+          test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
+          # The release wheel contains Git blob bytes, not Windows CRLF checkout conversions.
+          # Re-materialise the tracked release checkout with LF before the strict byte verifier.
+          git -C _modelito_candidate -c core.autocrlf=false archive HEAD | tar -xf - -C _modelito_candidate
+          # Hash from the actual trusted publishing attestation:
+          # https://github.com/krahd/modelito/actions/runs/48186470948/job/147903678861
+          printf 'modelito==1.5.2 --hash=sha256:%s\n' "$MODELITO_CANDIDATE_WHEEL_SHA256" > _modelito_candidate/consumer-wheel.txt
+          python -m pip download --no-cache-dir --no-deps --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r _modelito_candidate/consumer-wheel.txt --dest _modelito_candidate/dist
+      - name: Install the verified public wheel over the published baseline
+        run: |
+          python -m venv .venv_BatLLM
+          "$VENV_PYTHON" -m pip install --upgrade pip
+          "$VENV_PYTHON" -m pip install -r requirements.txt
+          "$VENV_PYTHON" -I -c "import hashlib, os; from pathlib import Path; assert hashlib.sha256(Path('_modelito_candidate/dist/modelito-1.5.2-py3-none-any.whl').read_bytes()).hexdigest() == os.environ['MODELITO_CANDIDATE_WHEEL_SHA256']"
+          "$VENV_PYTHON" -m pip install --no-deps --no-compile --force-reinstall _modelito_candidate/dist/modelito-1.5.2-py3-none-any.whl
+          "$VENV_PYTHON" -I -m pip check
+          "$VENV_PYTHON" -I -B _modelito_candidate/scripts/check_built_package.py
+      - name: Require the intended candidate capability
+        run: |
+          test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
+          "$VENV_PYTHON" -c "from modelito import ChatOptions, get_provider_capabilities; assert {'typed_chat', 'typed_stream'} <= get_provider_capabilities('ollama'); assert not ChatOptions().capture_reasoning"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, InstalledModel; assert 'remote_model' in InstalledModel.__dataclass_fields__; assert 'remote_host' in InstalledModel.__dataclass_fields__"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInspection, PreparedModel; assert callable(RuntimeManager.inspect) and callable(RuntimeManager.prepare); assert 'model_ready' in RuntimeInspection.__dataclass_fields__"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeLifecycleInspection, RuntimeOwnership, RuntimeReceipt, RuntimeStartResult, RuntimeStopResult; assert all(callable(getattr(RuntimeManager, name, None)) for name in ('inspect_lifecycle', 'inspect_ownership', 'start', 'stop')); assert {'inspection', 'ownership'} <= RuntimeLifecycleInspection.__dataclass_fields__.keys(); assert RuntimeOwnership.__dataclass_fields__['shutdown_authority'].default == 'unknown'"
+          "$VENV_PYTHON" -c "from modelito.resources import portable_model_variants, probe_local_resources; assert portable_model_variants(); assert callable(probe_local_resources)"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RuntimeInstallation, RuntimeInstallPlan; assert all(callable(getattr(RuntimeManager, n, None)) for n in ('inspect_installation', 'plan_installation', 'verify_installation', 'validate_installation_distribution', 'resume_installation', 'download_installation_distribution', 'handoff_installation_distribution'))"
+          "$VENV_PYTHON" -c "from modelito.runtime import RuntimeManager, RunningModel, UnloadedModel, DeletedModel; assert all(callable(getattr(RuntimeManager, n, None)) for n in ('list_running_models', 'unload', 'delete'))"
+          "$VENV_PYTHON" -c "from modelito import get_provider_capabilities; assert 'typed_chat' in get_provider_capabilities('openai-responses')"
+      - name: Run full candidate consumer tests
+        run: |
+          "$VENV_PYTHON" run_tests.py non-live

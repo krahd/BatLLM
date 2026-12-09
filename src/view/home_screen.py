@@ -10,7 +10,7 @@ from util.utils import (
 )
 from view.save_dialog import SaveDialog
 from view.load_text_dialog import LoadTextDialog
-from util.paths import prompt_asset_dir, resolve_saved_sessions_dir
+from util.paths import default_prompt_load_dir, prompt_save_dir, resolve_saved_sessions_dir
 from game.history_manager import HistoryManager
 from game.game_board import GameBoard
 from game.bot import Bot
@@ -223,7 +223,7 @@ class HomeScreen(Screen):
             id (_type_): The bot id.
         """
 
-        start_folder = str(prompt_asset_dir())
+        start_folder = str(prompt_save_dir())
         ti = self.ids.get(f"prompt_input_{bot_id}")
 
         if not ti:
@@ -360,6 +360,10 @@ class HomeScreen(Screen):
         # get the current prompt from the prompt store
         new_prompt = self.get_game_board().prompt_store.get_current_prompt(bot_id)
 
+        # Nothing has been submitted yet (fresh start or new game): keep the draft.
+        if new_prompt is None:
+            return
+
         #  set it as the current prompt being edited
         self.set_prompt_gui_input_text(bot_id, new_prompt)
 
@@ -379,10 +383,6 @@ class HomeScreen(Screen):
             # Route prompt registration through the board so the store is updated once.
             gbw = self.ids.game_board
             if gbw.submit_prompt_to_bot(bot_id, new_prompt) is False:
-                show_fading_alert(
-                    "Round in progress",
-                    "Finish or cancel the active round before submitting a new prompt.",
-                )
                 return False
             self.set_prompt_gui_input_text(bot_id, "")
             self.set_prompt_history_text(bot_id, new_prompt)
@@ -409,7 +409,7 @@ class HomeScreen(Screen):
                 text_input = self.ids.get(input_id)
                 text_input.text = text
 
-        start_folder = str(prompt_asset_dir())
+        start_folder = str(default_prompt_load_dir())
         dialog = LoadTextDialog(on_choice=file_dialog_callback, start_dir=start_folder)
 
         def _on_dialog_dismiss(*_args):

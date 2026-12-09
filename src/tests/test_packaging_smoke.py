@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import io
+import stat
 import tarfile
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import pytest
 
 from util import packaging_smoke
 
@@ -157,3 +165,448 @@ def test_run_homebrew_install_smoke_reports_missing_brew(monkeypatch, tmp_path: 
     )
 
     assert errors == ["homebrew install smoke failed: brew command not found on PATH"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX installer execution")
+@pytest.mark.parametrize("supported_available", [True, False])
+@pytest.mark.parametrize("channel", ["macos", "linux"])
+def test_bundle_installer_skips_unsupported_default(tmp_path, supported_available, channel):
+    from create_release_bundles import linux_wrapper_contents, macos_wrapper_contents
+
+    bundle = tmp_path / "Bundle with spaces"
+    bundle.mkdir()
+    generator, filename = {
+        "macos": (macos_wrapper_contents, "install-batllm.command"),
+        "linux": (linux_wrapper_contents, "install-batllm.sh"),
+    }[channel]
+    script = bundle / filename
+    script.write_text(generator("0.3.6")[script.name])
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "dirname").symlink_to(shutil.which("dirname"))
+    log = tmp_path / "commands.log"
+
+    # Test interpreter discovery without creating real environments or using pip.
+    # Reject unexpected invocations rather than letting a stale fixture pass.
+    for name, supported in (("python3", False), ("python3.12", supported_available)):
+        candidate = commands / name
+        candidate.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\nfrom pathlib import Path\n"
+            f"with Path({str(log)!r}).open('a') as log:\n"
+            f"    log.write({name!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            "args = sys.argv[1:]\n"
+            f"if not {supported!r}: sys.exit(1)\n"
+            "if args == ['-I', 'src/util/compat.py']: sys.exit(0)\n"
+            "if args == ['-I', '-m', 'venv', '.venv_BatLLM']:\n"
+            "    target = Path(args[3]) / 'bin' / 'python'\n"
+            "    target.parent.mkdir(parents=True)\n"
+            "    target.write_text(Path(__file__).read_text())\n"
+            "    target.chmod(0o755)\n"
+            "elif args not in (\n"
+            "    ['-I', 'src/util/compat.py', '--bundle-venv'],\n"
+            "    ['-I', '-m', 'pip', 'install', '--upgrade', 'pip'],\n"
+            "    ['-I', '-m', 'pip', 'install', '-r', 'requirements.txt'],\n"
+            "): sys.exit(2)\n"
+        )
+        candidate.chmod(0o755)
+
+    result = subprocess.run(
+        [shutil.which("bash"), str(script)], cwd=tmp_path,
+        env={**os.environ, "PATH": str(commands)}, capture_output=True, text=True, check=False,
+    )
+    calls = log.read_text().splitlines()
+    discovery = ["python3 -I src/util/compat.py", "python3.12 -I src/util/compat.py"]
+    if supported_available:
+        assert result.returncode == 0, result.stderr
+        assert calls == discovery + [
+            "python3.12 -I -m venv .venv_BatLLM",
+            "python3.12 -I src/util/compat.py --bundle-venv",
+            "python3.12 -I -m pip install --upgrade pip",
+            "python3.12 -I -m pip install -r requirements.txt",
+        ]
+        assert (bundle / ".venv_BatLLM/bin/python").exists()
+    else:
+        assert result.returncode != 0
+        assert "Install Python 3.10, 3.11, or 3.12" in result.stderr
+        assert calls == discovery
+        assert not (bundle / ".venv_BatLLM").exists()
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_installer_smoke_checks_created_python(monkeypatch, tmp_path, returncode):
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", "exit 0\n")
+
+    def installed(stage, *_args):
+        python = stage / ".venv_BatLLM" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python.parent.mkdir(parents=True)
+        python.touch()
+        return 0, "", ""
+
+    def check_python(command, cwd, **_kwargs):
+        assert Path(command[0]).is_relative_to(cwd / ".venv_BatLLM")
+        assert "bundle with spaces" in str(cwd)
+        if command[1:] == ["-I", "src/util/compat.py"]:
+            return returncode, "", "Detected Python 3.15.2." if returncode else ""
+        assert not returncode
+        assert command[1:3] == ["-I", "-c"] or command[1:] == ["-I", "-m", "pip", "check"]
+        return 0, "", ""
+
+    monkeypatch.setattr(packaging_smoke, "_run_installer_script", installed)
+    monkeypatch.setattr(packaging_smoke, "run_command", check_python)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=10, artifact_key="macos_zip")
+    if returncode:
+        assert errors and "Detected Python 3.15.2." in errors
+    else:
+        assert not errors
+
+
+@pytest.mark.parametrize("version, returncode", [((3, 12, 0), 0), ((3, 15, 2), 1)])
+def test_installer_python_probe_uses_launcher_version_bounds(version, returncode):
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-c",
+         f"import runpy, sys; sys.version_info = {version!r}; "
+         "runpy.run_path('src/util/compat.py', run_name='__main__')"],
+        cwd=root, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == returncode
+    if returncode:
+        assert "requires Python 3.10 through 3.12" in result.stderr
+
+
+@pytest.mark.parametrize("existing", ["batllm", "other/tap/batllm", "unknown", "tap"])
+def test_homebrew_smoke_preserves_existing_state(monkeypatch, tmp_path, existing):
+    formula = tmp_path / "batllm.rb"
+    formula.write_text("formula")
+    calls = []
+
+    def fake(command, **_kwargs):
+        args = command[1:]
+        calls.append(args)
+        if args == ["--repository"]:
+            return 0, str(tmp_path), ""
+        if args == ["list", "--formula", "--full-name"]:
+            if existing == "unknown":
+                return 1, "", "inspection failed"
+            return 0, existing if existing != "tap" else "", ""
+        if args == ["tap"]:
+            return 0, f"local/batllm-smoke-{os.getpid()}", ""
+        pytest.fail(f"Unexpected mutation: {args}")
+
+    monkeypatch.setattr(packaging_smoke, "run_command", fake)
+    assert packaging_smoke.run_homebrew_install_smoke(
+        tmp_path, formula_path=formula, install_timeout_seconds=10
+    )
+    assert all(args[0] in {"--repository", "list", "tap"} for args in calls)
+
+
+@pytest.mark.parametrize("install_code,test_code", [(0, 0), (0, 1), (1, 0)])
+def test_homebrew_smoke_only_cleans_its_own_install(monkeypatch, tmp_path, install_code, test_code):
+    formula = tmp_path / "batllm.rb"
+    formula.write_text("formula")
+    calls = []
+    tap = f"local/batllm-smoke-{os.getpid()}"
+    qualified = f"{tap}/batllm"
+
+    def fake(command, **_kwargs):
+        args = command[1:]
+        calls.append(args)
+        if args == ["--repository"]:
+            return 0, str(tmp_path), ""
+        if args == ["install", qualified]:
+            return install_code, "", ""
+        if args == ["test", qualified]:
+            return test_code, "", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(packaging_smoke, "run_command", fake)
+    errors = packaging_smoke.run_homebrew_install_smoke(
+        tmp_path, formula_path=formula, install_timeout_seconds=10
+    )
+    assert bool(errors) == bool(install_code or test_code)
+    if install_code:
+        assert not any(args[0] in {"uninstall", "untap"} for args in calls)
+        assert any("inspect temporary tap" in error for error in errors)
+    else:
+        assert calls[-2:] == [["uninstall", qualified], ["untap", tap]]
+
+@pytest.mark.parametrize("failure", ["pin", "pip", "timeout", None])
+def test_installer_dependency_checks_fail_closed(monkeypatch, tmp_path, failure):
+    calls = []
+    python = tmp_path / "python"
+
+    def check(command, cwd, timeout):
+        assert cwd == tmp_path and timeout == 10
+        assert command[0] == str(python)
+        calls.append(command[1:])
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(command, timeout)
+        if failure == "pin" and command[2] == "-c":
+            return 1, "", "wrong Modelito"
+        if failure == "pip" and command[2] == "-m":
+            return 1, "broken dependency", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(packaging_smoke, "run_command", check)
+    errors = packaging_smoke._verify_installed_dependencies(tmp_path, python, 10)
+    assert bool(errors) == (failure is not None)
+    assert calls[0][:2] == ["-I", "-c"]
+    if failure in {"pin", "timeout"}:
+        assert len(calls) == 1
+    else:
+        assert calls[1] == ["-I", "-m", "pip", "check"]
+
+
+@pytest.mark.parametrize("installed_version,package_state,expected_success", [
+    ("1.4.9", "valid", True),
+    ("1.4.8", "valid", False),
+    (None, "valid", False),
+    ("1.4.9", "missing", False),
+    ("1.4.9", "broken", False),
+    ("1.4.9", "no_client", False),
+    ("1.4.9", "shadowed", False),
+])
+def test_installer_dependency_probe_in_real_isolated_venv(
+    tmp_path, installed_version, package_state, expected_success
+):
+    import venv
+
+    stage = tmp_path / "bundle with spaces"
+    stage.mkdir()
+    (stage / "requirements.txt").write_text("modelito==1.4.9\n", encoding="utf-8")
+    environment = stage / ".venv_BatLLM"
+    venv.EnvBuilder(with_pip=False).create(environment)
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if installed_version is not None:
+        # Supply disposable package metadata and source; no network or model access.
+        site = subprocess.check_output(
+            [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
+        info = Path(site) / f"modelito-{installed_version}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: modelito\nVersion: {installed_version}\n",
+            encoding="utf-8",
+        )
+        if package_state != "missing":
+            package = Path(site) / "modelito"
+            package.mkdir()
+            source = {
+                "broken": "raise ImportError(\"broken fixture\")\n",
+                "no_client": "pass\n",
+            }.get(package_state, "class Client: pass\n")
+            (package / "__init__.py").write_text(source, encoding="utf-8")
+        if package_state == "shadowed":
+            foreign = tmp_path / "foreign"
+            foreign.mkdir()
+            (foreign / "modelito.py").write_text("raise RuntimeError(\"foreign import\")\n", encoding="utf-8")
+            (Path(site) / "shadow.pth").write_text(
+                f"import sys; sys.path.insert(0, {str(foreign)!r})\n", encoding="utf-8"
+            )
+    result = subprocess.run(
+        [str(python), "-I", "-c", packaging_smoke._INSTALL_DEPENDENCY_PROBE, str(stage)],
+        capture_output=True, text=True, check=False,
+    )
+    assert (result.returncode == 0) == expected_success, result.stderr
+    if package_state == "shadowed":
+        assert "would not resolve" in result.stderr
+        assert "foreign import" not in result.stderr
+
+
+@pytest.mark.parametrize("suffix", [".zip", ".tar.gz"])
+@pytest.mark.parametrize("case", [
+    "valid", "traversal", "absolute", "other_root", "backslash", "drive",
+    "duplicate", "link", "device", "trailing_dot",
+])
+def test_installer_archive_containment(tmp_path, suffix, case):
+    archive_path = tmp_path / ("bundle" + suffix)
+    destination = tmp_path / "stage"
+    destination.mkdir()
+    names = {
+        "traversal": "bundle/../../outside", "absolute": "/outside",
+        "other_root": "outside/file", "backslash": r"bundle/..\outside",
+        "drive": "bundle/C:outside", "duplicate": "bundle/INSTALL",
+        "link": "bundle/link", "device": "bundle/NUL",
+        "trailing_dot": "bundle/install.",
+    }
+    name = names.get(case)
+    if suffix == ".zip":
+        with ZipFile(archive_path, "w") as archive:
+            archive.writestr("bundle/install", "ok")
+            if case == "link":
+                member = ZipInfo(name)
+                member.create_system = 3
+                member.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(member, "../outside")
+            elif name:
+                archive.writestr(name, "bad")
+    else:
+        with tarfile.open(archive_path, "w:gz") as archive:
+            info = tarfile.TarInfo("bundle/install")
+            info.size = 2
+            archive.addfile(info, io.BytesIO(b"ok"))
+            if name:
+                info = tarfile.TarInfo(name)
+                if case == "link":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "../outside"
+                    archive.addfile(info)
+                else:
+                    info.size = 3
+                    archive.addfile(info, io.BytesIO(b"bad"))
+    if case == "valid":
+        packaging_smoke._extract_archive(archive_path, destination)
+        assert (destination / "bundle/install").read_text() == "ok"
+    else:
+        with pytest.raises(ValueError):
+            packaging_smoke._extract_archive(archive_path, destination)
+        assert not list(destination.iterdir())
+    assert not (tmp_path / "outside").exists()
+
+
+def test_invalid_installer_archive_never_runs_wrapper(tmp_path, monkeypatch):
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", "exit 0\n")
+        bundle.writestr("BatLLM-v0.3.6-macos/../../outside", "bad")
+
+    def unexpected(*_args):
+        pytest.fail("unsafe archive reached installer")
+
+    monkeypatch.setattr(packaging_smoke, "_run_installer_script", unexpected)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=10, artifact_key="macos_zip"
+    )
+    assert errors and "invalid release archive" in errors[0]
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owned installer process group")
+@pytest.mark.parametrize("code", [0, 7])
+def test_owned_installer_preserves_exit_and_output(tmp_path, code):
+    script = tmp_path / "install.sh"
+    script.write_text(f"echo output\necho error >&2\nexit {code}\n", encoding="utf-8")
+    assert packaging_smoke._run_installer_script(tmp_path, script.name, 5) == (
+        code, "output\n", "error\n",
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owned installer process group")
+def test_installer_timeout_cannot_leave_running_child_after_stage_removal(tmp_path):
+    import shlex
+    import time
+
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    started = tmp_path / "child-started"
+    survived = tmp_path / "child-survived"
+    child = (
+        "import os, time; from pathlib import Path; "
+        f"Path({str(started)!r}).write_text(os.getcwd()); "
+        "time.sleep(3); "
+        f"Path({str(survived)!r}).write_text('child survived')"
+    )
+    script = f"{shlex.quote(sys.executable)} -c {shlex.quote(child)} &\nwait\n"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", script)
+    before = time.monotonic()
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=1.5, artifact_key="macos_zip",
+    )
+    assert time.monotonic() - before < 7
+    assert started.exists(), "test-owned child did not start"
+    stage = Path(started.read_text())
+    time.sleep(3.2)
+    assert not survived.exists(), "installer descendant continued after timeout"
+    if stage.exists():
+        # A zombie in an environment with a non-reaping PID 1 can keep the
+        # group visible. Never claim verified cleanup in that case.
+        assert any("retained staging:" in error for error in errors)
+    else:
+        assert any("timed out" in error for error in errors)
+
+
+def test_uncertain_installer_cleanup_preserves_staging(monkeypatch, tmp_path):
+    (tmp_path / "VERSION").write_text("0.3.6")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["macos_zip"]
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-macos/install-batllm.command", "exit 0\n")
+    observed = []
+
+    def uncertain(stage, *_args):
+        observed.append(stage)
+        raise packaging_smoke.InstallerCleanupUnverified("fixture uncertain")
+
+    monkeypatch.setattr(packaging_smoke, "_run_installer_script", uncertain)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=5, artifact_key="macos_zip",
+    )
+    stage = observed[0]
+    try:
+        assert stage.exists()
+        assert "fixture uncertain" in errors[0]
+        assert str(stage.parents[1]) in errors[0]
+    finally:
+        shutil.rmtree(stage.parents[1])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows job containment")
+def test_windows_installer_job_preserves_exit_code(tmp_path):
+    script = tmp_path / "install-test.bat"
+    script.write_text("@echo off\necho owned\nexit /b 7\n", encoding="utf-8")
+    code, out, err = packaging_smoke._run_installer_script(tmp_path, script.name, 10)
+    assert code == 7 and "owned" in out and not err.strip()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows job containment")
+def test_windows_timeout_terminates_installer_descendant_and_preserves_stage(tmp_path):
+    import time
+
+    (tmp_path / "VERSION").write_text("0.3.6", encoding="utf-8")
+    archive = packaging_smoke.expected_release_artifact_paths(tmp_path, "0.3.6")["windows_zip"]
+    archive.parent.mkdir(parents=True)
+    started = tmp_path / "child-started"
+    survived = tmp_path / "child-survived"
+    # The child has a side effect only if it escapes its enclosing Windows job.
+    code = (
+        "import time; from pathlib import Path; "
+        f"Path({str(started)!r}).write_text('started'); "
+        "time.sleep(3.5); "
+        f"Path({str(survived)!r}).write_text('survived')"
+    )
+    command = f'@echo off\n"{sys.executable}" -c "{code}"\n'
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("BatLLM-v0.3.6-windows/install-batllm.bat", command)
+    errors = packaging_smoke.run_release_installer_smoke(
+        tmp_path, timeout_seconds=1.5, artifact_key="windows_zip",
+    )
+    assert started.exists(), "test-owned child did not start; job may be unavailable"
+    assert errors and "retained staging:" in errors[0]
+    stage_path = Path(errors[0].split("retained staging: ", 1)[1])
+    try:
+        time.sleep(3.8)
+        assert not survived.exists(), "installer descendant escaped Windows containment"
+    finally:
+        if stage_path.is_dir():
+            shutil.rmtree(stage_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows Job Object ABI")
+def test_windows_job_accounting_layout_matches_win32_abi():
+    import ctypes
+    from util._windows_installer_job import JobAccounting
+
+    # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: four LARGE_INTEGER followed
+    # by four DWORD. A shorter definition misreads ActiveProcesses and can
+    # mistake an exited installer for a running descendant.
+    assert ctypes.sizeof(JobAccounting) == 48
+    assert JobAccounting.active_processes.offset == 40

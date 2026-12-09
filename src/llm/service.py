@@ -1,47 +1,64 @@
-"""Centralized Modelito-based Ollama lifecycle helpers and BatLLM LLM helpers.
-
-This module delegates lifecycle operations to `modelito.ollama_service` and
-exposes the small set of BatLLM-specific helper utilities (timeouts, config
-loading, and a few CLI helpers) that the UI and tests expect.
-
-Modelito is required; this module re-exports commonly-used helpers and
-implements BatLLM-specific behaviour where appropriate.
-"""
-
+"""BatLLM preferences, model selection and command-line runtime actions."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Mapping
 import json
+import math
 import logging
-import os
 import re
-import shlex
-import shutil
-import subprocess
 import sys
-import time
 from pathlib import Path
-import yaml
 import argparse
 
-from util.paths import resolve_config_path
+from util.paths import ROOT_DIR, resolve_config_path
+from llm.endpoint import runtime_endpoint
+from llm.downloads import (
+    DownloadCancelled as DownloadCancelled,
+    candidate_download_endpoint as candidate_download_endpoint,
+    candidate_download_progress,
+    download_backend,
+    download_state_event as download_state_event,
+    new_download_cancellation as new_download_cancellation,
+)
+from llm.readiness import (
+    candidate_readiness_endpoint as candidate_readiness_endpoint,
+    inspect_inventory as inspect_inventory,
+    inspect_runtime as inspect_runtime,
+    new_readiness_cancellation as new_readiness_cancellation,
+    prepare_model as prepare_model,
+    readiness_backend as readiness_backend,
+)
+from llm import installation
+from llm.lifecycle import (
+    inspect_lifecycle as inspect_lifecycle,
+    lifecycle_backend as lifecycle_backend,
+    lifecycle_failure_message as lifecycle_failure_message,
+    lifecycle_request_current as lifecycle_request_current,
+    lifecycle_start_request as lifecycle_start_request,
+    lifecycle_stop_code as lifecycle_stop_code,
+    lifecycle_stop_message as lifecycle_stop_message,
+    lifecycle_target as lifecycle_target,
+    lifecycle_target_current as lifecycle_target_current,
+    new_lifecycle_cancellation as new_lifecycle_cancellation,
+    start_candidate_service as start_candidate_service,
+    stop_candidate_service as stop_candidate_service,
+    wait_for_lifecycle_workers as wait_for_lifecycle_workers,
+)
 
 _logger = logging.getLogger(__name__)
 
 try:
     from modelito import ollama_service as _MODELITO  # type: ignore
     from modelito import Client, normalize_metadata  # type: ignore
-    from modelito import ErrorEnvelope, ResponseEnvelope, TransportPolicy  # type: ignore
 except Exception as exc:  # pragma: no cover - environment misconfiguration
     raise RuntimeError("`modelito` is required for `llm.service`; install modelito") from exc
 
 
 # Paths and defaults (shipped config + remote timeout catalog)
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = ROOT_DIR
 SHIPPED_CONFIG_PATH = ROOT / "src" / "configs" / "config.yaml"
 REMOTE_TIMEOUT_CATALOG_PATH = ROOT / "src" / "assets" / "ollama_remote_timeout_catalog.json"
-UNIX_INSTALL_URL = "https://ollama.com/install.sh"
-WINDOWS_INSTALL_URL = "https://ollama.com/install.ps1"
 
 COMMON_MODEL_TIMEOUTS = {
     "mistral-small": 60.0,
@@ -60,14 +77,6 @@ DEFAULT_WARMUP_TIMEOUT = 30.0
 # Compatibility names expected by tests and other modules
 CONFIG_PATH = resolve_config_path(SHIPPED_CONFIG_PATH)
 
-# Export a module-level `psutil` for tests that monkeypatch it. If unavailable,
-# set to None — callers should handle the absence where appropriate.
-try:
-    import psutil  # type: ignore
-except Exception:
-    psutil = None  # type: ignore
-
-
 def default_config_path() -> Path:
     """Return the active runtime config path for the current process."""
     return resolve_config_path(SHIPPED_CONFIG_PATH)
@@ -75,55 +84,21 @@ def default_config_path() -> Path:
 
 def load_config_data(path: Path | None = None) -> dict[str, Any]:
     """Load the shipped config plus any active user overlay config."""
-    resolved_path = default_config_path() if path is None else path
-    data = yaml.safe_load(SHIPPED_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-    if resolved_path.exists() and resolved_path != SHIPPED_CONFIG_PATH:
-        overlay = yaml.safe_load(resolved_path.read_text(encoding="utf-8")) or {}
-        if isinstance(overlay, dict):
-            for section, values in overlay.items():
-                if section not in data:
-                    data[section] = {}
-                if isinstance(values, dict):
-                    data[section].update(values)
-                else:
-                    data[section] = values
-    return data if isinstance(data, dict) else {}
+    from configs.app_config import load_config_data as load_preferences
+    return load_preferences(path, shipped_path=SHIPPED_CONFIG_PATH)
 
 
 def load_llm_config(path: Path | None = None) -> dict[str, Any]:
-    """Load the LLM configuration required to manage the local Ollama service.
-
-    Behavior:
-    - If `path` is None, prefer `modelito.load_llm_config()` to preserve modelito's
-      default behaviour.
-    - If `path` is provided, use the local shipped config (`SHIPPED_CONFIG_PATH`)
-      plus any overlay at `path`. This ensures callers (and tests) that monkeypatch
-      `SHIPPED_CONFIG_PATH` get the patched file.
-    """
-    loaded_llm: Mapping[str, Any] = {}
-    if path is None:
-        try:
-            loader = getattr(_MODELITO, "load_llm_config", None)
-            if callable(loader):
-                candidate = loader(None)
-                if isinstance(candidate, Mapping):
-                    loaded_llm = candidate
-        except Exception:
-            pass
-
-    data = load_config_data(path)
-    llm = data.get("llm") or {}
-    model_timeouts = loaded_llm.get("model_timeouts", llm.get("model_timeouts"))
-    if not isinstance(model_timeouts, dict):
-        model_timeouts = {}
+    """Resolve service configuration exclusively from BatLLM preferences."""
+    llm = load_config_data(path).get("llm", {})
     return {
-        "last_served_model": str(loaded_llm.get("last_served_model") or llm.get("last_served_model") or "").strip(),
-        "model": str(loaded_llm.get("model") or llm.get("model") or "").strip(),
-        "model_timeouts": dict(model_timeouts),
-        "timeout": loaded_llm.get("timeout", llm.get("timeout")),
-        "warmup_timeout": loaded_llm.get("warmup_timeout", llm.get("warmup_timeout")),
-        "url": str(loaded_llm.get("url") or llm.get("url") or "http://localhost").strip().rstrip("/"),
-        "port": int(loaded_llm.get("port") or llm.get("port") or 11434),
+        "timeout": llm.get("timeout"),
+        "warmup_timeout": llm.get("warmup_timeout"),
+        "last_served_model": str(llm.get("last_served_model") or "").strip(),
+        "model": str(llm.get("model") or "").strip(),
+        "model_timeouts": dict(llm.get("model_timeouts") or {}),
+        "url": llm.get("url", "http://localhost"),
+        "port": llm.get("port", 11434),
     }
 
 
@@ -132,7 +107,7 @@ def _parse_positive_timeout(raw_timeout: Any) -> float | None:
         timeout = float(raw_timeout)
     except (TypeError, ValueError):
         return None
-    return timeout if timeout > 0 else None
+    return timeout if math.isfinite(timeout) and timeout > 0 else None
 
 
 def common_model_timeout(model_name: str) -> float | None:
@@ -162,9 +137,10 @@ def lookup_model_metadata(
     selected_model = str(model or llm.get("model") or "").strip()
     if not selected_model:
         return {}
-    base_url = str(host or llm.get("url") or "http://localhost").rstrip("/")
-    resolved_port = int(port or llm.get("port") or 11434)
+    base_url = llm["url"] if host is None else host
+    resolved_port = llm["port"] if port is None else port
     try:
+        runtime_endpoint(base_url, resolved_port)
         client = Client(provider="ollama", model=selected_model, host=base_url, port=resolved_port)
         raw = client.model_metadata(model=selected_model)
         return normalize_metadata(raw)
@@ -175,7 +151,7 @@ def lookup_model_metadata(
 def build_saved_llm_metadata_snapshot(path: Path | None = None) -> dict[str, Any]:
     data = load_config_data(path)
     llm = data.get("llm") or {}
-    config_llm = load_llm_config(path)
+    config_llm = llm
     selected_model = str(config_llm.get("model") or "").strip()
     last_served_model = str(config_llm.get("last_served_model") or "").strip()
     snapshot = {
@@ -195,11 +171,7 @@ def build_saved_llm_metadata_snapshot(path: Path | None = None) -> dict[str, Any
             "top_p": llm.get("top_p"),
             "path": llm.get("path"),
         },
-        "provider_metadata": lookup_model_metadata(
-            selected_model,
-            host=str(config_llm.get("url") or "http://localhost"),
-            port=int(config_llm.get("port") or 11434),
-        ) if selected_model else {},
+        "provider_metadata": {},
     }
     snapshot["config_snapshot"] = {
         key: value for key, value in snapshot["config_snapshot"].items() if value is not None
@@ -329,409 +301,112 @@ def preferred_start_model(llm: Mapping[str, Any]) -> str:
 
 
 def save_last_served_model(model: str, path: Path | None = None) -> None:
+    """Persist service preferences through the guarded atomic config writer."""
+    from configs.app_config import AppConfig  # pylint: disable=import-outside-toplevel
+
     resolved_path = default_config_path() if path is None else path
-    data = load_config_data(resolved_path)
-    llm = data.setdefault("llm", {})
-    llm["last_served_model"] = model.strip()
-    resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    resolved_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    preferences = AppConfig(path=resolved_path, default_path=SHIPPED_CONFIG_PATH)
+    preferences.set("llm", "last_served_model", model.strip())
+    preferences.save()
 
 
-def ollama_binary_candidates() -> list[Path]:
-    candidates: list[Path] = []
-    discovered = shutil.which("ollama")
-    if discovered:
-        candidates.append(Path(discovered))
-    if os.name == "nt":
-        local_appdata = os.environ.get("LOCALAPPDATA")
-        if local_appdata:
-            candidates.append(Path(local_appdata) / "Programs" / "Ollama" / "ollama.exe")
-        candidates.append(Path.home() / "AppData" / "Local" / "Programs" / "Ollama" / "ollama.exe")
-    elif sys.platform == "darwin":
-        candidates.extend([
-            Path("/Applications/Ollama.app/Contents/Resources/ollama"),
-            Path("/Applications/Ollama.app/Contents/MacOS/Ollama"),
-            Path("/usr/local/bin/ollama"),
-            Path("/opt/homebrew/bin/ollama"),
-        ])
-    else:
-        candidates.extend([Path("/usr/local/bin/ollama"),
-                          Path("/usr/bin/ollama"), Path("/bin/ollama")])
-    unique: list[Path] = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        if candidate in seen:
-            continue
-        seen.add(candidate)
-        unique.append(candidate)
-    return unique
-
-
-def resolve_ollama_command() -> str:
-    try:
-        resolver = getattr(_MODELITO, "resolve_ollama_command", None)
-        if callable(resolver):
-            return resolver()
-    except Exception:
-        pass
-    for candidate in ollama_binary_candidates():
-        if candidate.exists():
-            return str(candidate)
-    raise FileNotFoundError("ollama")
-
-
-def ollama_installed() -> bool:
-    try:
-        resolve_ollama_command()
-        return True
-    except FileNotFoundError:
+def persist_lifecycle_start(request, outcome, *, preferences=None, cancellation=None, backend=None) -> bool:
+    """Save only a successful, still-current candidate startup selection."""
+    if not outcome.ok or (cancellation is not None and cancellation.cancelled):
         return False
+    settings = preferences.as_dict().get("llm", {}) if preferences is not None else None
+    path = preferences._path if preferences is not None else request.target.config_path  # pylint: disable=protected-access
+    if not lifecycle_request_current(request, llm=settings, config_path=path, backend=backend):
+        return False
+    if request.model:
+        if preferences is None:
+            save_last_served_model(request.model, path)
+        else:
+            preferences.set("llm", "last_served_model", request.model)
+            preferences.save()
+    return True
 
 
-def install_command_for_current_platform(platform_name: str | None = None) -> tuple[list[str], str]:
-    selected_platform = platform_name or sys.platform
-    if platform_name is None:
-        try:
-            helper = getattr(_MODELITO, "install_command_for_current_platform", None)
-            if callable(helper):
-                return helper(None)
-        except Exception:
-            pass
-
-    if selected_platform.startswith("win"):
-        command = [
-            "powershell.exe",
-            "-NoExit",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            f"irm {WINDOWS_INSTALL_URL} | iex",
-        ]
-        return command, f"irm {WINDOWS_INSTALL_URL} | iex"
-    if selected_platform == "darwin":
-        return ["brew", "install", "ollama"], "brew install ollama"
-    install_command = f"export OLLAMA_NO_START=1; curl -fsSL {shlex.quote(UNIX_INSTALL_URL)} | sh"
-    return ["/bin/sh", "-lc", install_command], install_command
+def start_service(config_path: Path | None = None, warmup_timeout: float | None = None,
+                  *, backend=None, cancellation=None, runtime_factory=None) -> int:
+    selected = lifecycle_backend(backend)
+    request = lifecycle_start_request(config_path, warmup_timeout=warmup_timeout, backend=selected)
+    outcome = start_candidate_service(request, cancellation=cancellation, runtime_factory=runtime_factory)
+    if outcome.ok:
+        if not persist_lifecycle_start(request, outcome, cancellation=cancellation, backend=selected):
+            print("Startup completed for the captured target, but preferences changed or the operation "
+                  "was cancelled. The selection was not saved.", file=sys.stderr)
+            return 1
+        print(outcome.message)
+        return 0
+    print(outcome.message, file=sys.stderr)
+    return 130 if outcome.preparation == "cancelled" or outcome.runtime.disposition == "cancelled" else 1
 
 
-def ollama_version_text(host: str | None = None) -> str:
+class RemoteCatalogueUnavailable(RuntimeError):
+    """The provider has no supported remote catalogue discovery contract."""
+
+
+def validate_model_name(name: str) -> str:
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*", name):
+        raise ValueError("Enter a model name or registry/model:tag without spaces.")
+    return name
+
+
+def list_remote_model_catalog(*, url=None, port=None, timeout=30.0):
+    """Discover model families and installed state at the configured endpoint."""
+    settings = load_config_data().get("llm", {}) if url is None or port is None else {}
+    endpoint = candidate_download_endpoint(
+        settings.get("url", "http://localhost") if url is None else url,
+        settings.get("port", 11434) if port is None else port)
     try:
-        proc = run_ollama_command("--version", host=host)
-    except FileNotFoundError:
-        return ""
-    return ((proc.stdout or "") + (proc.stderr or "")).strip()
-
-
-def install_service(reinstall: bool = False) -> tuple[int, str]:
-    try:
-        installer = getattr(_MODELITO, "install_service", None)
-        if callable(installer):
-            return installer(reinstall=reinstall)
-    except Exception:
-        pass
-    try:
-        _cmd, display = install_command_for_current_platform()
-        # Do not execute the installer automatically; return a launch message
-        return 0, display
+        entries = _MODELITO.list_remote_model_catalog(timeout=timeout, include_installed=False)
+        inventory = inspect_inventory(endpoint=endpoint, timeout=timeout)
+        installed = set(inventory.models)
+        return [replace(entry, installed=entry.name in installed or
+                        (":" not in entry.name and f"{entry.name}:latest" in installed))
+                for entry in entries]
     except Exception as exc:
-        return 1, str(exc)
+        raise RemoteCatalogueUnavailable(
+            "Automatic catalogue discovery failed. Enter a model name from "
+            "https://ollama.com/library, then confirm its download."
+        ) from exc
 
 
-def endpoint_url(url: str, port: int, path: str) -> str:
-    fn = getattr(_MODELITO, "endpoint_url", None)
-    if callable(fn):
-        return fn(url, port, path)
-    return f"{url}:{port}{path}"
+def download_model_progress(
+    model_name: str, timeout: float = 600.0, *, url=None, port=None,
+    backend=None, cancellation=None, runtime_factory=None,
+):
+    """Stream verified Modelito download progress under one total deadline."""
+    download_backend(backend)
+    model_name = validate_model_name(model_name)
+    llm = load_config_data().get("llm", {}) if url is None or port is None else {}
+    if not isinstance(llm, Mapping):
+        raise ValueError("Download endpoint preferences must be a mapping.")
+    resolved_url = llm.get("url", "http://localhost") if url is None else url
+    resolved_port = llm.get("port", 11434) if port is None else port
+    yield from candidate_download_progress(
+        model_name, endpoint=candidate_download_endpoint(resolved_url, resolved_port),
+        timeout=timeout, cancellation=cancellation, runtime_factory=runtime_factory,
+    )
 
 
-def json_get(url: str, timeout: float = 5.0) -> dict:
-    fn = getattr(_MODELITO, "json_get", None)
-    if callable(fn):
-        return fn(url, timeout=timeout)
-    raise RuntimeError("modelito.json_get is unavailable")
-
-
-def json_post(url: str, payload: dict, timeout: float = 60.0) -> dict:
-    fn = getattr(_MODELITO, "json_post", None)
-    if callable(fn):
-        return fn(url, payload, timeout=timeout)
-    raise RuntimeError("modelito.json_post is unavailable")
-
-
-def server_is_up(url: str, port: int) -> bool:
-    fn = getattr(_MODELITO, "server_is_up", None)
-    if callable(fn):
-        return bool(fn(url, port))
-    return False
-
-
-def inspect_service_state(config_path: Path | None = None) -> dict[str, object]:
-    inspector = getattr(_MODELITO, "inspect_service_state", None)
-    if config_path is None and callable(inspector):
-        return inspector(None)
-    try:
-        if callable(inspector):
-            return inspector(str(config_path) if config_path is not None else None)
-    except Exception:
-        pass
-    llm = load_llm_config(config_path)
-    url = str(llm["url"])
-    port = int(llm["port"])
-    host = f"{url.removeprefix('http://').removeprefix('https://')}:{port}"
-    return {
-        "installed": ollama_installed(),
-        "version": ollama_version_text(host=host),
-        "running": server_is_up(url, port),
-        "configured_model": str(llm["model"]),
-        "last_served_model": str(llm["last_served_model"]),
-        "startup_model": preferred_start_model(llm),
-        "url": url,
-        "port": port,
-    }
-
-
-def run_ollama_command(*args: str, host: str | None = None) -> subprocess.CompletedProcess:
-    try:
-        runner = getattr(_MODELITO, "run_ollama_command", None)
-        if callable(runner):
-            return runner(*args, host=host)
-    except Exception:
-        pass
-    env = os.environ.copy()
-    if host:
-        env["OLLAMA_HOST"] = host
-    command = resolve_ollama_command()
-    return subprocess.run([command, *args], cwd=ROOT, text=True, capture_output=True, check=False, env=env)
-
-
-def start_detached_ollama_serve(host: str) -> subprocess.Popen:
-    command = resolve_ollama_command()
-    kwargs: dict[str, object] = {"cwd": ROOT, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-                                 "stdin": subprocess.DEVNULL, "env": {**os.environ, "OLLAMA_HOST": host}, "text": True}
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    else:
-        kwargs["start_new_session"] = True
-    return subprocess.Popen([command, "serve"], **kwargs)
-
-
-def wait_until_ready(url: str, port: int, timeout_seconds: float = 60.0) -> None:
-    fn = getattr(_MODELITO, "wait_until_ready", None)
-    if callable(fn):
-        fn(url, port, timeout_seconds=timeout_seconds)
-        return
-    raise RuntimeError("modelito.wait_until_ready is unavailable")
-
-
-def preload_model(url: str, port: int, model: str, timeout: float = 120.0) -> None:
-    fn = getattr(_MODELITO, "preload_model", None)
-    if callable(fn):
-        fn(url, port, model, timeout=timeout)
-        return
-    raise RuntimeError("modelito.preload_model is unavailable")
-
-
-def start_service(config_path: Path | None = None, warmup_timeout: float | None = None) -> int:
-    # Prefer delegating to modelito when no explicit config path is provided; when
-    # a `config_path` is given, run the local implementation so callers and tests
-    # that monkeypatch module-level helpers are respected.
-    llm = load_llm_config(config_path)
-    resolved_warmup_timeout = resolve_warmup_timeout(
-        llm, default=DEFAULT_WARMUP_TIMEOUT) if warmup_timeout is None else float(warmup_timeout)
-    if config_path is None:
-        try:
-            starter = getattr(_MODELITO, "start_service", None)
-            if callable(starter):
-                return int(starter(None, warmup_timeout=resolved_warmup_timeout))
-        except Exception:
-            pass
-    model = preferred_start_model(llm)
-    timeout = resolve_request_timeout(llm, model=model)
-
-    url = str(llm["url"])
-    port = int(llm["port"])
-    host = f"{url.removeprefix('http://').removeprefix('https://')}:{port}"
-    model_provided = bool(model)
-    if not model_provided:
-        print(
-            f"No model configured in {config_path}; starting Ollama without preloading a model.",
-            file=sys.stderr,
-        )
-    try:
-        version_proc = run_ollama_command("--version", host=host)
-    except FileNotFoundError:
-        print("ollama: command not found", file=sys.stderr)
-        return 1
-    if version_proc.returncode != 0 and not (version_proc.stdout or version_proc.stderr):
-        print("ollama CLI failed to start", file=sys.stderr)
-        return 1
-    started = False
-    if server_is_up(url, port):
-        print(f"Ollama already serving at {host}")
-    else:
-        print(f"Starting ollama serve at {host} ...")
-        start_detached_ollama_serve(host)
-        wait_until_ready(url, port, timeout_seconds=resolved_warmup_timeout)
-        started = True
-        print(f"Ollama is ready at {host}")
-    if model_provided:
-        pull_proc = run_ollama_command("pull", model, host=host)
-        if pull_proc.returncode != 0:
-            sys.stderr.write((pull_proc.stdout or "") + (pull_proc.stderr or ""))
-            return pull_proc.returncode
-        preload_model(url, port, model, timeout=timeout)
-        save_last_served_model(model, config_path)
-        if started:
-            print(f"Completed: started ollama at {host}, pulled and warmed model '{model}'.")
-        else:
-            print(
-                f"Completed: ollama already running at {host}; pulled and warmed model '{model}'.")
-        return 0
-    # No model configured: server started (or already running), nothing more to do.
-    if started:
-        print(f"Completed: started ollama at {host} (no model configured).")
-    else:
-        print(f"Ollama already running at {host} (no model configured).")
-    return 0
-
-
-def running_model_names(host: str) -> list[str]:
-    fn = getattr(_MODELITO, "running_model_names", None)
-    if callable(fn):
-        return fn(host)
-    return []
-
-
-def find_ollama_listener_pids(port: int) -> list[int]:
-    # Prefer to use the module-level psutil (so tests can monkeypatch it).
-    psmod = psutil
-    if psmod is None:
-        try:
-            import psutil as _pslocal  # type: ignore
-
-            psmod = _pslocal
-        except Exception:
-            psmod = None
-
-    def _listener_pids_from_connections(connections, port: int) -> list[int]:
-        pids: set[int] = set()
-        for conn in connections:
-            if conn.status != psmod.CONN_LISTEN or not conn.laddr:
-                continue
-            if conn.laddr.port != port or conn.pid is None:
-                continue
-            pids.add(conn.pid)
-        return sorted(pids)
-
-    if psmod is not None:
-        try:
-            return _listener_pids_from_connections(psmod.net_connections(kind="inet"), port)
-        except Exception:
-            # fall back to scanning processes
-            pass
-
-    # If psutil is entirely unavailable, prefer modelito's helper (it uses system
-    # psutil) as a last resort. Otherwise, do a process-scan fallback.
-    try:
-        finder = getattr(_MODELITO, "find_ollama_listener_pids", None)
-        if callable(finder) and psmod is None:
-            return finder(port)
-    except Exception:
-        pass
-
-    if psmod is None:
-        return []
-
-    pids: set[int] = set()
-    for proc in psmod.process_iter(["pid", "name"]):
-        try:
-            name = str((proc.info or {}).get("name") or proc.name()).lower()
-        except Exception:
-            continue
-        if "ollama" not in name:
-            continue
-        try:
-            connections = proc.net_connections(kind="inet")
-        except Exception:
-            continue
-        for conn in connections:
-            if conn.status != psmod.CONN_LISTEN or not conn.laddr:
-                continue
-            if conn.laddr.port != port:
-                continue
-            pids.add(getattr(conn, "pid", None) or proc.pid)
-    return sorted(pids)
-
-
-def stop_service(config_path: Path | None = None, verbose: bool = False) -> int:
-    # Prefer delegating to modelito when no explicit config path is provided.
-    if config_path is None:
-        try:
-            stopper = getattr(_MODELITO, "stop_service", None)
-            if callable(stopper):
-                return stopper(None, verbose=verbose)
-        except Exception:
-            pass
-    llm = load_llm_config(config_path)
-    url = str(llm["url"])
-    port = int(llm["port"])
-    host = f"{url.removeprefix('http://').removeprefix('https://')}:{port}"
-    try:
-        run_ollama_command("--version", host=host)
-        models = running_model_names(host)
-        if models and verbose:
-            print(f"Stopping running models: {' '.join(models)}")
-        for model in models:
-            run_ollama_command("stop", model, host=host)
-    except FileNotFoundError:
-        if verbose:
-            print("ollama CLI not found; skipping model stop.")
-    pids = find_ollama_listener_pids(port)
-    if not pids:
-        if verbose:
-            print(f"No process is listening on port {port} (already stopped?).")
-        return 0
-    killed = False
-    terminated_procs = []
-    try:
-        import psutil as _ps
-    except Exception:
-        _ps = None
-    if _ps is None:
-        return 0
-    for pid in pids:
-        try:
-            proc = _ps.Process(pid)
-        except _ps.Error:
-            continue
-        name = proc.name().lower()
-        if "ollama" not in name:
-            continue
-        if verbose:
-            print(f"Stopping ollama serve PID {pid} (port {port})")
-        proc.terminate()
-        killed = True
-        terminated_procs.append(proc)
-    alive = []
-    if terminated_procs:
-        _gone, alive = _ps.wait_procs(terminated_procs, timeout=3.0)
-    for proc in alive:
-        try:
-            proc.kill()
-        except _ps.Error:
-            continue
-    if verbose:
-        if killed:
-            print(f"Ollama server on {host} stopped.")
-        else:
-            print(f"No ollama serve process found on {host}.")
-    return 0
-
-
+def stop_service(config_path: Path | None = None, verbose: bool = False, *, url=None, port=None,
+                 backend=None, cancellation=None, runtime_factory=None) -> int:
+    """Stop only a server launched by BatLLM, verified against its birth time."""
+    selected = lifecycle_backend(backend)
+    target = lifecycle_target(config_path, url=url, port=port, backend=selected)
+    result = stop_candidate_service(target, cancellation=cancellation, runtime_factory=runtime_factory)
+    code = lifecycle_stop_code(result)
+    print(lifecycle_stop_message(result), file=sys.stderr if code else sys.stdout)
+    return code
 def build_parser() -> 'argparse.ArgumentParser':
     import argparse
     parser = argparse.ArgumentParser(description="Centralized Ollama/modelito helper")
-    parser.add_argument("action", choices=("install", "start", "stop"))
+    parser.add_argument("action", choices=("install", "start", "stop", "inspect-installation", "verify-installation"))
+    parser.add_argument("--installation-backend", choices=("modelito",))
+    parser.add_argument("--executable")
     parser.add_argument(
         "-c",
         "--config",
@@ -747,13 +422,17 @@ def build_parser() -> 'argparse.ArgumentParser':
     parser.add_argument(
         "--reinstall",
         action="store_true",
-        help="Launch the official installer even if Ollama is already installed.",
+        help="Request update guidance for an existing installation.",
     )
     parser.add_argument(
         "--warmup-timeout",
         type=float,
         default=None,
         help="Override the Ollama service warmup timeout in seconds for this start operation.",
+    )
+    parser.add_argument(
+        "--lifecycle-backend", choices=("modelito",), default=None,
+        help="Select only start/stop operations; uses Modelito.",
     )
     return parser
 
@@ -762,22 +441,36 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config_path = Path(args.config).resolve() if args.config else None
-    if args.action == "install":
+    if args.action in ("install", "inspect-installation", "verify-installation"):
         try:
-            installer = getattr(_MODELITO, "install_service", None)
-            if callable(installer):
-                code, message = installer(reinstall=args.reinstall)
+            backend = installation.installation_backend(args.installation_backend)
+            endpoint = installation.installation_target(load_config_data(config_path).get("llm", {}))
+            if args.action == "install":
+                plan = installation.plan_installation(endpoint=endpoint, action="update" if args.reinstall else "install", backend=backend)
+                print(plan.instructions)
+                if plan.instructions_url:
+                    print(plan.instructions_url)
+                return 2 if plan.status == "awaiting_user" else 1
+            if args.action == "inspect-installation":
+                evidence = installation.inspect_installation(endpoint=endpoint, backend=backend)
             else:
-                code, message = install_command_for_current_platform()
-        except Exception:
-            code, message = install_command_for_current_platform()
-        if message:
-            stream = sys.stderr if code else sys.stdout
-            print(message, file=stream)
-        return code
-    if args.action == "start":
-        return start_service(config_path, warmup_timeout=args.warmup_timeout)
-    return stop_service(config_path, verbose=args.verbose)
+                if not args.executable:
+                    print("--executable is required for explicit verification.", file=sys.stderr)
+                    return 1
+                evidence = installation.verify_installation(endpoint=endpoint, executable=args.executable, backend=backend)
+            print(installation.installation_message(evidence))
+            return 0 if evidence.status == "verified" else 2 if evidence.status == "candidate_found" else 1
+        except (ValueError, TypeError, RuntimeError, OSError) as exc:
+            print(f"Installation operation failed: {exc}", file=sys.stderr)
+            return 1
+    selected = {} if args.lifecycle_backend is None else {"backend": args.lifecycle_backend}
+    try:
+        if args.action == "start":
+            return start_service(config_path, warmup_timeout=args.warmup_timeout, **selected)
+        return stop_service(config_path, verbose=args.verbose, **selected)
+    except (ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

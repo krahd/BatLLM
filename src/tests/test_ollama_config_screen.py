@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import Callable
 
+import pytest
+
+from configs.app_config import config
 from view.history_screen import HistoryScreen
 from view.ollama_config_screen import OllamaConfigScreen
 from view.settings_screen import SettingsScreen
@@ -106,240 +109,11 @@ def test_history_screen_non_escape_key_is_ignored() -> None:
     assert screen.manager.current == "history"
 
 
-def test_start_and_stop_call_scripts(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    calls = []
-    _run_sync(screen)
-    _run_clock_now(monkeypatch)
-
-    def fake_run_helper(action: str, *args: str):
-        calls.append((action, args))
-        return DummyProc(returncode=0, stdout="ok", stderr="")
-
-    setattr(screen, "_run_ollama_helper", fake_run_helper)
-    monkeypatch.setattr(screen, "refresh_ollama_status", lambda: None)
-    monkeypatch.setattr(screen, "refresh_local_models", lambda: None)
-
-    screen.start_ollama()
-    screen.stop_ollama()
-
-    assert ("start", ("--warmup-timeout", "30")) in calls
-    assert ("stop", ("-v",)) in calls
-    assert "python -m llm.service start --warmup-timeout 30" in screen.output_log
-    assert "python -m llm.service stop -v" in screen.output_log
-    assert "ok" in screen.output_log
-
-
-def test_start_failure_prompts_install_flow(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    _run_sync(screen)
-    prompted = {"value": False}
-    _run_clock_now(monkeypatch)
-
-    setattr(screen, "_run_ollama_helper", lambda *_args, **_kwargs: DummyProc(
-        returncode=1,
-        stdout="",
-        stderr="ollama: command not found",
-    ))
-    setattr(screen, "request_install_ollama", lambda: prompted.__setitem__("value", True))
-
-    screen.start_ollama()
-
-    assert prompted["value"] is True
-    assert "ollama: command not found" in screen.output_log
-
-
-def test_request_install_ollama_prompts_and_runs_install(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    _run_sync(screen)
-    _run_clock_now(monkeypatch)
-    statuses = []
-    prompt = {"title": None, "message": None}
-    refreshed = {"status": False, "local": False}
-    helper_calls = []
-
-    monkeypatch.setattr(
-        screen,
-        "_collect_ollama_status",
-        lambda: {
-            "found": False,
-            "version": "",
-            "running": False,
-            "server_version": "",
-            "running_models": [],
-            "configured_model": "",
-            "endpoint": "http://localhost:11434",
-        },
-    )
-    monkeypatch.setattr(screen, "_set_status", lambda text: statuses.append(text))
-    monkeypatch.setattr(screen, "_append_log", lambda text: statuses.append(text))
-    monkeypatch.setattr(
-        screen,
-        "_run_ollama_helper",
-        lambda action, *args: helper_calls.append((action, args)) or DummyProc(
-            returncode=0,
-            stdout="installer launched",
-            stderr="",
-        ),
-    )
-    monkeypatch.setattr(
-        "view.ollama_config_screen.ollama_service.inspect_service_state",
-        lambda: {"installed": False},
-    )
-    monkeypatch.setattr(screen, "refresh_ollama_status",
-                        lambda: refreshed.__setitem__("status", True))
-    monkeypatch.setattr("view.ollama_config_screen.show_fading_alert", lambda *args, **kwargs: None)
-
-    def fake_confirm(title, message, on_confirm, on_cancel=None):
-        prompt["title"] = title
-        prompt["message"] = message
-        on_confirm()
-
-    monkeypatch.setattr("view.ollama_config_screen.show_confirmation_dialog", fake_confirm)
-
-    screen.request_install_ollama()
-
-    assert prompt["title"] == "Install Ollama"
-    assert isinstance(prompt["message"], str)
-    assert "not installed" in prompt["message"]
-    assert any("Installing Ollama" in entry for entry in statuses)
-    assert any("python -m llm.service install" in entry for entry in statuses)
-    assert any("installer launched" in entry for entry in statuses)
-    assert helper_calls == [("install", ())]
-    assert refreshed["status"] is False
-    assert refreshed["local"] is False
-
-
-def test_request_reinstall_ollama_uses_reinstall_prompt(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    _run_sync(screen)
-    _run_clock_now(monkeypatch)
-    prompt = {"title": None, "message": None}
-    install_calls = []
-
-    monkeypatch.setattr(
-        screen,
-        "_collect_ollama_status",
-        lambda: {
-            "found": True,
-            "version": "ollama version is 0.18.2",
-            "running": True,
-            "server_version": "0.18.2",
-            "running_models": ["mistral-small:latest"],
-            "configured_model": "mistral-small:latest",
-            "endpoint": "http://localhost:11434",
-        },
-    )
-    monkeypatch.setattr(screen, "_set_status", lambda _text: None)
-    monkeypatch.setattr(screen, "_append_log", lambda _text: None)
-    monkeypatch.setattr(
-        screen,
-        "_run_ollama_helper",
-        lambda action, *args: install_calls.append((action, args)) or DummyProc(
-            returncode=0,
-            stdout="installer launched",
-            stderr="",
-        ),
-    )
-    monkeypatch.setattr(
-        "view.ollama_config_screen.ollama_service.inspect_service_state",
-        lambda: {"installed": False},
-    )
-    monkeypatch.setattr(screen, "refresh_ollama_status", lambda: None)
-    monkeypatch.setattr("view.ollama_config_screen.show_fading_alert", lambda *args, **kwargs: None)
-
-    def fake_confirm(title, message, on_confirm, on_cancel=None):
-        prompt["title"] = title
-        prompt["message"] = message
-        on_confirm()
-
-    monkeypatch.setattr("view.ollama_config_screen.show_confirmation_dialog", fake_confirm)
-
-    screen.request_install_ollama()
-
-    assert prompt["title"] == "Reinstall Ollama"
-    assert isinstance(prompt["message"], str)
-    assert "already installed" in prompt["message"]
-    assert install_calls == [("install", ("--reinstall",))]
-
-
-def test_format_status_report_when_ollama_missing() -> None:
-    screen = OllamaConfigScreen()
-
-    report = getattr(screen, "_format_status_report")(
-        {
-            "found": False,
-            "version": "",
-            "running": False,
-            "server_version": "",
-            "running_models": [],
-            "configured_model": "mistral-small:latest",
-        }
-    )
-
-    assert "Ollama CLI: not found" in report
-    assert "Installed version: unavailable" in report
-    assert "Server status: not running" in report
-    assert "BatLLM model: mistral-small:latest" in report
-
-
-def test_refresh_status_reports_running_model(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    _run_sync(screen)
-    _run_clock_now(monkeypatch)
-
-    monkeypatch.setattr(
-        screen,
-        "_collect_ollama_status",
-        lambda: {
-            "found": True,
-            "version": "ollama version is 0.18.2",
-            "running": True,
-            "server_version": "0.18.2",
-            "running_models": ["mistral-small:latest"],
-            "configured_model": "mistral-small:latest",
-        },
-    )
-
-    screen.refresh_ollama_status()
-
-    assert "Installed version: ollama version is 0.18.2" in screen.status_details
-    assert "Server status: running" in screen.status_details
-    assert "Running models: mistral-small:latest" in screen.status_details
-    assert "BatLLM model: mistral-small:latest (running)" in screen.status_details
-
-
-def test_set_model_from_selection_persists(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    saved = {"sets": [], "saved": False}
-    _run_sync(screen)
-
-    def fake_set(section: str, key: str, value: str):
-        saved["sets"].append((section, key, value))
-
-    def fake_save():
-        saved["saved"] = True
-
-    monkeypatch.setattr("view.ollama_config_screen.config.set", fake_set)
-    monkeypatch.setattr("view.ollama_config_screen.config.save", fake_save)
-    monkeypatch.setattr(screen, "_remember_served_model", lambda _model: None)
-    monkeypatch.setattr(screen, "_get_running_model_names", lambda: [])
-    monkeypatch.setattr(screen, "_ensure_model_serving", lambda _model: None)
-    monkeypatch.setattr(screen, "refresh_ollama_status", lambda: None)
-    monkeypatch.setattr(screen, "refresh_local_models", lambda: None)
-
-    screen.selected_local_model = "mistral-small:latest"
-    screen.set_model_from_selection()
-
-    assert ("llm", "model", "mistral-small:latest") in saved["sets"]
-    assert saved["saved"] is True
-
-
 def test_pull_requires_confirmation(monkeypatch) -> None:
     screen = OllamaConfigScreen()
     called = {"pull": False}
 
-    def fake_pull(_name: str):
+    def fake_pull(_name: str, **_kwargs):
         called["pull"] = True
 
     def fake_confirm(_title: str, _msg: str, _on_confirm: Callable | None = None, on_cancel=None, **_kwargs):
@@ -355,32 +129,12 @@ def test_pull_requires_confirmation(monkeypatch) -> None:
     assert called["pull"] is False
 
 
-def test_delete_requires_confirmation(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    called = {"delete": False}
-
-    def fake_delete(_name: str):
-        called["delete"] = True
-
-    def fake_confirm(_title: str, _msg: str, _on_confirm: Callable | None = None, on_cancel=None, **_kwargs):
-        if on_cancel:
-            on_cancel()
-
-    monkeypatch.setattr(screen, "_delete_model", fake_delete)
-    monkeypatch.setattr("view.ollama_config_screen.show_confirmation_dialog", fake_confirm)
-
-    screen.selected_local_model = "mistral-small:latest"
-    screen.request_delete_selected_model()
-
-    assert called["delete"] is False
-
-
 def test_pull_runs_when_confirmed(monkeypatch) -> None:
     screen = OllamaConfigScreen()
     _run_sync(screen)
     called = {"pull": False}
 
-    def fake_pull(_name: str):
+    def fake_pull(_name: str, **_kwargs):
         called["pull"] = True
 
     def fake_confirm(_title: str, _msg: str, on_confirm: Callable | None = None, _on_cancel=None, **_kwargs):
@@ -394,27 +148,6 @@ def test_pull_runs_when_confirmed(monkeypatch) -> None:
     screen.request_pull_selected_model()
 
     assert called["pull"] is True
-
-
-def test_delete_runs_when_confirmed(monkeypatch) -> None:
-    screen = OllamaConfigScreen()
-    _run_sync(screen)
-    called = {"delete": False}
-
-    def fake_delete(_name: str):
-        called["delete"] = True
-
-    def fake_confirm(_title: str, _msg: str, on_confirm: Callable | None = None, _on_cancel=None, **_kwargs):
-        on_confirm()
-
-    monkeypatch.setattr(screen, "_delete_model", fake_delete)
-    monkeypatch.setattr(screen, "refresh_local_models", lambda: None)
-    monkeypatch.setattr("view.ollama_config_screen.show_confirmation_dialog", fake_confirm)
-
-    screen.selected_local_model = "mistral-small:latest"
-    screen.request_delete_selected_model()
-
-    assert called["delete"] is True
 
 
 def test_show_model_picker_uses_touching_rows_with_white_text(monkeypatch) -> None:

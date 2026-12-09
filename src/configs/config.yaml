@@ -21,7 +21,9 @@ ui:
   primary_color: '#0b0b0b'
   title: BatLLM
 llm:
-  last_served_model: ""
+  provider: ollama
+  openai_model: gpt-4o-mini-2024-07-18
+  last_served_model: ''
   timeout: null
   model_timeouts: {}
   warmup_timeout: 30.0

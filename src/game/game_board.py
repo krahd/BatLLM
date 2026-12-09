@@ -45,15 +45,19 @@ from kivy.uix.widget import Widget
 from configs.app_config import config
 from game.bot import Bot
 from game.history_manager import HistoryManager
-from game.ollama_connector import LLMRequestError, LLMTimeoutError, OllamaConnector
+from game.ollama_connector import (
+    LLMRequestError, LLMTimeoutError, OllamaConnector, OpenAIGameConnector, OpenAIMoveError,
+)
 from game.ollama_singleton import reset_executor
 from game.prompt_store import PromptStore
 from game.replay_engine import GameplaySettingsSnapshot, resolve_shot
+from llm import desktop_provider
 from util.paths import asset_path
 from util.utils import (
     find_id_in_parents,
     markup,
     show_fading_alert,
+    show_confirmation_dialog,
     show_text_input_dialog,
 )
 from view.normalized_canvas import NormalizedCanvas
@@ -98,7 +102,8 @@ class GameBoard(Widget):
 
         # History + LLM connector
         self.history_manager = HistoryManager()
-        self.ollama_connector = OllamaConnector()
+        self.ollama_connector = self._configured_connector()
+        self._openai_popup = None
 
         # Keyboard handling
         self._keyboard = Window.request_keyboard(self._keyboard_closed, self, "text")
@@ -132,22 +137,39 @@ class GameBoard(Widget):
     # Game lifecycle
     # -------------------------------------------------------------------------
 
+    def _configured_connector(self):
+        if config.get("llm", "provider") == "openai":
+            return OpenAIGameConnector(str(config.get("llm", "openai_model") or ""))
+        previous = getattr(self, "ollama_connector", None)
+        return OllamaConnector(
+            capture_reasoning=bool(previous and previous.capture_reasoning),
+            capture_diagnostics=bool(previous and previous.capture_diagnostics),
+        )
+
     def start_new_game(self):
         """
         Starts a new game by resetting game state and initializing bots.
         Notifies the history manager to start tracking the new game.
         """
+        # Prepare the next connector before changing the active game: a
+        # strict configuration or missing capability can reject construction.
+        # Copy only the explicitly selected policy, never history, client or
+        # retained diagnostics. The environment is not re-read on New Game.
+        next_connector = self.ollama_connector
+        if self.games_started > 0:
+            next_connector = self._configured_connector()
+
         replacing_game = self.history_manager.current_game is not None
         if replacing_game:
             self.history_manager.end_game(self)
 
         self._game_generation += 1
+        if self._openai_popup is not None:
+            self._openai_popup.dismiss()
+            self._openai_popup = None
         reset_executor()
-        # A running request can outlive its retired executor. Every transition
-        # after the initial game gets a distinct connector so obsolete work can
-        # mutate only retired history, including normal completed-game restarts.
-        if self.games_started > 0:
-            self.ollama_connector = OllamaConnector()
+        # Obsolete work can mutate only the retired connector and history.
+        self.ollama_connector = next_connector
         self.current_turn = 0
         self.current_round = 0
         self.shuffled_bots = None
@@ -341,12 +363,6 @@ class GameBoard(Widget):
         # Clear the canvas before drawing
         self.canvas.clear()
 
-        # Keep bots inside bounds
-        for bot in self.bots:
-            r = bot.diameter / 2
-            bot.x = min(max(bot.x, r), 1 - r)
-            bot.y = min(max(bot.y, r), 1 - r)
-
         with NormalizedCanvas(self):
             # Background
             c = 1.0
@@ -420,6 +436,18 @@ class GameBoard(Widget):
         If all bots have submitted, start the next turn (and round if needed).
         """
         if self.history_manager.current_round is not None:
+            show_fading_alert("Round in progress", "Finish or cancel the active round before submitting a new prompt.")
+            return False
+
+        provider = config.get("llm", "provider")
+        if provider == "openai":
+            try:
+                desktop_provider.validate_fields(config.get("llm", "openai_model"), desktop_provider.credentials.api_key)
+            except ValueError as exc:
+                show_fading_alert("OpenAI settings", f"Open Settings. {exc}")
+                return False
+        elif provider != "ollama":
+            show_fading_alert("Gameplay provider", "Choose a provider in Settings.")
             return False
 
         bot = self.get_bot_by_id(bot_id)
@@ -436,6 +464,12 @@ class GameBoard(Widget):
         # If not everyone is ready yet, wait for the other bot
         if not all(b.ready_for_next_round for b in self.bots):
             return True
+
+        # Freeze the route at round start. A provider/model switch starts fresh history.
+        hosted = isinstance(self.ollama_connector, OpenAIGameConnector)
+        if (hosted != (provider == "openai")
+                or (hosted and self.ollama_connector.model != config.get("llm", "openai_model"))):
+            self.ollama_connector = self._configured_connector()
 
         # All bots are ready → start a new round (the moment bots receive new prompts)
         if self.current_round is None:
@@ -467,8 +501,13 @@ class GameBoard(Widget):
         self.shuffled_bots = random.sample(self.bots, len(self.bots))
 
         # Tell the history manager a new round is starting, then kick the first turn
+        self.ollama_connector.load_options()
+        self._round_history_snapshot = self.ollama_connector.snapshot_histories()
         self.history_manager.start_round(self)
-        Clock.schedule_once(self.play_turn)
+        self.history_manager.current_round["inference"] = {
+            "provider": provider, "model": self.ollama_connector.model,
+        }
+        self._schedule_turn()
         return True
 
     def _apply_round_settings_to_live_bots(
@@ -480,6 +519,9 @@ class GameBoard(Widget):
         """Freeze round-level gameplay settings onto the live bot widgets."""
         for bot in self.bots:
             bot.diameter = rules.bot_diameter
+            radius = rules.bot_diameter / 2
+            bot.x = min(max(bot.x, radius), 1 - radius)
+            bot.y = min(max(bot.y, radius), 1 - radius)
             bot.default_step = rules.bot_step_length
             bot.shield_range_deg = rules.shield_size
             if reset_for_new_game:
@@ -487,6 +529,18 @@ class GameBoard(Widget):
                 bot.shield = rules.shield_initial_state
 
 
+
+    def _schedule_turn(self):
+        """Retire queued work when its game, turn or active round changes."""
+        token = self.current_callback_token()
+        active_round = self.history_manager.current_round
+
+        def begin(dt):
+            if (active_round is not None and self.callback_token_is_current(token)
+                    and self.history_manager.current_round is active_round):
+                self.play_turn(dt)
+
+        Clock.schedule_once(begin)
 
     def play_turn(self, dt):
         """Executes one turn. Game logic advances frame-by-frame via Kivy's Clock. TODO: does it?"""
@@ -563,7 +617,7 @@ class GameBoard(Widget):
         if all(b.ready_for_next_turn for b in self.bots):
             self.current_turn += 1
             self.history_manager.end_turn(self)
-            Clock.schedule_once(self.play_turn)
+            self._schedule_turn()
             return
 
         self._submit_next_bot_for_turn()
@@ -574,7 +628,48 @@ class GameBoard(Widget):
             return
         bot = self._turn_submission_queue[self._turn_submission_index]
         self._turn_submission_index += 1
-        bot.submit_prompt_to_llm()
+        if isinstance(self.ollama_connector, OpenAIGameConnector):
+            self._confirm_openai_move(bot)
+        else:
+            bot.submit_prompt_to_llm()
+
+    def _confirm_openai_move(self, bot):
+        model = self.ollama_connector.model
+        key = desktop_provider.credentials.api_key
+        token = self.current_callback_token()
+        try:
+            desktop_provider.validate_fields(model, key)
+        except ValueError:
+            self.cancel_current_round(bot, "Open Settings and enter the OpenAI model and API key.")
+            return
+
+        def cancel():
+            self._openai_popup = None
+            if self.callback_token_is_current(token):
+                self.cancel_current_round(bot, "OpenAI move cancelled before sending.")
+
+        def send():
+            self._openai_popup = None
+            if not self.callback_token_is_current(token):
+                return
+            if (config.get("llm", "provider") != "openai" or config.get("llm", "openai_model") != model
+                    or desktop_provider.credentials.api_key != key):
+                cancel()
+                return
+            try:
+                approved = desktop_provider.gameplay_client(model, key, consent=True)
+            except (ValueError, RuntimeError):
+                self.cancel_current_round(bot, "Cannot prepare OpenAI. Check the model and key in Settings.")
+                return
+            bot.submit_prompt_to_llm(approved_client=approved)
+
+        self._openai_popup = show_confirmation_dialog(
+            f"Send Bot {bot.id}’s move to OpenAI?",
+            f"Model: {model}\n\nOpenAI will receive the prompt, conversation history and any "
+            "included game state. OpenAI may retain this data and charge your account. "
+            f"This sends one request with up to {desktop_provider.OUTPUT_TOKENS} output tokens.",
+            send, cancel, action_labels=("Send one move", "Cancel round"),
+        )
 
     def _clear_timeout_popup(self, *_args):
         self._timeout_popup = None
@@ -626,7 +721,7 @@ class GameBoard(Widget):
         """Finish a provider failure deterministically without stalling the turn."""
         if token is not None and not self.callback_token_is_current(token):
             return
-        bot.finish_turn_with_error(str(exc))
+        bot.finish_turn_with_error(str(exc), show_detail=isinstance(exc, OpenAIMoveError))
 
     def _resolve_bot_timeout(
         self,
@@ -748,6 +843,8 @@ class GameBoard(Widget):
     def cancel_current_round(self, bot: Bot, reason: str):
         """Cancel the active round, roll back state, and keep a cancelled-round history entry."""
         round_number = self.current_round
+        self._turn_generation += 1
+        self.ollama_connector.restore_histories(self._round_history_snapshot)
         self._restore_round_initial_state()
         rollback_state = self.history_manager._get_bots_state(self)
         self.history_manager.cancel_round(
@@ -833,7 +930,7 @@ class GameBoard(Widget):
         parts = [f"Game {self.games_started}"]
         parts.append(f"Round {self.current_round}")
         parts.append(f"Turn {self.current_turn}")
-        game_title_label.text = "[size=30]   " + " > ".join(parts) + "[/size]"
+        game_title_label.text = " > ".join(parts)
 
 
 

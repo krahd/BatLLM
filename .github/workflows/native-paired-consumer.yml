@@ -1,0 +1,88 @@
+name: Native paired consumer candidate
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "requirements.txt"
+      - "packaging/frozen/requirements-modelito.txt"
+      - '.github/workflows/native-paired-consumer.yml'
+      - 'tools/check_native_candidate_consumer.py'
+      - 'src/tests/test_native_candidate_consumer.py'
+permissions:
+  contents: read
+concurrency:
+  group: native-paired-consumer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, check: native-linux}
+          - {os: windows-latest, check: native-windows}
+    defaults:
+      run:
+        shell: bash
+    if: ${{ github.repository == 'krahd/BatLLM' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/modelito-1.5.0' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      PAIR_PYTHON: ${{ matrix.os == 'windows-latest' && 'Scripts/python.exe' || 'bin/python' }}
+      MODELITO_CANDIDATE_REF: 814c6ff439f6d040be4119905959f4dc8b8b0c46
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: krahd/modelito
+          ref: ${{ env.MODELITO_CANDIDATE_REF }}
+          path: _modelito_candidate
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify published wheel against release source
+        run: |
+          set -euo pipefail
+          test "$(git -C _modelito_candidate rev-parse HEAD)" = "$MODELITO_CANDIDATE_REF"
+          git -C _modelito_candidate -c core.autocrlf=false archive HEAD | tar -xf - -C _modelito_candidate
+          python -m pip download --require-hashes --no-deps --only-binary=:all: -r packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/pair-dist"
+          python -m venv "$RUNNER_TEMP/pair-venv"
+          "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -m pip install -r requirements.txt "$RUNNER_TEMP/pair-dist/"*.whl
+          "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I -m pip check
+          "$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I _modelito_candidate/scripts/check_built_package.py
+      - name: Retrieve the corrected native acceptance script
+        run: |
+          harness_ref=f9ca1a3b64b06f16459f983652823384bbaa35e0
+          git -C _modelito_candidate fetch --no-tags --depth=1 origin "$harness_ref"
+          mkdir -p "$RUNNER_TEMP/paired-harness/scripts"
+          git -C _modelito_candidate show "$harness_ref:scripts/check_hosted_native_ollama.py" > "$RUNNER_TEMP/paired-harness/scripts/check_hosted_native_ollama.py"
+      - name: Acquire the pinned private Windows runtime archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ollama-windows-amd64.zip'
+          if (Test-Path -LiteralPath $archive) { throw 'Expected an unused archive destination' }
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual paired consumer inference, GUI save and standalone analysis
+        env:
+          BATLLM_NATIVE_PAIR: ${{ runner.environment }}
+        run: |
+          command=("$RUNNER_TEMP/pair-venv/$PAIR_PYTHON" -I tools/check_native_candidate_consumer.py --modelito-source "$RUNNER_TEMP/paired-harness")
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            "${command[@]}" --archive "$RUNNER_TEMP/ollama-windows-amd64.zip"
+          else
+            xvfb-run -a "${command[@]}" --archive "$RUNNER_TEMP/ollama-linux-amd64.tar.zst"
+          fi
+
+      - name: Report official release-metadata HTTP status after a failure
+        if: failure()
+        run: |
+          curl --silent --show-error --max-time 12 --output /dev/null \
+            --write-out 'Official metadata HTTP %{http_code}\n' \
+            -H 'Accept: application/vnd.github+json' -H 'Accept-Encoding: identity' \
+            https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.18

@@ -1,221 +1,39 @@
-# BatLLM status
+# BatLLM project status
 
-Last updated: 2026-07-24 18:51
+Last updated: 2026-12-08 18:30
 
-## Summary
+BatLLM 0.3.6 is a two-player Python/Kivy game and research instrument. Players prompt bots and can compare shared or independent histories with game-state augmentation on or off. The application uses published Modelito 1.5.2. The current public BatLLM release predates this migration.
 
-BatLLM is a local, two-player, AI-mediated battle game and a research/education project. Two human players prompt two model-backed bots; the bots act inside a deterministic game world through a small command language.
+## Application and state
 
-The current repository version is `0.3.6`. The core game, saved-session workflow, Game Analyzer, local Ollama integration, cross-platform launchers, Homebrew formula generation, and URUCON research artefact are implemented. `main` is protected by multiplatform, dependency, and research checks.
+- Ollama is the default desktop provider. OpenAI Responses uses an editable model, masked in-memory key, optional macOS Keychain save/load and explicit consent for each move. The connection test looks up model access. Hosted play consumes each desktop move approval before its single provider attempt, including ambiguous failures, with a 256-output-token limit and storage disabled. Failed moves show the sanitised OpenAI code and distinguish temporary rate limits, exhausted quota and spending limits.
+- Desktop gameplay uses completed typed answers. BatLLM owns prompts, parsing, turn execution, timeout policy, retries and rollback. Research captures exact answer text and emits verifiable v3 traces. The graphical game writes v2 sessions. The built-in and standalone Game Analyzer read saved games.
+- The configurator captures its console generation endpoint, prompt and timeout before queueing work; replacing configuration retires its provisional output and closes any active stream.
+- Both model-management interfaces use Modelito for installation discovery, readiness, inventory, downloads, service lifecycle and digest-confirmed mutations. Setup requires the complete pinned installation API before offering actions. Installing, downloading and deleting require separate consent. Startup can use a verified remote endpoint. Service control requires an eligible local origin and private state.
+- Configuration defaults ship under `src/configs/`. Preferences, sessions and Modelito runtime state live in the platform user directory or `BATLLM_HOME`. Older checkout sessions are copied without overwriting existing files. Older service receipts remain user data and confer no authority on the new manager.
+- `src/game/` contains gameplay, replay, persistence and research. `src/llm/` maps application settings to the provider and runtime. `src/view/` and `src/configs/configurator.py` provide the two management interfaces. BatLLM retains its parameter-size timeout catalogue and the existing per-model and global override precedence. [Migration contract and measurements](docs/MODELITO_INTEGRATION.md)
 
-The project is in a stable `0.x` hardening phase rather than a feature-complete 1.0 release. The remaining release work is primarily manual first-run validation, interface consistency, and packaging confidence on native platforms.
+## Development and validation
 
-## Current capabilities
+Use Python 3.10–3.12 (3.12 recommended) on macOS, Linux or Windows. The Homebrew formula targets Apple Silicon. Source and platform archives are produced by `create_release_bundles.py`. Frozen builds are experimental.
 
-### Game
-
-- Two human players control two bots by writing prompts.
-- A session can contain multiple games; games contain rounds; rounds contain turns.
-- Each round uses one prompt per player.
-- Commands cover movement, clockwise and anticlockwise rotation, shield control, and firing.
-- Independent-context and shared-context modes are supported.
-- Prompt augmentation can prepend structured game state.
-- Each new game starts with a fresh model conversation history.
-- Long-running model calls execute away from the Kivy UI thread.
-- Game and round lifecycle callbacks are guarded against stale asynchronous completion.
-
-### History and saved sessions
-
-- `HistoryManager` is the authoritative record of games, rounds, turns, prompts, responses, commands, states, and outcomes.
-- User-facing exports use the validated BatLLM session-v2 envelope.
-- Saved rounds include frozen gameplay settings; sessions include model/runtime metadata.
-- Only completed turns are exported. Active and cancelled zero-play turns are omitted.
-- Writes are atomic and save failures are reported to the user.
-
-### Game Analyzer
-
-- Available from the main application and through `python run_game_analyzer.py`.
-- Loads one validated v2 session at a time.
-- Supports game, round, turn-start, and individual-play navigation.
-- Replays commands through the pure transition engine using saved rules.
-- Shows prompts, raw model responses, parsed commands, state differences, settings, and model metadata.
-- Rejects legacy list exports and malformed sessions rather than approximating them.
-
-### Ollama and model management
-
-- Gameplay requests and model-management helpers are routed through `modelito==1.4.5`.
-- The application can open the official Ollama installer and manage the configured local service.
-- Local models can be selected, warmed, and deleted.
-- Remote catalogue entries can be downloaded into the local model inventory.
-- Global, per-model, and startup warm-up timeouts are supported.
-- Destructive and expensive actions use confirmation flows where implemented.
-
-### Research runtime
-
-- The graphical application retains the v2 session format for user compatibility.
-- The URUCON research runtime records schema-v3 traces through headless entry points.
-- Verification covers trace structure, application-level invocation evidence, response-to-command grounding, and operative replay.
-- The implementation-owned research artefact, schema, corpus, results, and claim ledger remain in this repository.
-- The editable manuscript is maintained separately in `krahd/academic-writing`.
-
-## Supported environment
-
-| Area | Current support |
-| --- | --- |
-| Python | `3.10`, `3.11`, and `3.12`; `3.12` recommended |
-| Desktop platforms | macOS, Linux, Windows |
-| Model runtime | local Ollama through `modelito` |
-| Homebrew | source-based Apple Silicon macOS formula |
-| User session format | v2 |
-| Research trace format | v3 |
-| Licence | MIT |
-
-## Run and validate
-
-### Install from source
-
-```bash
-python3 -m venv .venv_BatLLM
-source .venv_BatLLM/bin/activate
+```sh
 python -m pip install -r requirements.txt
-```
-
-On Windows PowerShell, activate with `.\.venv_BatLLM\Scripts\Activate.ps1`.
-
-### Launch
-
-```bash
 python run_batllm.py
 python run_game_analyzer.py
-```
-
-### Test
-
-```bash
-python run_tests.py core
 python run_tests.py non-live
 python tools/check_docs.py
 ```
 
-`python run_tests.py full` additionally starts and stops the configured real Ollama service. Run it only with explicit maintainer intent.
+Tests isolate application state and use loopback fixtures. The full runner can start an actual local service and requires maintainer intent. The 1.5.0 pin-only baseline passed 879 non-live tests and four core checks. After the migration, the 1.5.1 wheel passed 813 full-suite tests with five skips, plus the four core checks. The existing Ollama service remained running. Apple Silicon native play produced two real model commands, saved a v2 session and reopened it in the analyser. The three frozen macOS binaries passed their boot, resource and helper checks. The packaged game played a loopback fixture and the standalone analyser opened its saved file. The macOS platform-bundle upgrade preserved the previous profile, session and service receipt byte for byte. On hosted Linux and Windows, private Ollama installations served typed desktop and research calls and a graphical game. The standalone analyser reopened each saved session. The Windows runner verified the official archive and native CLI signature. On a disposable Apple Silicon runner, the generated Homebrew formula passed installation, its formula test and removal.
 
-## Architecture
+The native macOS game sent one confirmed request to OpenAI using `gpt-4o-mini-2024-07-18`, executed the returned `M` and changed the bot’s position. This live check used Modelito 1.5.1. A synthetic 429 on the published 1.5.2 wheel displayed `insufficient_quota` and billing guidance in the native command history. The masked key field, model and actions fit at 800 × 600 and 1024 × 768. A disposable macOS Keychain test covered storing, reading and replacing a synthetic key. The public 1.5.2 wheel passed four core checks and 833 non-live tests with seven skips on the initial diagnostics branch.
 
-```mermaid
-flowchart LR
-    Players[Two human players] --> Home[HomeScreen]
-    Home --> Board[GameBoard]
-    Board --> Connector[OllamaConnector]
-    Connector --> Modelito[modelito]
-    Modelito --> Ollama[Local Ollama model]
-    Ollama --> Connector
-    Board --> Replay[Replay engine]
-    Board --> History[HistoryManager]
-    History --> Session[Saved session v2]
-    Session --> Analyzer[Game Analyzer]
-    Replay --> Analyzer
-    Board --> Research[Headless research runtime]
-    Research --> Trace[Trace v3]
-    Trace --> Verifier[Trace verifier]
-    Replay --> Verifier
-```
+## Open verification and release work
 
-The most important separation is between Kivy presentation and deterministic state transitions. `replay_engine.py` provides command parsing and state transition logic without requiring the graphical interface; the analyzer and research verifier reuse this logic.
+- Modelito 1.5.1 ships the timeout data omitted from 1.5.0. The frozen check requires both catalogues. The frozen build includes the KivyMD icon definitions and analyser theme referenced by KV at runtime. [Modelito packaging fix](https://github.com/krahd/modelito/pull/96)
+- The platform matrix exercises source-bundle installation and upgrades, frozen graphical first launch, and model-backed gameplay. Both hosted macOS architectures failed to create an accelerated SDL/OpenGL pixel format. The macOS workflow records that limitation when the unmodified Kivy wheel reproduces it. Native graphical verification ran on physical Apple Silicon. Interactive installer and desktop sign-off still require a person on each supported system. Signing, distribution trust and accessibility still need native acceptance. The A3 small-window interaction and central runtime acceptance issues retain their existing owners. The default download path now uses the deadline-bound implementation covered by stalled-transfer tests.
+- Experimental v2 records do not establish per-request model identity or preserve all game modes per round. Shipped non-augmented instruction files are empty. Earlier configurator-created profiles with empty model settings can restore shipped defaults by removing the affected keys.
+- Stable 1.0 and workshop integration await platform acceptance. The longer-term roadmap covers networked play. Live OpenAI gameplay from a packaged BatLLM application remains unverified. [Release criteria](docs/RELEASE_CRITERIA_1_0.md) · [Roadmap](docs/ROADMAP.md)
 
-## Configuration and mutable state
-
-- `src/configs/config.yaml` is the shipped configuration and is mutable when running directly from a source checkout without `BATLLM_HOME`.
-- When `BATLLM_HOME` is set, mutable configuration is written to `$BATLLM_HOME/config.yaml` and relative saved-session folders resolve below that directory.
-- Homebrew wrappers set `BATLLM_HOME` to `~/Library/Application Support/BatLLM` by default.
-- Release-bundle launchers currently keep state relative to the extracted bundle unless the user sets `BATLLM_HOME`.
-- Tests establish a temporary `BATLLM_HOME` before importing the application configuration.
-
-See `docs/STATE_AND_INSTALLATION.md` for the maintained reference.
-
-## Important files
-
-- `README.md`: project overview and installation.
-- `docs/README.md`: documentation index.
-- `docs/USER_GUIDE.md`: game and application manual.
-- `docs/CONTRIBUTING.md`: development, architecture, validation, and release work.
-- `docs/CHANGELOG.md`: chronological history.
-- `AGENTS.md`: operating rules for coding agents.
-- `VERSION` and `CITATION.cff`: version and citation metadata.
-- `run_batllm.py`, `run_game_analyzer.py`, `run_tests.py`: primary entry points.
-- `src/game/`: game, history, replay, session, and research logic.
-- `src/view/`: Kivy screens and layouts.
-- `src/llm/service.py`: Ollama/modelito lifecycle facade.
-- `research/urucon2026/`: reproducibility artefact.
-- `.github/workflows/`: CI, dependency, packaging, research, and release workflows.
-
-## Recent durable changes
-
-- Closed asynchronous game-reset, fatal-shot, and retired-callback races.
-- Isolated model conversation history across every game transition.
-- Made session export retain only analyzer-valid completed turns.
-- Strengthened nested session and replay-state validation, including bot identity consistency.
-- Preserved rejected prompts and reported session-save errors without exiting.
-- Isolated tests from repository and user configuration.
-- Restored complete multiplatform non-live CI and focused URUCON reproducibility validation.
-- Moved manuscript ownership to `academic-writing` while retaining implementation evidence here.
-- Reorganised documentation around a root project README, a documentation index, a current status snapshot, and role-specific manuals.
-- Removed obsolete audit-bundle payloads and one-off PR helper files from the maintained tree.
-
-Historical detail belongs in `docs/CHANGELOG.md`, pull requests, and the research audit files rather than in this status page.
-
-## Validation state
-
-Latest validated application baseline from PR #46:
-
-- complete non-live suite: `189 passed, 2 skipped`;
-- full Pylint gate: passed;
-- Python compilation: passed;
-- `git diff --check`: passed;
-- complete URUCON research experiment pipeline: passed;
-- Dependency review: passed;
-- Python dependency audit: passed;
-- Multiplatform Validation: passed;
-- URUCON research validation: passed.
-
-Documentation audit validation on PR #47:
-
-- documentation structure, local Markdown links, and local HTML links: passed;
-- complete non-live suite: passed;
-- full Pylint gate: passed;
-- Python compilation and `git diff --check`: passed;
-- Dependency review and Python dependency audit: passed;
-- Multiplatform Validation, including release bundles, Homebrew dry-run, and mock-Ollama smoke testing: passed;
-- URUCON research validation and reproducibility package build: passed;
-- stale command, state-path, workflow, packaging, and research-CI claims corrected.
-
-## Known limitations and risks
-
-- The desktop UI still requires manual spot checks on a machine with a display.
-- Live Ollama validation can start, stop, warm, download, or delete real local resources and is not safe to run casually.
-- Native first-run checks for Linux and Windows release bundles remain maintainer-owned release tasks.
-- Homebrew support is source-based and currently oriented towards Apple Silicon macOS.
-- Release bundles do not yet set a platform user-state directory automatically.
-- The graphical application supports saved-session v2 only; legacy exports are intentionally unsupported.
-- Doxygen output under `docs/code/` is large and noisy and should be regenerated only intentionally.
-- Some Kivy-bound coordination remains in `GameBoard`; further separation is desirable before networked play.
-
-## Pending work
-
-### Before a 1.0 release candidate
-
-1. Run manual gameplay and analyzer smoke checks on macOS, Linux, and Windows.
-2. Complete first-run checks with Ollama missing, installed-but-stopped, and already running.
-3. Validate each native release-bundle launcher and writable-state behaviour.
-4. Run live Ollama tests only on a machine where service mutation is acceptable.
-5. Run install-level Homebrew validation on Apple Silicon macOS.
-6. Complete the remaining UI consistency and accessibility work recorded in `docs/UI_UNIFICATION_PLAN_1_0.md`.
-7. Review the draft 1.0 release criteria and sign off explicitly.
-
-### Longer term
-
-- Continue moving deterministic game/session logic out of Kivy-bound coordination.
-- Design the server contract before implementing networked or web clients.
-- Preserve replay determinism and schema versioning through the 2.0 architecture change.
-- Treat shared prompt or game repositories as later work requiring authentication, moderation, provenance, and versioning.
-
-Last updated: 2026-07-24 18:51
+Last updated: 2026-12-08 18:30
