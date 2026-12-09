@@ -264,6 +264,7 @@ def test_platform_bundle_excludes_research_and_development_files(monkeypatch, tm
     root = tmp_path / "repo"
     relative_paths = ["src/main.py", "src/tests/test_private.py", "requirements.txt",
                       "research/corpus/large.json", "docs/screenshots/large.png",
+                      bundles.MODELITO_LOCK,
                       "research/urucon2026/schema/batllm-session-v3.schema.json"]
     files = []
     for relative in relative_paths:
@@ -271,12 +272,15 @@ def test_platform_bundle_excludes_research_and_development_files(monkeypatch, tm
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("test")
         files.append(path)
+    (root / "requirements.txt").write_text("modelito==1.5.2\n")
+    (root / bundles.MODELITO_LOCK).write_text("modelito==1.5.2 --hash=sha256:" + "a" * 64)
     monkeypatch.setattr(bundles, "ROOT", root)
     monkeypatch.setattr(bundles, "tracked_files", lambda: files)
     monkeypatch.setattr(bundles.tempfile, "mkdtemp", lambda **k: str(tmp_path / "stage"))
     stage = bundles.stage_release("runtime", {"launcher.sh": "test"})
     assert (stage / "src/main.py").exists()
     assert (stage / "requirements.txt").exists()
+    assert (stage / bundles.MODELITO_LOCK).read_bytes() == (root / bundles.MODELITO_LOCK).read_bytes()
     assert not (stage / "src/tests").exists()
     assert (stage / "src/assets/batllm-session-v3.schema.json").exists()
     assert not (stage / "research").exists()
