@@ -18,9 +18,8 @@ from time import perf_counter
 from typing import Any, Sequence
 
 import run_experiment as base
-from direct_ollama_client import DirectOllamaChatClient
+from direct_ollama_client import DirectOllamaChatClient, native_answer
 from game.replay_engine import parse_model_response
-from game.research_runtime import extract_response_text
 from run_deliberation_control import extract_final_command
 from run_symmetric_clause_order_factorial import (
     A_COMMAND, B_COMMAND, LANGUAGE_LABELS, LANGUAGES, ORDERS,
@@ -101,7 +100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             started=perf_counter()
             try:
                 response=client.chat(model=model,messages=messages,options={"temperature":args.temperature,"seed":args.seed+rep,"num_predict":args.num_predict},stream=False)
-                full=extract_response_text(response); latency=(perf_counter()-started)*1000; provider_error=None
+                full=native_answer(response); latency=(perf_counter()-started)*1000; provider_error=None
             except Exception as exc:
                 response={}; full=""; latency=(perf_counter()-started)*1000; provider_error=f"{type(exc).__name__}: {exc}"
             scored, extraction_error=("",None)

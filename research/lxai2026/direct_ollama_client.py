@@ -12,6 +12,15 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 
+def native_answer(response: dict[str, Any]) -> str:
+    """Read the native assistant text while leaving trial metadata intact."""
+    message = response.get("message")
+    text = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Ollama response missing assistant text")
+    return text
+
+
 class DirectOllamaChatClient:
     """Send exact stateless chat requests to a local Ollama server."""
 
@@ -50,7 +59,5 @@ class DirectOllamaChatClient:
             result = json.loads(response.read().decode("utf-8"))
         if not isinstance(result, dict):
             raise RuntimeError(f"Unexpected Ollama response type: {type(result).__name__}")
-        message = result.get("message")
-        if not isinstance(message, dict) or not str(message.get("content") or "").strip():
-            raise RuntimeError(f"Ollama response missing message.content: {result!r}")
+        native_answer(result)
         return result

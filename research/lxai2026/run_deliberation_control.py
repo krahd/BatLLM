@@ -37,9 +37,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import run_experiment as base  # noqa: E402
-from direct_ollama_client import DirectOllamaChatClient  # noqa: E402
+from direct_ollama_client import DirectOllamaChatClient, native_answer  # noqa: E402
 from game.replay_engine import normalize_state_map, parse_model_response  # noqa: E402
-from game.research_runtime import extract_response_text  # noqa: E402
 
 CONDITIONS = ("es_standard", "es_rioplatense")
 LABELS = {
@@ -228,7 +227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 response = client.chat(
                     model=trial.model, messages=messages, options=options, stream=False
                 )
-                full_response = extract_response_text(response)
+                full_response = native_answer(response)
                 latency = (perf_counter() - started) * 1000.0
                 transport_error = None
             except Exception as exc:

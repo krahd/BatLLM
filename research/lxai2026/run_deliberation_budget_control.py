@@ -21,9 +21,8 @@ from time import perf_counter
 from typing import Any, Sequence
 
 import run_experiment as base
-from direct_ollama_client import DirectOllamaChatClient
+from direct_ollama_client import DirectOllamaChatClient, native_answer
 from game.replay_engine import parse_model_response
-from game.research_runtime import extract_response_text
 from run_deliberation_control import SYSTEM_PROMPT as DELIBERATION_SYSTEM_PROMPT, extract_final_command
 from run_symmetric_clause_order_factorial import (
     A_COMMAND,
@@ -138,7 +137,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             started = perf_counter()
             try:
                 response = client.chat(model=model, messages=messages, options=options, stream=False)
-                full_response = extract_response_text(response)
+                full_response = native_answer(response)
                 latency_ms = (perf_counter() - started) * 1000.0
                 provider_error = None
             except Exception as exc:

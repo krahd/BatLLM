@@ -43,9 +43,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import run_experiment as base  # noqa: E402
-from direct_ollama_client import DirectOllamaChatClient  # noqa: E402
+from direct_ollama_client import DirectOllamaChatClient, native_answer  # noqa: E402
 from game.replay_engine import parse_model_response  # noqa: E402
-from game.research_runtime import extract_response_text  # noqa: E402
 from run_decision_experiment import DECISION_SYSTEM_PROMPT  # noqa: E402
 from run_deliberation_control import (  # noqa: E402
     SYSTEM_PROMPT as DELIBERATION_SYSTEM_PROMPT,
@@ -400,7 +399,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             started = perf_counter()
             try:
                 response = client.chat(model=model, messages=messages, options=options, stream=False)
-                full_response = extract_response_text(response)
+                full_response = native_answer(response)
                 latency = (perf_counter() - started) * 1000.0
                 provider_error = None
             except Exception as exc:

@@ -48,6 +48,7 @@ from game.replay_engine import (  # noqa: E402
     normalize_state_map,
     parse_model_response,
 )
+from direct_ollama_client import native_answer
 from game.research_runtime import ModelitoChatClient, extract_response_text  # noqa: E402
 
 CONDITIONS = ("en", "es_standard", "es_rioplatense")
@@ -284,7 +285,8 @@ def invoke(client, model, item, condition, options):
     started = perf_counter()
     try:
         response = client.chat(model=model, messages=messages, options=dict(options), stream=False)
-        return extract_response_text(response), (perf_counter() - started) * 1000.0, None
+        answer = native_answer(response) if isinstance(response, dict) else extract_response_text(response)
+        return answer, (perf_counter() - started) * 1000.0, None
     except Exception as exc:  # live-provider boundary; preserve failed calls as rows
         return "", (perf_counter() - started) * 1000.0, f"{type(exc).__name__}: {exc}"
 
