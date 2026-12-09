@@ -62,6 +62,16 @@ def fresh_archive_destination(path, temp):
     return path
 
 
+def frozen_window_command(directory, app, port, model_name, *, windows):
+    """Select the exact native executable, never an ambient Python launcher."""
+    require(app in ("game", "analyser"), "unexpected_frozen_application")
+    name = "BatLLM" if app == "game" else "BatLLM-Analyzer"
+    executable = directory / name / (name + ".exe" if windows else name)
+    require(executable.is_file() and executable.resolve() == executable,
+            "missing_or_redirected_frozen_executable")
+    return [str(executable), "--packaging-window-test", str(port), model_name]
+
+
 def run(args, report):
     windows = sys.platform == "win32" and platform.machine().lower() == "amd64"
     linux = sys.platform == "linux" and platform.machine() == "x86_64"
@@ -75,6 +85,11 @@ def run(args, report):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     root = temp / "batllm-native-pair"
     require(not root.exists(), "root_already_exists")
+    frozen_apps = args.frozen_apps
+    if frozen_apps is not None:
+        require(frozen_apps == temp / "batllm-native-frozen" / "apps"
+                and frozen_apps.is_dir() and frozen_apps.resolve() == frozen_apps,
+                "unexpected_frozen_apps_directory")
     source = args.modelito_source.resolve(strict=True)
     if windows:
         artifact = args.archive
@@ -233,13 +248,26 @@ def run(args, report):
             if windows:
                 env["KIVY_GL_BACKEND"] = "angle_sdl2"
             for app in ("game", "analyser"):
-                subprocess.run([
-                    sys.executable, "-I", "-c",
-                    "import sys; sys.path.insert(0, sys.argv[1]); from util.frozen_gui import exercise_window; "
-                    "raise SystemExit(exercise_window(sys.argv[2], int(sys.argv[3]), live_model=sys.argv[4]))",
-                    str(repo / "src"), app, str(port), model_name,
-                ], env=env, check=True, timeout=270)
-            report["native_game_save_and_standalone_analyser"] = True
+                if frozen_apps is None:
+                    command = [
+                        sys.executable, "-I", "-c",
+                        "import sys; sys.path.insert(0, sys.argv[1]); from util.frozen_gui import exercise_window; "
+                        "raise SystemExit(exercise_window(sys.argv[2], int(sys.argv[3]), live_model=sys.argv[4]))",
+                        str(repo / "src"), app, str(port), model_name,
+                    ]
+                else:
+                    command = frozen_window_command(frozen_apps, app, port, model_name, windows=windows)
+                    env["BATLLM_WINDOW_TEST_DIAGNOSTIC"] = str(root / (app + "-diagnostic.txt"))
+                subprocess.run(command, env=env, check=True, timeout=270)
+                require(not (root / (app + "-diagnostic.txt")).exists(), "frozen_window_diagnostic")
+                require(child.poll() is None, "runtime_not_running_after_gui")
+                require(runtime.list_models(timeout=10) == inventory, "model_changed_after_gui")
+                upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+            require((root / "native-game.json").is_file(), "saved_game_missing")
+            if frozen_apps is None:
+                report["native_game_save_and_standalone_analyser"] = True
+            else:
+                report["frozen_native_game_save_and_standalone_analyser"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 
@@ -247,6 +275,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--modelito-source", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--frozen-apps", type=Path,
+                        help="Exact freshly built native candidate apps directory in runner temp")
     report = {}
     try:
         run(parser.parse_args(), report)
