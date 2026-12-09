@@ -45,6 +45,48 @@ def verify_window_plays(plays, *, live_model: str | None = None) -> None:
             raise RuntimeError("Live game did not execute the recorded model command.")
 
 
+def verify_window_replay(review, session: Path, *, live_model: str | None = None,
+                         original_plays=None) -> None:
+    """Require the saved turn and all three replay positions, not just a matching path."""
+    from game.session_schema import load_session_payload
+
+    model = review.model
+    if model is None or model.source_path != session:
+        raise RuntimeError("Analyser did not open the expected saved session.")
+    saved = load_session_payload(session)
+    if model.payload != saved:
+        raise RuntimeError("Analyser payload differs from the saved session.")
+    games = saved["games"]
+    if (len(games) != 1 or len(games[0]["rounds"]) != 1
+            or len(games[0]["rounds"][0]["turns"]) != 1):
+        raise RuntimeError("Expected exactly one saved game, round and turn.")
+    turn = games[0]["rounds"][0]["turns"][0]
+    if not turn.get("end_time"):
+        raise RuntimeError("The saved turn was not completed.")
+    plays = turn["plays"]
+    verify_window_plays(plays, live_model=live_model)
+    if original_plays is not None:
+        keys = ("bot_id", "llm_response", "cmd")
+        recorded = [tuple(play[key] for key in keys) for play in plays]
+        original = [tuple(play[key] for key in keys) for play in original_plays]
+        if recorded != original:
+            raise RuntimeError("Saved plays differ from the original game.")
+    if model.step_count() != 3:
+        raise RuntimeError("The analyser did not expose all three replay positions.")
+    review.first_step()
+    for index in range(3):
+        entry = model.current_entry()
+        replay = entry.get("turn_replay")
+        expected_play = plays[index - 1] if index else None
+        if (entry.get("step_index") != index or entry.get("turn_index") != 0
+                or entry.get("play") != expected_play):
+            raise RuntimeError("Analyser navigation did not reproduce the saved play.")
+        if replay is None or replay.mismatch:
+            raise RuntimeError("Saved game replay does not match the recorded state.")
+        if index < 2:
+            review.next_step()
+
+
 def exercise_window(application: str, port: int, *, live_model: str | None = None) -> int:
     """Drive the application with either a local fixture or an explicitly selected real model."""
     with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
@@ -79,8 +121,13 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
             if application == "analyser":
                 path = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
                 review = app.root.get_screen("analyzer_review")
-                verified = (app.root.current == "analyzer_review" and review.model.source_path == Path(path)
-                            if path else app.root.current == "analyzer_load")
+                if path:
+                    if app.root.current != "analyzer_review":
+                        return
+                    verify_window_replay(review, Path(path), live_model=live_model)
+                    verified = True
+                else:
+                    verified = app.root.current == "analyzer_load"
             else:
                 home = app.root.get_screen("home")
                 board = home.get_game_board()
@@ -104,7 +151,10 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 load.load_preview(session)
                 load.open_selected_session()
                 review = app.root.get_screen("analyzer_review")
-                verified = app.root.current == "analyzer_review" and review.model.source_path == session
+                if app.root.current != "analyzer_review":
+                    raise RuntimeError("The in-game analyser did not open.")
+                verify_window_replay(review, session, live_model=live_model, original_plays=plays)
+                verified = True
                 exchange = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
                 if verified and exchange:
                     with open(exchange, "xb") as output:
