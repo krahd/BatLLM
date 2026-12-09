@@ -435,6 +435,7 @@ def test_settings_update_config_persists_save_on_exit_flag(monkeypatch) -> None:
     screen = SettingsScreen()
     saved_values = []
     screen.ids = {
+        "provider_panel": SimpleNamespace(apply=lambda setter: True),
         "rounds_slider": FakeField(value=2),
         "turns_slider": FakeField(value=8),
         "health_slider": FakeField(value=30),

@@ -57,7 +57,7 @@ The implementation and reproducibility material for the URUCON 2026 work is unde
 - Python `3.10`–`3.12`; Python `3.12` is recommended.
 - macOS, Linux, and Windows source and release-bundle workflows.
 - Apple Silicon macOS Homebrew formula.
-- Local Ollama model runtime through `modelito`.
+- Ollama gameplay by default and optional OpenAI Responses gameplay through Modelito. [Provider settings](USER_GUIDE.md#playing-through-openai)
 - Saved-session schema v2 for the user-facing Game Analyzer.
 - Schema v3 for the headless URUCON research runtime and verifier.
 

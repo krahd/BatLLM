@@ -67,7 +67,7 @@ class Client:
         max_output_tokens: int, consent: bool,
         capture_reasoning: bool = False, capture_diagnostics: bool = False,
     ) -> Client:
-        """Explicit headless hosted candidate; consent is never read from preferences.
+        """Explicit hosted Responses client; consent is never read from preferences.
 
         Consent covers sending the supplied conversation/game state to OpenAI,
         potential input/output charges, and provider retention despite store=False.
