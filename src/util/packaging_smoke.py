@@ -363,8 +363,11 @@ if Path(sys.prefix).resolve() != expected_prefix.resolve() or sys.prefix == sys.
     raise SystemExit("installer did not create an isolated virtual environment")
 config = (expected_prefix / "pyvenv.cfg").read_text(encoding="utf-8")
 settings = dict(line.strip().lower().split("=", 1) for line in config.splitlines() if "=" in line)
-if not any(key.strip() == "include-system-site-packages" and value.strip() == "false"
-           for key, value in settings.items()):
+system_sites = next((value.strip() for key, value in settings.items()
+                     if key.strip() == "include-system-site-packages"), None)
+# Homebrew intentionally creates venvs with brewed Python site packages enabled.
+# This exception never permits Modelito itself to resolve outside the expected prefix.
+if system_sites != "false" and not (system_sites == "true" and sys.argv[3] == "homebrew"):
     raise SystemExit("installer environment permits system packages or has unknown isolation")
 pins = [line.partition("==")[2].strip()
         for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
@@ -400,12 +403,15 @@ if not isinstance(data, dict) or not isinstance(data.get("size_bands"), list) or
 
 
 def _verify_installed_dependencies(
-    stage_root: Path, python: Path, timeout_seconds: float, *, expected_prefix: Path | None = None,
+    stage_root: Path, python: Path, timeout_seconds: float, *,
+    expected_prefix: Path | None = None, homebrew: bool = False,
 ) -> list[str]:
     """Check installed dependency metadata, import and resources without launching a GUI."""
     prefix = expected_prefix if expected_prefix is not None else stage_root / ".venv_BatLLM"
+    layout = "homebrew" if homebrew else "bundle"
     for args, description in (
-        (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root), str(prefix)], "isolated Modelito pin and resources"),
+        (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root), str(prefix), layout],
+         "Modelito pin and resources in the expected environment"),
         (["-I", "-m", "pip", "check"], "installed dependency consistency"),
     ):
         try:
