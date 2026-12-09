@@ -79,11 +79,15 @@ def frozen_window_command(directory, app, port, model_name, *, windows, startup_
 
 def require_stopped_endpoint(port):
     """Only an observed loopback connection refusal establishes the stopped precondition."""
+    # Winsock may report a closed loopback port only after roughly two seconds.
+    # Allow the OS time to return a definitive refusal; a timeout is not proof.
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=2):
+        with socket.create_connection(("127.0.0.1", port), timeout=10):
             pass
     except ConnectionRefusedError:
         return
+    except TimeoutError:
+        raise AcceptanceFailure("startup_endpoint_probe_timeout") from None
     except OSError:
         raise AcceptanceFailure("startup_endpoint_probe_failed") from None
     raise AcceptanceFailure("startup_endpoint_not_refused")

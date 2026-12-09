@@ -202,7 +202,7 @@ def test_startup_decline_recognises_exact_consent_controls(state, defect):
 
 @pytest.mark.parametrize("error,expected", [
     (ConnectionRefusedError(), None),
-    (TimeoutError(), "startup_endpoint_probe_failed"),
+    (TimeoutError(), "startup_endpoint_probe_timeout"),
     (OSError(), "startup_endpoint_probe_failed"),
 ])
 def test_startup_probe_requires_refusal(monkeypatch, error, expected):
@@ -211,7 +211,7 @@ def test_startup_probe_requires_refusal(monkeypatch, error, expected):
     check = HARNESS["require_stopped_endpoint"]
 
     def fail(address, *, timeout):
-        assert address == ("127.0.0.1", 12345) and timeout == 2
+        assert address == ("127.0.0.1", 12345) and timeout == 10
         raise error
 
     monkeypatch.setattr(socket, "create_connection", fail)
@@ -220,6 +220,16 @@ def test_startup_probe_requires_refusal(monkeypatch, error, expected):
     else:
         with pytest.raises(AcceptanceFailure, match=expected):
             check(12345)
+
+
+def test_startup_accepts_released_loopback_port():
+    import socket
+
+    check = HARNESS["require_stopped_endpoint"]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        port = reserved.getsockname()[1]
+    check(port)
 
 
 def test_startup_rejects_listening_endpoint():
