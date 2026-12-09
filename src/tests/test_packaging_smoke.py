@@ -665,7 +665,7 @@ def test_windows_installer_checks_locked_wheel_before_other_dependencies():
     assert script.index('PIP_CONFIG_FILE=nul') < script.index('-m pip --isolated')
     assert script.count('-m pip --isolated install') == 3
     assert (
-        "pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes "
+        "pip --isolated install --force-reinstall --no-deps --only-binary=:all: --require-hashes "
         "-r packaging\\frozen\\requirements-modelito.txt\r\n"
         "if errorlevel 1 exit /b 1\r\n"
         ".\\.venv_BatLLM\\Scripts\\python -I -m pip --isolated install -r requirements.txt"
