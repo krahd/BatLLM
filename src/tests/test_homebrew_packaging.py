@@ -202,9 +202,11 @@ def test_resource_resolution_accepts_apple_silicon_wheels(monkeypatch) -> None:
     names = [
         "Kivy-2.3.1-cp312-cp312-macosx_10_15_universal2.whl",
         "kivymd-1.2.0.tar.gz",
+        "packaging-26.0-py3-none-any.whl",
     ]
 
     def fake_pip_download(command, **_kwargs):
+        assert "packaging" in command
         destination = Path(command[command.index("--dest") + 1])
         for name in names:
             (destination / name).write_bytes(b"")
@@ -224,6 +226,12 @@ def test_resource_resolution_accepts_apple_silicon_wheels(monkeypatch) -> None:
     )
 
     assert sorted(resource["filename"] for resource in resources) == sorted(names)
+    formula = render_formula(
+        version=read_version(), source_url="https://example.invalid/source.tar.gz",
+        source_sha256="0" * 64, resources=resources,
+    )
+    assert 'resource("packaging").stage do' in formula
+    assert 'venv.pip_install Pathname.pwd/resource("packaging").downloader.basename' in formula
 
 
 def test_resource_resolution_rejects_download_digest_mismatch(monkeypatch) -> None:
