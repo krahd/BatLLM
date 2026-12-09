@@ -12,7 +12,6 @@ A release candidate must pass the protected `main` workflows:
 - **Multiplatform Validation**: platform release-bundle generation, Homebrew dry-run tests, and mock-Ollama integration smoke.
 - **Python dependency audit**.
 - **Dependency review** when the dependency graph is available.
-- **URUCON research validation** when research-facing paths change.
 - **Documentation check** through `python tools/check_docs.py`.
 
 No required check may be bypassed for release tagging.
