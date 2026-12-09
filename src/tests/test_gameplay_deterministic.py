@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from modelito import Response
 
 from configs.app_config import config
 from game.bot import Bot
@@ -156,18 +157,15 @@ def test_home_screen_submit_prompt_being_edited_adds_prompt_once() -> None:
 
 def test_home_screen_preserves_prompt_rejected_during_active_round(monkeypatch) -> None:
     screen = HomeScreen()
+    board, _, _ = _build_board(monkeypatch)
+    board.history_manager.current_round = {"round": 1}
     alerts = []
     screen.ids = {
         "prompt_input_1": SimpleNamespace(text="Keep this prompt"),
         "prompt_store_viewer_1": SimpleNamespace(text="Previous prompt"),
-        "game_board": SimpleNamespace(
-            submit_prompt_to_bot=lambda _bot_id, _prompt: False
-        ),
+        "game_board": board,
     }
-    monkeypatch.setattr(
-        "view.home_screen.show_fading_alert",
-        lambda title, message, **_kwargs: alerts.append((title, message)),
-    )
+    monkeypatch.setattr("game.game_board.show_fading_alert", lambda title, msg: alerts.append((title, msg)))
 
     assert screen.submit_prompt_being_edited(1) is False
     assert screen.ids["prompt_input_1"].text == "Keep this prompt"
@@ -196,7 +194,7 @@ def test_ollama_connector_retries_once_after_timeout(monkeypatch) -> None:
         calls["count"] += 1
         if calls["count"] == 1:
             raise TimeoutError("slow model")
-        return SimpleNamespace(message=SimpleNamespace(content="M"))
+        return Response(text="M", status="completed")
 
     monkeypatch.setattr(
         "game.ollama_connector.Client",
@@ -316,6 +314,7 @@ def test_connector_recreates_client_when_timeout_or_host_changes(monkeypatch) ->
             host=kwargs.get("host"),
             timeout=kwargs.get("timeout"),
             marker=len(created_clients),
+            port=kwargs["port"],
         )
         created_clients.append(client)
         return client
@@ -341,7 +340,7 @@ def test_connector_recreates_client_when_timeout_or_host_changes(monkeypatch) ->
     overrides[("llm", "url")] = "http://127.0.0.1"
     connector.load_options()
 
-    assert connector.client.host == "http://127.0.0.1:11434"
+    assert (connector.client.host, connector.client.port) == ("http://127.0.0.1", 11434)
     assert len(created_clients) == 3
 
 
@@ -480,7 +479,11 @@ def test_play_turn_timeout_can_cancel_round_and_roll_back_state(monkeypatch) -> 
         ),
     }
 
+    board.ollama_connector._history_shared = [{"role": "user", "content": "retained"}]
+    retained = board.ollama_connector.snapshot_histories()
+
     def fake_send(bot_id, **_kwargs):
+        board.ollama_connector._history_shared.append({"role": "assistant", "content": "cancelled response"})
         value = responses[bot_id]
         if isinstance(value, Exception):
             raise value
@@ -508,6 +511,7 @@ def test_play_turn_timeout_can_cancel_round_and_roll_back_state(monkeypatch) -> 
     assert board.current_turn == 0
     assert board.history_manager.current_round is None
     assert scheduled_once == []
+    assert board.ollama_connector.snapshot_histories() == retained
 
 
 def test_shoot_damages_unshielded_target(monkeypatch) -> None:
@@ -720,18 +724,29 @@ def test_manual_new_game_finalises_old_bots_before_replacement(monkeypatch) -> N
 
 
 def test_new_game_replaces_connector_history_generation(monkeypatch) -> None:
+    monkeypatch.delenv("BATLLM_INFERENCE_BACKEND", raising=False)
     board, _scheduled_once, _history_log = _build_board(monkeypatch)
+    assert board.ollama_connector.typed_inference is True
+    # Changing the process environment does not alter the running board.
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "modelito")
     retired_connector = board.ollama_connector
     retired_connector._history_shared = [{"role": "user", "content": "old game"}]
 
     board.start_new_game()
 
     assert board.ollama_connector is not retired_connector
+    assert board.ollama_connector.typed_inference is True
     assert board.ollama_connector._history_shared == []
     retired_connector._history_shared.append(
         {"role": "assistant", "content": "late"}
     )
     assert board.ollama_connector._history_shared == []
+
+
+def test_desktop_inference_rejects_unknown_backend(monkeypatch) -> None:
+    monkeypatch.setenv("BATLLM_INFERENCE_BACKEND", "unknown")
+    with pytest.raises(ValueError, match="BATLLM_INFERENCE_BACKEND"):
+        _build_board(monkeypatch)
 
 
 def test_active_round_rejects_new_prompt_submissions(monkeypatch) -> None:

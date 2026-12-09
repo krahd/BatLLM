@@ -1,0 +1,4 @@
+# Published Modelito v1.5.2 at 814c6ff439f6d040be4119905959f4dc8b8b0c46.
+# SHA-256 from the actual PyPI publishing job's wheel attestation and digest:
+# https://github.com/krahd/modelito/actions/runs/48186470948/job/147903678861
+modelito==1.5.2 --hash=sha256:376b5482c7a472f7743773d4d38384af6c1cbdff4732d4055ec21398c295bd09

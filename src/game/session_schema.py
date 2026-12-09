@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import stat
 from typing import Any
 
 from game.replay_engine import GameplaySettingsSnapshot, validate_state_map
@@ -75,7 +77,7 @@ def validate_session_payload(payload: Any) -> dict[str, Any]:
                 f"Game {game_index} round {round_index} is missing initial_state.",
             )
             try:
-                GameplaySettingsSnapshot.from_mapping(
+                GameplaySettingsSnapshot.from_snapshot(
                     round_entry["gameplay_settings_snapshot"]
                 )
                 validate_state_map(
@@ -85,6 +87,11 @@ def validate_session_payload(payload: Any) -> dict[str, Any]:
                 )
             except (OverflowError, TypeError, ValueError) as exc:
                 raise SessionFormatError(str(exc)) from exc
+            prompts = round_entry.get("prompts", [])
+            _ensure(isinstance(prompts, list), "Round prompts must be a list.")
+            for prompt in prompts:
+                _ensure(isinstance(prompt, dict) and type(prompt.get("bot_id")) is int
+                        and isinstance(prompt.get("prompt"), str), "Malformed round prompt.")
             turns = round_entry.get("turns")
             _ensure(isinstance(turns, list) and bool(turns),
                     f"Game {game_index} round {round_index} must contain at least one turn.")
@@ -95,6 +102,16 @@ def validate_session_payload(payload: Any) -> dict[str, Any]:
                 _ensure(isinstance(turn.get("post_state"), dict),
                         f"Turn {turn_index} missing post_state.")
                 _ensure(isinstance(turn.get("plays"), list), f"Turn {turn_index} missing plays.")
+                bot_ids = {int(key) for key in round_entry["initial_state"]}
+                for play_index, play in enumerate(turn["plays"], start=1):
+                    label = f"Turn {turn_index} play {play_index}"
+                    _ensure(isinstance(play, dict), f"{label} must be an object.")
+                    _ensure(type(play.get("bot_id")) is int and play["bot_id"] in bot_ids,
+                            f"{label} has an invalid bot_id.")
+                    _ensure(isinstance(play.get("llm_response"), str),
+                            f"{label} must retain a textual llm_response.")
+                    _ensure(isinstance(play.get("cmd"), str) and bool(play["cmd"]),
+                            f"{label} must contain a textual cmd.")
                 try:
                     validate_state_map(
                         turn["pre_state"],
@@ -112,14 +129,44 @@ def validate_session_payload(payload: Any) -> dict[str, Any]:
     return payload
 
 
+def recent_session_paths(folder: Path) -> list[Path]:
+    """List regular JSON files, newest first; tolerate individual stale entries."""
+    observed = []
+    for path in folder.iterdir():
+        if not path.match("*.json"):
+            continue
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            observed.append((info.st_mtime_ns, path))
+    observed.sort(key=lambda entry: (-entry[0], entry[1].name))
+    return [path for _, path in observed]
+
+
+def _open_session_file(path: Path) -> Any:
+    """Reject non-regular files; avoid blocking on a raced POSIX FIFO."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise SessionFormatError("Select a regular JSON session file.")
+
+    def opener(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "r", encoding="utf-8", opener=opener) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise SessionFormatError("Select a regular JSON session file.")
+        return json.load(handle)
+
+
 def load_session_payload(path: str | Path) -> dict[str, Any]:
     """Read and validate a saved-session payload."""
     path = Path(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = _open_session_file(path)
     except json.JSONDecodeError as exc:
         raise SessionFormatError(f"Invalid JSON: {exc.msg}") from exc
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise SessionFormatError(str(exc)) from exc
 
     return validate_session_payload(payload)

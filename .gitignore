@@ -233,3 +233,6 @@ releases/
 *.avi
 logs/
 .idea/
+
+# Local OpenAI credential
+/key.txt
