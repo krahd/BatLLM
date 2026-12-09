@@ -13,6 +13,11 @@ on:
         type: boolean
         default: false
         required: true
+      run_homebrew_install_acceptance:
+        description: Install, test and remove the generated formula on a disposable Apple Silicon runner
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -111,7 +116,13 @@ jobs:
         run: python -m pytest -q src/tests/test_homebrew_packaging.py
 
       - name: Install, test and uninstall the generated Apple Silicon formula on the disposable runner
-        if: github.event_name == 'pull_request' && github.repository == 'krahd/BatLLM' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/modelito-1.5.0'
+        # Separately opt in to native Homebrew installation; ordinary CI and fork PRs must skip it.
+        if: >-
+          github.repository == 'krahd/BatLLM' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            startsWith(github.head_ref, 'acceptance/homebrew-install-')) ||
+           (github.event_name == 'workflow_dispatch' && inputs.run_homebrew_install_acceptance))
         run: python validate_packaging_smoke.py --skip-release-bundles --run-homebrew-install-smoke --homebrew-install-timeout 1200
 
   smoke:
