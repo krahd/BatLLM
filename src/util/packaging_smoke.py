@@ -358,13 +358,16 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1]).resolve()
-expected_prefix = root / ".venv_BatLLM"
+expected_prefix = Path(sys.argv[2]).resolve()
 if Path(sys.prefix).resolve() != expected_prefix.resolve() or sys.prefix == sys.base_prefix:
     raise SystemExit("installer did not create an isolated virtual environment")
 config = (expected_prefix / "pyvenv.cfg").read_text(encoding="utf-8")
 settings = dict(line.strip().lower().split("=", 1) for line in config.splitlines() if "=" in line)
-if not any(key.strip() == "include-system-site-packages" and value.strip() == "false"
-           for key, value in settings.items()):
+system_sites = next((value.strip() for key, value in settings.items()
+                     if key.strip() == "include-system-site-packages"), None)
+# Homebrew intentionally creates venvs with brewed Python site packages enabled.
+# This exception never permits Modelito itself to resolve outside the expected prefix.
+if system_sites != "false" and not (system_sites == "true" and sys.argv[3] == "homebrew"):
     raise SystemExit("installer environment permits system packages or has unknown isolation")
 pins = [line.partition("==")[2].strip()
         for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
@@ -385,13 +388,30 @@ if spec is None or spec.origin is None or Path(spec.origin).resolve() != expecte
 import modelito
 if Path(modelito.__file__).resolve() != expected_module or not callable(getattr(modelito, "Client", None)):
     raise SystemExit("installed Modelito import or Client API is invalid")
+# The 1.5.0 wheel silently fell back to defaults when this resource was missing.
+import json
+catalogue = expected_module.parent / "data" / "ollama_remote_timeout_catalog.json"
+if not catalogue.resolve().is_relative_to(expected_prefix) or not catalogue.is_file():
+    raise SystemExit("installed Modelito timeout catalogue is missing or outside the environment")
+try:
+    data = json.loads(catalogue.read_text(encoding="utf-8"))
+except (OSError, ValueError) as exc:
+    raise SystemExit("installed Modelito timeout catalogue is unreadable") from exc
+if not isinstance(data, dict) or not isinstance(data.get("size_bands"), list) or not data["size_bands"]:
+    raise SystemExit("installed Modelito timeout catalogue has no size bands")
 """
 
 
-def _verify_installed_dependencies(stage_root: Path, python: Path, timeout_seconds: float) -> list[str]:
-    """Check installed dependency metadata and import without launching a GUI."""
+def _verify_installed_dependencies(
+    stage_root: Path, python: Path, timeout_seconds: float, *,
+    expected_prefix: Path | None = None, homebrew: bool = False,
+) -> list[str]:
+    """Check installed dependency metadata, import and resources without launching a GUI."""
+    prefix = expected_prefix if expected_prefix is not None else stage_root / ".venv_BatLLM"
+    layout = "homebrew" if homebrew else "bundle"
     for args, description in (
-        (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root)], "isolated Modelito pin"),
+        (["-I", "-c", _INSTALL_DEPENDENCY_PROBE, str(stage_root), str(prefix), layout],
+         "Modelito pin and resources in the expected environment"),
         (["-I", "-m", "pip", "check"], "installed dependency consistency"),
     ):
         try:
