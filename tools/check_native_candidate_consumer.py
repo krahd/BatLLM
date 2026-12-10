@@ -364,7 +364,17 @@ def run(args, report):
                    "BATLLM_WINDOW_TEST_SESSION": str(root / "native-game.json")}
             if windows:
                 env["KIVY_GL_BACKEND"] = "angle_sdl2"
+            # The frozen pair must share the ordinary platform-default profile.
+            # Retain the original exchange copy only as an independent byte witness.
+            profile = None
+            if frozen_apps is not None:
+                profile = root / "home" / ("BatLLM" if windows else ".local/share/BatLLM")
+                require(not profile.exists() and profile.resolve() == profile,
+                        "native_default_profile_not_fresh")
+                env["BATLLM_WINDOW_TEST_DEFAULT_PROFILE"] = "1"
             for app in ("game", "analyser"):
+                if profile is not None and app == "analyser":
+                    env.pop("BATLLM_WINDOW_TEST_SESSION")
                 if frozen_apps is None:
                     command = [
                         sys.executable, "-I", "-c",
@@ -377,6 +387,12 @@ def run(args, report):
                     env["BATLLM_WINDOW_TEST_DIAGNOSTIC"] = str(root / (app + "-diagnostic.txt"))
                 subprocess.run(command, env=env, check=True, timeout=270)
                 require(not (root / (app + "-diagnostic.txt")).exists(), "frozen_window_diagnostic")
+                if profile is not None:
+                    session = profile / "saved_sessions" / "window-check.json"
+                    require(session.is_file() and session.resolve() == session,
+                            "native_default_session_missing_or_redirected")
+                    require(session.read_bytes() == (root / "native-game.json").read_bytes(),
+                            "native_default_session_changed")
                 require(child.poll() is None, "runtime_not_running_after_gui")
                 require(runtime.list_models(timeout=10) == inventory, "model_changed_after_gui")
                 upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
@@ -385,6 +401,7 @@ def run(args, report):
                 report["native_game_save_and_standalone_analyser"] = True
             else:
                 report["frozen_native_game_save_and_standalone_analyser"] = True
+                report["frozen_native_default_profile_recent_session"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 

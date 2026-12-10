@@ -168,12 +168,54 @@ def found_setup_controls(popup, button_type, text_input_type, expected_cli, *, c
     return release, enabled_text_button(widgets, "Reinspect CLI locations", button_type), verify, confirm[0]
 
 
+def native_default_profile(env, home, *, windows):
+    """Identify only the disposable native driver's platform-default profile."""
+    root = home.parent
+    if (not home.is_absolute() or home.name != "home"
+            or root.name != "batllm-native-pair"
+            or root.resolve(strict=True) != root
+            or env.get("HOME") != str(home)
+            or env.get("TMPDIR") != str(root / "tmp")
+            or env.get("BATLLM_HOME") != str(root / "app")):
+        raise RuntimeError("Unexpected native default-profile scope.")
+    for directory in (home, root / "tmp", root / "app"):
+        if not directory.is_dir() or directory.resolve(strict=True) != directory:
+            raise RuntimeError("Unexpected native default-profile scope.")
+    if windows and (env.get("USERPROFILE") != str(home) or env.get("APPDATA") != str(home)):
+        raise RuntimeError("Unexpected native default-profile scope.")
+    profile = home / ("BatLLM" if windows else ".local/share/BatLLM")
+    if profile.resolve() != profile:
+        raise RuntimeError("Unexpected native default-profile scope.")
+    return profile
+
+
 def exercise_window(application: str, port: int, *, live_model: str | None = None,
                     startup_state: str | None = None) -> int:
     """Drive the application with either a local fixture or an explicitly selected real model."""
+    import sys
+
+    profile_mode = os.environ.get("BATLLM_WINDOW_TEST_DEFAULT_PROFILE", "")
+    profile = None
+    if profile_mode:
+        if (profile_mode != "1" or not getattr(sys, "frozen", False)
+                or live_model != "qwen3:0.6b" or startup_state is not None):
+            raise RuntimeError("Unexpected native default-profile scope.")
+        profile = native_default_profile(os.environ, Path.home(), windows=os.name == "nt")
+        session = profile / "saved_sessions" / "window-check.json"
+        if application == "game" and profile.exists():
+            raise RuntimeError("Native default profile is not fresh.")
+        if application == "analyser" and (not session.is_file() or session.resolve() != session):
+            raise RuntimeError("Native default-profile session is missing or redirected.")
+
     with tempfile.TemporaryDirectory(prefix="batllm-window-") as area:
         # Set these before importing Kivy or BatLLM configuration.
-        os.environ.update(BATLLM_HOME=area, KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
+        os.environ.update(KIVY_HOME=str(Path(area) / "kivy"), KIVY_NO_ARGS="1")
+        if profile is None:
+            os.environ["BATLLM_HOME"] = area
+        else:
+            # Exercise normal platform defaults, not a synthetic override.
+            os.environ.pop("BATLLM_HOME")
+            area = str(profile)
         from kivy.clock import Clock
         from kivy.core.window import Window
         from kivy.uix.button import Button
@@ -181,9 +223,12 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         from kivy.uix.textinput import TextInput
         from configs.app_config import config
 
+        if profile is not None and config._path != profile / "config.yaml":
+            raise RuntimeError("Native default configuration path differs.")
         if application == "analyser":
             from analyzer_main import GameAnalyzerApp
-            app = GameAnalyzerApp(initial_session=os.environ.get("BATLLM_WINDOW_TEST_SESSION"))
+            app = GameAnalyzerApp(initial_session=(
+                None if profile is not None else os.environ.get("BATLLM_WINDOW_TEST_SESSION")))
         else:
             from main import BatLLM
             for section, key, value in (
@@ -358,6 +403,23 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
             if application == "analyser":
                 path = os.environ.get("BATLLM_WINDOW_TEST_SESSION")
                 review = app.root.get_screen("analyzer_review")
+                if profile is not None:
+                    path = str(profile / "saved_sessions" / "window-check.json")
+                    if not submitted:
+                        if app.root.current != "analyzer_load":
+                            raise RuntimeError("Native default-profile analyser bypassed the load screen.")
+                        load = app.root.get_screen("analyzer_load")
+                        if load.default_saved_sessions_dir() != Path(path).parent:
+                            raise RuntimeError("Native default saved-session path differs.")
+                        # Use the actual recent-session control, not an injected startup path.
+                        recent = enabled_text_button(
+                            load.ids.recent_sessions_box.walk(restrict=True), Path(path).name, Button)
+                        recent.dispatch("on_release")
+                        if load.selected_path != path or load.status_text != "Compatibility: analyzer-compatible":
+                            raise RuntimeError("Native default-profile session preview differs.")
+                        enabled_text_button(load.walk(restrict=True), "Open Analyzer", Button).dispatch("on_press")
+                        submitted = True
+                        return
                 if path:
                     if app.root.current != "analyzer_review":
                         return
