@@ -201,6 +201,18 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         startup_phase = 0
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
+        if expected_cli:
+            # The native driver provides a disposable verified private archive
+            # path. Never turn this diagnostic into an arbitrary CLI launcher.
+            home = Path(os.environ.get("HOME", ""))
+            private_root = home.parent
+            expected_path = (private_root / "install" / "ollama.exe" if os.name == "nt"
+                             else private_root / "install" / "bin" / "ollama")
+            if (not home.is_absolute() or home.name != "home"
+                    or private_root.name != "batllm-native-pair"
+                    or Path(expected_cli) != expected_path
+                    or expected_path.resolve(strict=True) != expected_path):
+                raise RuntimeError("Found CLI setup identity is not exact.")
 
         def observe(_dt):
             nonlocal submitted, verified, startup_phase
@@ -220,8 +232,10 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     startup_phase = 1
                     return
                 if startup_phase == 9:
-                    if root.current != "ollama_config" or popups:
+                    if root.current != "ollama_config":
                         raise RuntimeError("Unexpected setup modal.")
+                    if popups:
+                        return
                     screen = root.get_screen("ollama_config")
                     if screen.status_text != "CLI client version verified: 0.40.18. Server readiness not tested.":
                         return
@@ -240,7 +254,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                         raise RuntimeError("Unexpected setup modal.")
                     if startup_phase == 7:
                         # Only the actual completed reinspection label establishes
-                        # missing evidence; the original detail is a longer paragraph.
+                        # evidence; the original detail is a longer paragraph.
                         widgets = list(popup.content.walk(restrict=True))
                         expected_message = ("CLI candidate found (not verified): " + expected_cli
                                             if expected_cli else
