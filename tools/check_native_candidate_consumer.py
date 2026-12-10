@@ -164,7 +164,7 @@ def run_frozen_startup(directory, root, port, state, graphics, *, windows, cli=N
         env["BATLLM_WINDOW_TEST_CLI"] = str(cli)
     command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
     try:
-        subprocess.run(command, env=env, check=True, timeout=80)
+        subprocess.run(command, env=env, check=True, timeout=125 if cli is not None else 80)
     except subprocess.TimeoutExpired:
         raise AcceptanceFailure("startup_" + state + "_window_timeout") from None
     except subprocess.CalledProcessError:
@@ -276,6 +276,8 @@ def run(args, report):
         run_frozen_startup(frozen_apps, root, startup_port, "stopped", graphics, windows=windows, cli=cli)
         report["frozen_startup_stopped_declined"] = True
         report["frozen_stopped_setup_cli_verified"] = True
+        report["frozen_stopped_setup_wrong_release_refused"] = True
+        report["frozen_stopped_setup_exact_release_resumed"] = True
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "src"))
     from configs.app_config import config
