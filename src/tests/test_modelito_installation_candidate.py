@@ -275,6 +275,45 @@ def test_reinspection_failure_clears_previous_verify_authority(flow, monkeypatch
     assert not any(name == "verify" for name, _ in flow.calls)
 
 
+@pytest.mark.parametrize("invalid", ["/other/ollama", "ollama", "/fixture/ollama ", None])
+def test_resume_requires_exact_discovered_path_before_consuming_plan(flow, invalid):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    resume = flow.presented[0][4]
+    resume(invalid, "0.12.6")
+    assert not workers
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    workers.pop(0)()
+    assert flow.calls[-1][0] == "resume"
+
+
+def test_resume_requires_reinspection_after_missing_or_failed_discovery(flow, monkeypatch):
+    flow.request()
+    evidence, plan, _, _, resume, _, _, reinspect = flow.presented[0]
+    missing = replace(evidence, status="not_found", executable=None)
+    monkeypatch.setattr(installation, "inspect_installation", lambda **kw: missing)
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    monkeypatch.setattr(installation, "inspect_installation",
+                        lambda **kw: (_ for _ in ()).throw(OSError("fixture unavailable")))
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    observed = replace(evidence, executable="/new/ollama")
+    monkeypatch.setattr(installation, "inspect_installation", lambda **kw: observed)
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume(observed.executable, "0.12.6")
+    assert flow.calls[-1][0] == "resume"
+    assert flow.calls[-1][1]["plan"] is plan
+    assert flow.calls[-1][1]["executable"] == observed.executable
+
+
 def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
     flow.request()
     resume = flow.presented[0][4]
@@ -685,6 +724,7 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     assert next(w for w in widgets if w.text == "Confirm OS step & verify version").disabled
     inspections[0](replace(evidence, executable="/new/ollama"), "Candidate found, not verified")
     assert fields["Exact discovered CLI path"].text == "/new/ollama"
+    assert fields["Exact discovered CLI path"].readonly
     detail = next(w for w in widgets if "Verify CLI runs" in w.text)
     assert "CLI candidate found (not verified): /new/ollama" in detail.text
     assert "/fixture/ollama" not in detail.text
@@ -708,6 +748,13 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
         assert not calls
     fields["Exact stable release (x.y.z)"].enter("0.40.18")
     assert not confirm.disabled and not check_button.disabled
+    # Programmatic stale value must also be refused, despite the read-only widget.
+    fields["Exact discovered CLI path"].enter("/fixture/ollama")
+    assert confirm.disabled
+    confirm.click()
+    assert not calls
+    fields["Exact discovered CLI path"].enter("/new/ollama")
+    assert not confirm.disabled
     ceiling.enter("0")
     button.click()
     assert not calls
