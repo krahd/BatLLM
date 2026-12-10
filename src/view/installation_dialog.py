@@ -21,6 +21,12 @@ def _exact_release(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) is not None
 
 
+def _matches_discovered_cli(evidence, executable):
+    """Only a displayed discovery candidate can authorise a version probe."""
+    return (evidence is not None and evidence.status == "candidate_found"
+            and bool(evidence.executable) and executable == evidence.executable)
+
+
 def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None,
                 on_distribution=None, on_reinspect=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
@@ -39,7 +45,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             "It does not establish server readiness or binary authenticity.",
             ("Optional: complete the OS step yourself, then reinspect the local CLI locations "
              "and enter the stable release version (x.y.z, without a v prefix) to confirm and verify the original plan. "
-             "Reinspection does not run the CLI." if on_resume else ""),
+             "The discovered path is read-only. Reinspection does not run the CLI." if on_resume else ""),
             ("To download, enter an unused full official asset filename in an existing folder, "
              "the exact release and your maximum download size in MiB. "
              "The download button approves that transfer only, not installation." if can_download else ""),
@@ -99,7 +105,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             size_hint_y=None, height=32,
         ))
         executable = TextInput(text=evidence.executable or "", hint_text="Exact discovered CLI path",
-                               multiline=False)
+                               multiline=False, readonly=True)
         version = TextInput(hint_text="Exact stable release (x.y.z)", multiline=False)
         confirm = Button(text="Confirm OS step & verify version", disabled=True)
 
@@ -116,7 +122,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             if on_reinspect is not None:
                 reinspect_button.disabled = checking
             valid_release = _exact_release(version.text)
-            confirm.disabled = checking or not bool(executable.text and valid_release)
+            confirm.disabled = (checking or not valid_release
+                                or not _matches_discovered_cli(evidence, executable.text))
             if on_distribution is not None:
                 check.disabled = checking or handoff_started or not bool(artifact.text and valid_release)
                 artifact.disabled = checking or handoff_started
@@ -264,7 +271,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         if on_distribution is None:
             version.bind(text=refresh)
         def confirm_release(*_):
-            if checking or confirm.disabled or not _exact_release(version.text):
+            if (checking or confirm.disabled or not _exact_release(version.text)
+                    or not _matches_discovered_cli(evidence, executable.text)):
                 return
             path, selected_version = executable.text, version.text
             choose(lambda: on_resume(path, selected_version))
@@ -384,7 +392,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def resume(executable, release_version):
-            if (not awaiting_user or not executable or not _exact_release(release_version)
+            if (not awaiting_user or not _matches_discovered_cli(evidence, executable)
+                    or not _exact_release(release_version)
                     or (handoff_selection is not None and handoff_selection[1] != release_version)
                     or not take()):
                 return
