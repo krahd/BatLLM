@@ -100,6 +100,57 @@ def enabled_text_button(widgets, label, button_type):
     return matches[0]
 
 
+def drive_native_save_dialog(phase, popups, home, button_type, text_input_type, session):
+    """Drive actual save controls; return 6 only after the named file exists."""
+    if phase not in range(6):
+        raise RuntimeError("Unexpected native save phase.")
+    titles = [popup.title for popup in popups]
+    allowed = {0: (), 1: ("Save Session",), 2: ("Save Session",),
+               3: ("Save Session",), 4: ("Save Session", "Save as"),
+               5: ("Save as",)}[phase]
+    if len(set(titles)) != len(titles) or any(title not in allowed for title in titles):
+        raise RuntimeError("Unexpected native save modal.")
+    if phase in (0, 2):
+        if popups:
+            return phase
+        if (session.parent.resolve() != session.parent or session.parent.is_symlink()
+                or (session.parent.exists() and any(session.parent.iterdir()))):
+            raise RuntimeError("Native save cancellation or fresh-path check failed.")
+        enabled_text_button(home.walk(restrict=True), "Save Session", button_type).dispatch("on_press")
+        return phase + 1
+    if phase in (1, 3):
+        if not popups:
+            return phase
+        widgets = list(popups[0].content.walk(restrict=True))
+        if not any(getattr(widget, "text", None) == "Are you sure you want to save the session?"
+                   for widget in widgets):
+            raise RuntimeError("Unexpected native save confirmation.")
+        yes = enabled_text_button(widgets, "Yes", button_type)
+        no = enabled_text_button(widgets, "No", button_type)
+        (no if phase == 1 else yes).dispatch("on_release")
+        return phase + 1
+    if phase == 4:
+        if titles != ["Save as"]:
+            return phase
+        widgets = list(popups[0].content.walk(restrict=True))
+        fields = [widget for widget in widgets if isinstance(widget, text_input_type)]
+        if (len(fields) != 1 or fields[0].readonly or fields[0].disabled
+                or not fields[0].text.startswith("session-") or not fields[0].text.endswith(".json")
+                or not any(getattr(widget, "text", None) == "Please enter a filename:"
+                           for widget in widgets)):
+            raise RuntimeError("Unexpected native save filename dialog.")
+        enabled_text_button(widgets, "Cancel", button_type)
+        save = enabled_text_button(widgets, "Save", button_type)
+        fields[0].text = session.name
+        save.dispatch("on_release")
+        return 5
+    if popups:
+        return phase
+    if not session.is_file() or session.resolve() != session:
+        raise RuntimeError("Native save dialog did not write the expected session.")
+    return 6
+
+
 def startup_decline_button(popup, state, endpoint, button_type):
     """Recognise the expected consent prompt before operating its No button."""
     if state == "missing":
@@ -245,6 +296,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         verified = False
         startup_phase = 0
         setup_probe = 0
+        save_phase = 0
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
         if expected_cli:
@@ -261,7 +313,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 raise RuntimeError("Found CLI setup identity is not exact.")
 
         def observe(_dt):
-            nonlocal submitted, verified, startup_phase, setup_probe
+            nonlocal submitted, verified, startup_phase, setup_probe, save_phase
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
                 return
             if startup_state is not None:
@@ -442,9 +494,15 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     return
                 plays = rounds[0]["turns"][0]["plays"]
                 verify_window_plays(plays, live_model=live_model)
-                if not home._save_session_file("window-check.json"):
-                    raise RuntimeError("Packaged game could not save the session.")
                 session = Path(area) / "saved_sessions" / "window-check.json"
+                if profile is not None:
+                    popups = [widget for widget in Window.children if isinstance(widget, Popup)]
+                    save_phase = drive_native_save_dialog(
+                        save_phase, popups, home, Button, TextInput, session)
+                    if save_phase != 6:
+                        return
+                elif not home._save_session_file("window-check.json"):
+                    raise RuntimeError("Packaged game could not save the session.")
                 home.go_to_analyzer_load_screen()
                 load = app.root.get_screen("analyzer_load")
                 load.load_preview(session)
