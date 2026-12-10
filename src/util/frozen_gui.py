@@ -143,6 +143,31 @@ def missing_setup_controls(popup, button_type, text_input_type):
             enabled_text_button(widgets, "Cancel", button_type))
 
 
+def found_setup_controls(popup, button_type, text_input_type, expected_cli):
+    """Check exact discovered identity and require explicit verification."""
+    if popup.title != "Ollama setup":
+        raise RuntimeError("Unexpected setup modal.")
+    widgets = list(popup.content.walk(restrict=True))
+    fields = {}
+    for hint in ("Exact discovered CLI path", "Exact stable release (x.y.z)"):
+        matches = [widget for widget in widgets
+                   if isinstance(widget, text_input_type) and widget.hint_text == hint]
+        if len(matches) != 1:
+            raise RuntimeError("Unexpected setup fields.")
+        fields[hint] = matches[0]
+    path, release = fields.values()
+    if (not expected_cli or not Path(expected_cli).is_absolute()
+            or not path.readonly or path.text != expected_cli or path.disabled
+            or release.readonly or release.disabled):
+        raise RuntimeError("Found CLI setup identity is not exact.")
+    verify = enabled_text_button(widgets, "Verify CLI", button_type)
+    confirm = [widget for widget in widgets if isinstance(widget, button_type)
+               and widget.text == "Confirm OS step & verify version"]
+    if len(confirm) != 1 or confirm[0].disabled != (release.text != "0.40.18"):
+        raise RuntimeError("Found CLI setup release control is incorrect.")
+    return release, enabled_text_button(widgets, "Reinspect CLI locations", button_type), verify
+
+
 def exercise_window(application: str, port: int, *, live_model: str | None = None,
                     startup_state: str | None = None) -> int:
     """Drive the application with either a local fixture or an explicitly selected real model."""
@@ -174,6 +199,8 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         submitted = False
         verified = False
         startup_phase = 0
+        expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
+                        if startup_state == "stopped" else None)
 
         def observe(_dt):
             nonlocal submitted, verified, startup_phase
@@ -192,6 +219,15 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     no.dispatch("on_release")
                     startup_phase = 1
                     return
+                if startup_phase == 9:
+                    if root.current != "ollama_config" or popups:
+                        raise RuntimeError("Unexpected setup modal.")
+                    screen = root.get_screen("ollama_config")
+                    if screen.status_text != "CLI client version verified: 0.40.18. Server readiness not tested.":
+                        return
+                    screen.go_to_settings_screen()
+                    startup_phase = 4
+                    return
                 if startup_phase in (6, 7):
                     if root.current != "ollama_config" or len(popups) > 1:
                         raise RuntimeError("Unexpected setup modal.")
@@ -206,10 +242,28 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                         # Only the actual completed reinspection label establishes
                         # missing evidence; the original detail is a longer paragraph.
                         widgets = list(popup.content.walk(restrict=True))
-                        if not any(getattr(widget, "text", None) ==
-                                   "No CLI candidate found in the checked locations."
-                                   for widget in widgets):
+                        expected_message = ("CLI candidate found (not verified): " + expected_cli
+                                            if expected_cli else
+                                            "No CLI candidate found in the checked locations.")
+                        if not any(getattr(widget, "text", None) == expected_message for widget in widgets):
                             return
+                    if expected_cli:
+                        release, reinspect, verify = found_setup_controls(
+                            popup, Button, TextInput, expected_cli)
+                        if startup_phase == 6:
+                            release.text = "v0.40.18"
+                            found_setup_controls(popup, Button, TextInput, expected_cli)
+                            release.text = "0.40.18"
+                            found_setup_controls(popup, Button, TextInput, expected_cli)
+                            reinspect.dispatch("on_release")
+                            startup_phase = 7
+                        else:
+                            if release.text != "0.40.18":
+                                raise RuntimeError("Setup reinspection lost the selected release.")
+                            # Explicit CLI-only verification; do not claim an OS step.
+                            verify.dispatch("on_release")
+                            startup_phase = 9
+                        return
                     release, reinspect, cancel = missing_setup_controls(popup, Button, TextInput)
                     if startup_phase == 6:
                         release.text = "0.40.18"
@@ -248,8 +302,11 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     recovery = enabled_text_button(
                         screen.walk(restrict=True),
                         "Install Ollama" if startup_state == "missing" else "Start Ollama", Button)
-                    if startup_state == "missing":
+                    if startup_state == "missing" or expected_cli:
                         # The Install Ollama KV control binds on_press, not on_release.
+                        if expected_cli:
+                            recovery = enabled_text_button(
+                                screen.walk(restrict=True), "Install Ollama", Button)
                         recovery.dispatch("on_press")
                         startup_phase = 6
                         return
