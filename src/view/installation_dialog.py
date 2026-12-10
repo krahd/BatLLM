@@ -23,9 +23,10 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     body.bind(minimum_height=body.setter("height"))
     can_download = on_distribution is not None
     can_handoff = can_download and plan.platform.startswith("win")
-    detail = Label(
-        text="\n\n".join((
-            installation.installation_message(evidence), plan.instructions,
+    def detail_text(observed):
+        return "\n\n".join((
+            (installation.installation_message(observed) if observed is not None
+             else "Local CLI inspection did not complete."), plan.instructions,
             plan.instructions_url or "",
             "Verify CLI runs the displayed executable's version command once "
             f"(timeout {installation.CLI_VERIFICATION_TIMEOUT:g} seconds). "
@@ -39,8 +40,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             ("Windows only: separately check or download the exact asset, then explicitly approve "
              "opening its signed installer. Closing setup requests cancellation but cannot undo an "
              "OS step that has already begun." if can_handoff else ""),
-        )), size_hint_y=None, halign="left", valign="top",
-    )
+        ))
+
+    detail = Label(text=detail_text(evidence), size_hint_y=None, halign="left", valign="top")
     detail.bind(width=lambda obj, width: setattr(obj, "text_size", (width, None)))
     detail.bind(texture_size=lambda obj, size: setattr(obj, "height", size[1]))
     body.add_widget(detail)
@@ -229,6 +231,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             def finish_reinspection(result, message):
                 nonlocal checking, evidence
                 evidence = result
+                detail.text = detail_text(result)
                 executable.text = (result.executable or ""
                                    if result is not None and result.status == "candidate_found" else "")
                 inspection_result.text = message

@@ -241,6 +241,22 @@ def test_reinspection_blocks_overlapping_actions_and_stale_results(flow, retire)
     assert not any(name in ("verify", "resume", "distribution") for name, _ in flow.calls)
 
 
+def test_reinspection_result_retired_between_worker_and_ui_callback(flow, monkeypatch):
+    workers, callbacks, results = [], [], []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    reinspect = flow.presented[0][7]
+    monkeypatch.setattr(installation_dialog.Clock, "schedule_once",
+                        lambda fn, *a: callbacks.append(fn))
+    assert reinspect(lambda *args: results.append(args))
+    workers.pop(0)()
+    assert len(callbacks) == 1
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "inspect"]
+    installation_dialog.retire_setup(flow.owner)
+    callbacks.pop(0)(0)
+    assert not results
+
+
 def test_reinspection_failure_clears_previous_verify_authority(flow, monkeypatch):
     flow.request()
     evidence, _, _, verify, _, _, _, reinspect = flow.presented[0]
@@ -650,6 +666,9 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     assert next(w for w in widgets if w.text == "Confirm OS step & verify version").disabled
     inspections[0](replace(evidence, executable="/new/ollama"), "Candidate found, not verified")
     assert fields["Exact discovered CLI path"].text == "/new/ollama"
+    detail = next(w for w in widgets if "Verify CLI runs" in w.text)
+    assert "CLI candidate found (not verified): /new/ollama" in detail.text
+    assert "/fixture/ollama" not in detail.text
     assert not reinspect.disabled
     assert not calls
     handoff = next((w for w in widgets if w.text == "Verify & open signed Windows installer"), None)
