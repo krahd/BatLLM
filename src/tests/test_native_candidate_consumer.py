@@ -475,3 +475,45 @@ def test_native_save_dialog_rejects_unexpected_cancelled_save(tmp_path):
     with pytest.raises(RuntimeError, match="Native save cancellation"):
         drive_native_save_dialog(2, [], save_widgets(), SaveButton, SaveField,
                                  tmp_path / "window-check.json")
+
+
+def test_native_final_results_waits_for_actual_game_over_and_dismissal():
+    from util.frozen_gui import drive_native_final_results
+    state = {1: {"health": 100}, 2: {"health": 97.5}}
+    calls = []
+    popup = SimpleNamespace(
+        title="Game Over",
+        content=SimpleNamespace(text="Final Results:\n\nBot 1's health: 100\nBot 2's health: 97.5\n"),
+        dismiss=lambda: calls.append("dismiss"))
+    assert drive_native_final_results(-2, [], state) == -2
+    assert drive_native_final_results(-2, [popup], state) == -1
+    assert drive_native_final_results(-1, [popup], state) == -1
+    assert calls == ["dismiss"]
+    assert drive_native_final_results(-1, [], state) == 0
+
+
+@pytest.mark.parametrize("defect", ["title", "results", "multiple"])
+def test_native_final_results_refuses_unrelated_or_incorrect_modal(defect):
+    from util.frozen_gui import drive_native_final_results
+    state = {1: {"health": 100}, 2: {"health": 100}}
+    calls = []
+    popup = SimpleNamespace(
+        title="Other" if defect == "title" else "Game Over",
+        content=SimpleNamespace(text="incorrect" if defect == "results" else
+                                "Final Results:\n\nBot 1's health: 100\nBot 2's health: 100\n"),
+        dismiss=lambda: calls.append("dismiss"))
+    with pytest.raises(RuntimeError, match="Unexpected native final-results modal"):
+        drive_native_final_results(-2, [popup, popup] if defect == "multiple" else [popup], state)
+    assert not calls
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("Unexpected native final-results modal.", "final_results_modal"),
+    ("Unexpected native save modal.", "save_modal"),
+    ("Native save dialog did not write the expected session.", "save_file_missing"),
+    ("private response body", "unknown"),
+])
+def test_native_window_failure_diagnostic_is_content_free(tmp_path, message, expected):
+    path = tmp_path / "diagnostic.txt"
+    path.write_text("Traceback:\nRuntimeError: " + message + "\n", encoding="utf-8")
+    assert HARNESS["startup_diagnostic_code"](path) == expected

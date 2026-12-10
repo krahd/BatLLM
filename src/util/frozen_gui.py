@@ -100,6 +100,23 @@ def enabled_text_button(widgets, label, button_type):
     return matches[0]
 
 
+def drive_native_final_results(phase, popups, post_state):
+    """Observe the actual game-completion modal before opening the save dialog."""
+    if phase not in (-2, -1):
+        raise RuntimeError("Unexpected native final-results phase.")
+    if not popups:
+        return 0 if phase == -1 else phase
+    expected = "Final Results:\n\n" + "".join(
+        f"Bot {bot}'s health: {post_state[bot]['health']}\n" for bot in (1, 2))
+    if (len(popups) != 1 or popups[0].title != "Game Over"
+            or getattr(popups[0].content, "text", None) != expected):
+        raise RuntimeError("Unexpected native final-results modal.")
+    if phase == -2:
+        popups[0].dismiss()
+        return -1
+    return phase
+
+
 def drive_native_save_dialog(phase, popups, home, button_type, text_input_type, session):
     """Drive actual save controls; return 6 only after the named file exists."""
     if phase not in range(6):
@@ -296,7 +313,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         verified = False
         startup_phase = 0
         setup_probe = 0
-        save_phase = 0
+        save_phase = -2
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
         if expected_cli:
@@ -497,6 +514,12 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 session = Path(area) / "saved_sessions" / "window-check.json"
                 if profile is not None:
                     popups = [widget for widget in Window.children if isinstance(widget, Popup)]
+                    if save_phase < 0:
+                        if not board.history_manager.games[0].get("end_time"):
+                            return
+                        save_phase = drive_native_final_results(
+                            save_phase, popups, rounds[0]["turns"][0]["post_state"])
+                        return
                     save_phase = drive_native_save_dialog(
                         save_phase, popups, home, Button, TextInput, session)
                     if save_phase != 6:
