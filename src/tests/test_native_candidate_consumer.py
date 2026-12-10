@@ -200,6 +200,48 @@ def test_startup_decline_recognises_exact_consent_controls(state, defect):
             startup_decline_button(popup, state, endpoint, StartupButton)
 
 
+class SetupField:
+    def __init__(self, hint_text, *, readonly=False, text="", disabled=False):
+        self.hint_text = hint_text
+        self.readonly = readonly
+        self.text = text
+        self.disabled = disabled
+
+
+@pytest.mark.parametrize("defect", [
+    None, "title", "path_missing", "path_duplicate", "path_editable", "path_found",
+    "version_readonly", "version_disabled", "verify_enabled", "resume_enabled",
+    "resume_missing", "reinspect_disabled", "cancel_missing",
+])
+def test_missing_setup_requires_actual_discovery_and_disabled_verification(defect):
+    from util.frozen_gui import missing_setup_controls
+
+    path = SetupField("Exact discovered CLI path", readonly=defect != "path_editable",
+                      text="/fixture/ollama" if defect == "path_found" else "")
+    release = SetupField("Exact stable release (x.y.z)", text="0.40.18",
+                         readonly=defect == "version_readonly", disabled=defect == "version_disabled")
+    verify = StartupButton("Verify CLI", disabled=defect != "verify_enabled")
+    resume = StartupButton("Confirm OS step & verify version", disabled=defect != "resume_enabled")
+    reinspect = StartupButton("Reinspect CLI locations", disabled=defect == "reinspect_disabled")
+    cancel = StartupButton("Cancel")
+    widgets = [release, verify, reinspect]
+    if defect != "path_missing":
+        widgets.append(path)
+    if defect == "path_duplicate":
+        widgets.append(path)
+    if defect != "resume_missing":
+        widgets.append(resume)
+    if defect != "cancel_missing":
+        widgets.append(cancel)
+    popup = SimpleNamespace(title="Unexpected" if defect == "title" else "Ollama setup",
+                            content=SimpleNamespace(walk=lambda **kwargs: iter(widgets)))
+    if defect is None:
+        assert missing_setup_controls(popup, StartupButton, SetupField) == (release, reinspect, cancel)
+    else:
+        with pytest.raises(RuntimeError):
+            missing_setup_controls(popup, StartupButton, SetupField)
+
+
 @pytest.mark.parametrize("error,expected", [
     (ConnectionRefusedError(), None),
     (TimeoutError(), "startup_endpoint_probe_timeout"),
@@ -247,6 +289,8 @@ def test_startup_rejects_listening_endpoint():
     ("RuntimeError: Unexpected startup consent prompt.", "unexpected_prompt"),
     ("RuntimeError: Expected exactly one enabled button: Start Ollama", "start_control"),
     ("RuntimeError: Settings did not open after declining startup.", "settings_navigation"),
+    ("RuntimeError: Missing CLI setup permits verification.", "setup_verification_enabled"),
+    ("RuntimeError: Setup reinspection lost the selected release.", "setup_release_lost"),
     ("RuntimeError: private response content", "unknown"),
     ("ValueError: Unexpected startup consent prompt.", "unknown"),
 ])

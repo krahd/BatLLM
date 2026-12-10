@@ -117,6 +117,32 @@ def startup_decline_button(popup, state, endpoint, button_type):
     return enabled_text_button(widgets, "No", button_type)
 
 
+def missing_setup_controls(popup, button_type, text_input_type):
+    """Require the actual missing-CLI dialog to offer discovery, not verification."""
+    if popup.title != "Ollama setup":
+        raise RuntimeError("Unexpected setup modal.")
+    widgets = list(popup.content.walk(restrict=True))
+
+    def field(hint):
+        matches = [widget for widget in widgets
+                   if isinstance(widget, text_input_type) and widget.hint_text == hint]
+        if len(matches) != 1:
+            raise RuntimeError("Unexpected setup fields.")
+        return matches[0]
+
+    path = field("Exact discovered CLI path")
+    release = field("Exact stable release (x.y.z)")
+    if not path.readonly or path.text or release.readonly or release.disabled:
+        raise RuntimeError("Missing CLI setup fields are not safe.")
+    for label in ("Verify CLI", "Confirm OS step & verify version"):
+        buttons = [widget for widget in widgets
+                   if isinstance(widget, button_type) and widget.text == label]
+        if len(buttons) != 1 or not buttons[0].disabled:
+            raise RuntimeError("Missing CLI setup permits verification.")
+    return (release, enabled_text_button(widgets, "Reinspect CLI locations", button_type),
+            enabled_text_button(widgets, "Cancel", button_type))
+
+
 def exercise_window(application: str, port: int, *, live_model: str | None = None,
                     startup_state: str | None = None) -> int:
     """Drive the application with either a local fixture or an explicitly selected real model."""
@@ -127,6 +153,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         from kivy.core.window import Window
         from kivy.uix.button import Button
         from kivy.uix.popup import Popup
+        from kivy.uix.textinput import TextInput
         from configs.app_config import config
 
         if application == "analyser":
@@ -165,7 +192,44 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     no.dispatch("on_release")
                     startup_phase = 1
                     return
+                if startup_phase in (6, 7):
+                    if root.current != "ollama_config" or len(popups) > 1:
+                        raise RuntimeError("Unexpected setup modal.")
+                    if not popups:
+                        if startup_phase == 7:
+                            raise RuntimeError("Setup closed during read-only discovery.")
+                        return
+                    popup = popups[0]
+                    if popup.title != "Ollama setup":
+                        raise RuntimeError("Unexpected setup modal.")
+                    if startup_phase == 7:
+                        # Only the actual completed reinspection label establishes
+                        # missing evidence; the original detail is a longer paragraph.
+                        widgets = list(popup.content.walk(restrict=True))
+                        if not any(getattr(widget, "text", None) ==
+                                   "No CLI candidate found in the checked locations."
+                                   for widget in widgets):
+                            return
+                    release, reinspect, cancel = missing_setup_controls(popup, Button, TextInput)
+                    if startup_phase == 6:
+                        release.text = "0.40.18"
+                        # A syntactically valid version is insufficient without a discovered CLI.
+                        missing_setup_controls(popup, Button, TextInput)
+                        reinspect.dispatch("on_release")
+                        startup_phase = 7
+                    else:
+                        if release.text != "0.40.18":
+                            raise RuntimeError("Setup reinspection lost the selected release.")
+                        cancel.dispatch("on_release")
+                        startup_phase = 8
+                    return
                 if popups or root.transition.is_active:
+                    return
+                if startup_phase == 8:
+                    if root.current != "ollama_config":
+                        raise RuntimeError("Setup cancellation did not return to Ollama Config.")
+                    root.get_screen("ollama_config").go_to_settings_screen()
+                    startup_phase = 4
                     return
                 if startup_phase == 1:
                     if root.current != "home":
@@ -181,9 +245,14 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     if root.current != "ollama_config":
                         raise RuntimeError("Ollama Config did not open after declining startup.")
                     screen = root.get_screen("ollama_config")
-                    enabled_text_button(
+                    recovery = enabled_text_button(
                         screen.walk(restrict=True),
                         "Install Ollama" if startup_state == "missing" else "Start Ollama", Button)
+                    if startup_state == "missing":
+                        # The Install Ollama KV control binds on_press, not on_release.
+                        recovery.dispatch("on_press")
+                        startup_phase = 6
+                        return
                     screen.go_to_settings_screen()
                 elif startup_phase == 4:
                     if root.current != "settings":
