@@ -344,3 +344,35 @@ def test_hosted_report_destination_requires_scope_and_fresh_path(monkeypatch, tm
     path.write_text("existing")
     with pytest.raises(AcceptanceFailure, match="report_destination_exists"):
         check()
+
+
+@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize("defect", [None, "home", "tmp", "app", "root", "missing_directory",
+                                    "relative", "redirect", "appdata"])
+def test_native_default_profile_is_disposable(tmp_path, windows, defect):
+    from util.frozen_gui import native_default_profile
+
+    root = tmp_path / ("other" if defect == "root" else "batllm-native-pair")
+    home = root / "home"
+    for name in ("home", "tmp", "app"):
+        if defect != "missing_directory" or name != "tmp":
+            (root / name).mkdir(parents=True)
+    env = {"HOME": str(home), "TMPDIR": str(root / "tmp"), "BATLLM_HOME": str(root / "app"),
+           "USERPROFILE": str(home), "APPDATA": str(home)}
+    if defect in ("home", "tmp", "app", "appdata"):
+        key = {"home": "HOME", "tmp": "TMPDIR", "app": "BATLLM_HOME", "appdata": "APPDATA"}[defect]
+        env[key] = str(tmp_path)
+    profile = home / ("BatLLM" if windows else ".local/share/BatLLM")
+    if defect == "redirect":
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            profile.symlink_to(tmp_path, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks unavailable")
+    if defect == "relative":
+        home = Path("home")
+    if defect is None or (defect == "appdata" and not windows):
+        assert native_default_profile(env, home, windows=windows) == profile
+    else:
+        with pytest.raises(RuntimeError, match="Unexpected native default-profile scope"):
+            native_default_profile(env, home, windows=windows)
