@@ -242,6 +242,32 @@ def test_missing_setup_requires_actual_discovery_and_disabled_verification(defec
             missing_setup_controls(popup, StartupButton, SetupField)
 
 
+@pytest.mark.parametrize("release", ["", "v0.40.18", "0.40.18"])
+@pytest.mark.parametrize("defect", [None, "path_mismatch", "path_editable",
+                                    "path_disabled", "verify_disabled", "resume_inverted"])
+def test_found_setup_requires_exact_cli_and_release_controls(tmp_path, release, defect):
+    from util.frozen_gui import found_setup_controls
+
+    expected = str(tmp_path / "ollama")
+    path = SetupField("Exact discovered CLI path", readonly=defect != "path_editable",
+                      text=expected if defect != "path_mismatch" else expected + "-other",
+                      disabled=defect == "path_disabled")
+    version = SetupField("Exact stable release (x.y.z)", text=release)
+    verify = StartupButton("Verify CLI", disabled=defect == "verify_disabled")
+    disabled = release != "0.40.18"
+    if defect == "resume_inverted":
+        disabled = not disabled
+    resume = StartupButton("Confirm OS step & verify version", disabled=disabled)
+    reinspect = StartupButton("Reinspect CLI locations")
+    popup = SimpleNamespace(title="Ollama setup", content=SimpleNamespace(
+        walk=lambda **kwargs: iter([path, version, verify, resume, reinspect])))
+    if defect is None:
+        assert found_setup_controls(popup, StartupButton, SetupField, expected) == (version, reinspect, verify)
+    else:
+        with pytest.raises(RuntimeError):
+            found_setup_controls(popup, StartupButton, SetupField, expected)
+
+
 @pytest.mark.parametrize("error,expected", [
     (ConnectionRefusedError(), None),
     (TimeoutError(), "startup_endpoint_probe_timeout"),

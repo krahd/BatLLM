@@ -110,6 +110,8 @@ def startup_diagnostic_code(path):
         "Unexpected setup fields.": "setup_fields",
         "Missing CLI setup fields are not safe.": "setup_field_safety",
         "Missing CLI setup permits verification.": "setup_verification_enabled",
+        "Found CLI setup identity is not exact.": "setup_cli_identity",
+        "Found CLI setup release control is incorrect.": "setup_release_control",
         "Expected exactly one enabled button: Reinspect CLI locations": "setup_reinspect_control",
         "Expected exactly one enabled button: Cancel": "setup_cancel_control",
         "Setup closed during read-only discovery.": "setup_discovery_closed",
@@ -143,8 +145,12 @@ def hosted_report_path():
     return path
 
 
-def run_frozen_startup(directory, root, port, state, graphics, *, windows):
+def run_frozen_startup(directory, root, port, state, graphics, *, windows, cli=None):
     """Exercise the real decline and recovery controls without starting a runtime."""
+    require((state == "missing" and cli is None) or
+            (state == "stopped" and cli is not None and cli.is_absolute()
+             and cli.resolve(strict=True) == cli and cli.is_relative_to(root / "install")),
+            "unexpected_startup_cli")
     require_stopped_endpoint(port)
     require(not any((root / "models").iterdir()), "unexpected_startup_model_store")
     if state == "missing":
@@ -154,6 +160,8 @@ def run_frozen_startup(directory, root, port, state, graphics, *, windows):
            "BATLLM_WINDOW_TEST_DIAGNOSTIC": str(diagnostic)}
     if windows:
         env["KIVY_GL_BACKEND"] = "angle_sdl2"
+    if cli is not None:
+        env["BATLLM_WINDOW_TEST_CLI"] = str(cli)
     command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
     try:
         subprocess.run(command, env=env, check=True, timeout=80)
@@ -265,8 +273,9 @@ def run(args, report):
         require(cli.is_relative_to(install), "installed_cli_outside_staging")
     upstream["verify_native_cli"](preflight, plan, cli, windows, report)
     if frozen_apps is not None:
-        run_frozen_startup(frozen_apps, root, startup_port, "stopped", graphics, windows=windows)
+        run_frozen_startup(frozen_apps, root, startup_port, "stopped", graphics, windows=windows, cli=cli)
         report["frozen_startup_stopped_declined"] = True
+        report["frozen_stopped_setup_cli_verified"] = True
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "src"))
     from configs.app_config import config
