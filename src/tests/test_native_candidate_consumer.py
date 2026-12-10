@@ -517,3 +517,117 @@ def test_native_window_failure_diagnostic_is_content_free(tmp_path, message, exp
     path = tmp_path / "diagnostic.txt"
     path.write_text("Traceback:\nRuntimeError: " + message + "\n", encoding="utf-8")
     assert HARNESS["startup_diagnostic_code"](path) == expected
+
+
+def native_selection_fixture():
+    model = "qwen3:0.6b"
+    values = {"model": model, "last_served_model": ""}
+    config = SimpleNamespace(get=lambda _section, key: values[key])
+    calls = []
+    config_button, spinner, picker, use = map(SaveButton, ("Ollama Config", model, model, "Use Selected"))
+    home = SimpleNamespace(go_to_settings_screen=lambda: calls.append("home_settings"))
+    settings = save_widgets(config_button)
+    settings.go_to_home_screen = lambda: calls.append("settings_home")
+    local = save_widgets(use)
+    local.ids = SimpleNamespace(local_spinner=spinner)
+    local.local_models = []
+    local.selected_local_model = model
+    local.output_log = ""
+    local.go_to_settings_screen = lambda: calls.append("config_settings")
+    screens = {"home": home, "settings": settings, "ollama_config": local}
+    root = SimpleNamespace(current="home", transition=SimpleNamespace(is_active=False), get_screen=screens.__getitem__)
+    return SimpleNamespace(model=model, values=values, config=config, calls=calls, root=root,
+                           local=local, config_button=config_button, spinner=spinner, picker=picker, use=use)
+
+
+def test_native_model_selection_uses_real_control_sequence():
+    from util.frozen_gui import drive_native_model_selection
+
+    f = native_selection_fixture()
+
+    def drive(phase, *popups):
+        return drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model)
+
+    assert drive(0) == 1
+    f.root.current = "settings"
+    assert drive(1) == 2
+    assert f.config_button.events == ["on_release"]
+    f.root.current = "ollama_config"
+    assert drive(2) == 2
+    f.local.local_models = [f.model]
+    assert drive(2) == 3
+    assert f.spinner.events == ["on_press"]
+    assert drive(3) == 3
+    popup = save_popup("Local Models", f.picker)
+    assert drive(3, popup) == 4
+    assert f.picker.events == ["on_release"]
+    assert drive(4, popup) == 4
+    assert drive(4) == 5
+    assert f.use.events == ["on_press"]
+    assert drive(5) == 5
+    f.values["last_served_model"] = f.model
+    assert drive(5) == 5  # preferences alone do not prove readiness
+    f.local.output_log = "[12:00:00] Model ready: " + f.model
+    assert drive(5) == 6
+    f.root.current = "settings"
+    assert drive(6) == 7
+    f.root.current = "home"
+    assert drive(7) == 8
+    assert f.calls == ["home_settings", "config_settings", "settings_home"]
+
+
+@pytest.mark.parametrize("defect", ["preexisting", "inventory", "spinner", "picker", "disabled",
+                                     "selection", "last_served", "model", "navigation", "modal"])
+def test_native_model_selection_rejects_unverified_controls_or_state(defect):
+    from util.frozen_gui import drive_native_model_selection
+
+    f = native_selection_fixture()
+    f.local.local_models = [f.model]
+    f.root.current = "ollama_config"
+    phase, popups = 2, []
+    if defect == "preexisting":
+        phase, f.root.current = 0, "home"
+        f.values["last_served_model"] = f.model
+    elif defect == "inventory":
+        f.local.local_models.append("unexpected:latest")
+    elif defect == "spinner":
+        f.spinner.disabled = True
+    elif defect in ("picker", "disabled"):
+        phase = 3
+        f.picker.disabled = defect == "disabled"
+        popups = [save_popup("Other" if defect == "picker" else "Local Models", f.picker)]
+    elif defect == "selection":
+        phase = 4
+        f.local.selected_local_model = "unexpected:latest"
+    elif defect in ("last_served", "model"):
+        phase = 5
+        f.local.output_log = "[12:00:00] Model ready: " + f.model
+        if defect == "model":
+            f.values.update(model="unexpected:latest", last_served_model=f.model)
+    elif defect == "navigation":
+        f.root.current = "home"
+    else:
+        popups = [save_popup("Other")]
+    with pytest.raises(RuntimeError, match="Native|native|Expected exactly one enabled button"):
+        drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model)
+    assert not f.use.events
+
+
+@pytest.mark.parametrize("content,code", [
+    ("llm: {model: 'qwen3:0.6b', last_served_model: 'qwen3:0.6b'}", None),
+    ("llm: {model: 'qwen3:0.6b'}", "native_model_preferences_mismatch"),
+    ("llm: {model: 'other', last_served_model: 'qwen3:0.6b'}", "native_model_preferences_mismatch"),
+    ("llm: []", "native_model_preferences_mismatch"),
+    ("llm: [", "native_model_preferences_unreadable"),
+    (None, "native_model_preferences_missing_or_redirected"),
+])
+def test_native_model_selection_requires_saved_preferences(tmp_path, content, code):
+    path = tmp_path / "config.yaml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    verify = HARNESS["verify_native_prepared_preferences"]
+    if code is None:
+        verify(path, "qwen3:0.6b")
+    else:
+        with pytest.raises(AcceptanceFailure, match=code):
+            verify(path, "qwen3:0.6b")

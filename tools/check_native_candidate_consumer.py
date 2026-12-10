@@ -93,6 +93,20 @@ def require_stopped_endpoint(port):
     raise AcceptanceFailure("startup_endpoint_not_refused")
 
 
+def verify_native_prepared_preferences(path, model):
+    """Require saved preference values, not merely an in-process override."""
+    import yaml
+
+    require(path.is_file() and path.resolve() == path, "native_model_preferences_missing_or_redirected")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        raise AcceptanceFailure("native_model_preferences_unreadable") from None
+    llm = data.get("llm") if isinstance(data, dict) else None
+    require(isinstance(llm, dict) and llm.get("model") == model
+            and llm.get("last_served_model") == model, "native_model_preferences_mismatch")
+
+
 def startup_diagnostic_code(path):
     """Read only a bounded traceback tail and return fixed, content-free codes."""
     messages = {
@@ -119,6 +133,17 @@ def startup_diagnostic_code(path):
         "Setup cancellation did not return to Ollama Config.": "setup_cancel_navigation",
         "Ollama Config did not return to Settings.": "return_settings",
         "The game did not remain accessible after declining startup.": "return_game",
+        "Unexpected native model-selection phase.": "model_selection_phase",
+        "Unexpected native model-selection navigation.": "model_selection_navigation",
+        "Unexpected native local-model picker.": "model_picker",
+        "Unexpected native model-selection modal.": "model_selection_modal",
+        "Native model-selection readiness was already recorded.": "model_readiness_preexisting",
+        "Native local-model inventory differs.": "model_inventory",
+        "Unexpected native local-model control.": "model_picker_control",
+        "Native local-model selection differs.": "model_selection",
+        "Native prepared-model preferences differ.": "model_preferences",
+        "Expected exactly one enabled button: Use Selected": "model_use_control",
+        "Expected exactly one enabled button: qwen3:0.6b": "model_picker_item",
         "Unexpected native final-results phase.": "final_results_phase",
         "Unexpected native final-results modal.": "final_results_modal",
         "Unexpected native save phase.": "save_phase",
@@ -407,6 +432,7 @@ def run(args, report):
                     raise AcceptanceFailure("native_" + app + "_window_timeout") from None
                 require(not diagnostic.exists(), "frozen_window_diagnostic")
                 if profile is not None:
+                    verify_native_prepared_preferences(profile / "config.yaml", model_name)
                     session = profile / "saved_sessions" / "window-check.json"
                     require(session.is_file() and session.resolve() == session,
                             "native_default_session_missing_or_redirected")
@@ -421,6 +447,7 @@ def run(args, report):
             else:
                 report["frozen_native_game_save_and_standalone_analyser"] = True
                 report["frozen_native_default_profile_recent_session"] = True
+                report["frozen_native_local_model_selection_and_preferences"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 
