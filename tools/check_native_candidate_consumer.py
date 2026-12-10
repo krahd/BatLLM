@@ -119,6 +119,18 @@ def startup_diagnostic_code(path):
         "Setup cancellation did not return to Ollama Config.": "setup_cancel_navigation",
         "Ollama Config did not return to Settings.": "return_settings",
         "The game did not remain accessible after declining startup.": "return_game",
+        "Unexpected native final-results phase.": "final_results_phase",
+        "Unexpected native final-results modal.": "final_results_modal",
+        "Unexpected native save phase.": "save_phase",
+        "Unexpected native save modal.": "save_modal",
+        "Native save cancellation or fresh-path check failed.": "save_fresh_path",
+        "Unexpected native save confirmation.": "save_confirmation",
+        "Unexpected native save filename dialog.": "save_filename_dialog",
+        "Native save dialog did not write the expected session.": "save_file_missing",
+        "Expected exactly one enabled button: Save Session": "save_control",
+        "Expected exactly one enabled button: Save": "save_confirm_control",
+        "Live game did not execute the recorded model command.": "game_command",
+        "The game did not record two model answers.": "game_answers",
     }
     try:
         if path.is_symlink() or not path.is_file():
@@ -385,8 +397,15 @@ def run(args, report):
                 else:
                     command = frozen_window_command(frozen_apps, app, port, model_name, windows=windows)
                     env["BATLLM_WINDOW_TEST_DIAGNOSTIC"] = str(root / (app + "-diagnostic.txt"))
-                subprocess.run(command, env=env, check=True, timeout=270)
-                require(not (root / (app + "-diagnostic.txt")).exists(), "frozen_window_diagnostic")
+                diagnostic = root / (app + "-diagnostic.txt")
+                try:
+                    subprocess.run(command, env=env, check=True, timeout=270)
+                except subprocess.CalledProcessError:
+                    raise AcceptanceFailure("native_" + app + "_window_failed:"
+                                            + startup_diagnostic_code(diagnostic)) from None
+                except subprocess.TimeoutExpired:
+                    raise AcceptanceFailure("native_" + app + "_window_timeout") from None
+                require(not diagnostic.exists(), "frozen_window_diagnostic")
                 if profile is not None:
                     session = profile / "saved_sessions" / "window-check.json"
                     require(session.is_file() and session.resolve() == session,

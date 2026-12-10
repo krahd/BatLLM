@@ -376,3 +376,144 @@ def test_native_default_profile_is_disposable(tmp_path, windows, defect):
     else:
         with pytest.raises(RuntimeError, match="Unexpected native default-profile scope"):
             native_default_profile(env, home, windows=windows)
+
+class SaveButton:
+    def __init__(self, text, disabled=False):
+        self.text, self.disabled, self.events = text, disabled, []
+
+    def dispatch(self, event):
+        self.events.append(event)
+
+
+class SaveField:
+    text = "session-2026-12-10-12-00-00.json"
+    readonly = False
+    disabled = False
+
+
+def save_widgets(*widgets):
+    return SimpleNamespace(walk=lambda **_kwargs: iter(widgets))
+
+
+def save_popup(title, *widgets):
+    return SimpleNamespace(title=title, content=save_widgets(*widgets))
+
+
+def test_native_save_dialog_actual_control_sequence(tmp_path):
+    from util.frozen_gui import drive_native_save_dialog
+    session = tmp_path / "saved_sessions" / "window-check.json"
+    session.parent.mkdir()
+    launch, yes, no = map(SaveButton, ("Save Session", "Yes", "No"))
+    save, cancel = map(SaveButton, ("Save", "Cancel"))
+    home = save_widgets(launch)
+    confirm = save_popup("Save Session", SimpleNamespace(text="Are you sure you want to save the session?"), yes, no)
+    field = SaveField()
+    filename = save_popup("Save as", SimpleNamespace(text="Please enter a filename:"), field, save, cancel)
+
+    def drive(phase, *popups):
+        return drive_native_save_dialog(phase, list(popups), home, SaveButton, SaveField, session)
+
+    assert drive(0) == 1
+    assert drive(1) == 1
+    assert drive(1, confirm) == 2
+    assert no.events == ["on_release"] and not yes.events
+    assert drive(2, confirm) == 2
+    assert drive(2) == 3
+    assert launch.events == ["on_press", "on_press"]
+    assert drive(3, confirm) == 4
+    assert yes.events == ["on_release"]
+    assert drive(4, filename, confirm) == 4
+    assert drive(4, filename) == 5
+    assert field.text == session.name and save.events == ["on_release"]
+    assert not cancel.events
+    assert drive(5, filename) == 5
+    session.write_text("saved")
+    assert drive(5) == 6
+
+
+@pytest.mark.parametrize("phase,title", [(0, "Save as"), (1, "Other"), (3, "Save as"), (5, "Replace Session")])
+def test_native_save_dialog_rejects_unexpected_modal(tmp_path, phase, title):
+    from util.frozen_gui import drive_native_save_dialog
+    with pytest.raises(RuntimeError, match="Unexpected native save modal"):
+        drive_native_save_dialog(phase, [save_popup(title)], save_widgets(), SaveButton,
+                                 SaveField, tmp_path / "window-check.json")
+
+
+@pytest.mark.parametrize("phase,exists", [(0, True), (2, True), (5, False)])
+def test_native_save_dialog_requires_fresh_path_and_completed_write(tmp_path, phase, exists):
+    from util.frozen_gui import drive_native_save_dialog
+    session = tmp_path / "saved_sessions" / "window-check.json"
+    session.parent.mkdir()
+    if exists:
+        session.touch()
+    with pytest.raises(RuntimeError, match="Native save"):
+        drive_native_save_dialog(phase, [], save_widgets(), SaveButton, SaveField, session)
+
+
+@pytest.mark.parametrize("defect", ["message", "missing_field", "readonly", "disabled", "default", "save_disabled"])
+def test_native_save_dialog_rejects_malformed_filename_modal(tmp_path, defect):
+    from util.frozen_gui import drive_native_save_dialog
+    field = SaveField()
+    if defect == "readonly":
+        field.readonly = True
+    elif defect == "disabled":
+        field.disabled = True
+    elif defect == "default":
+        field.text = "wrong.json"
+    label = SimpleNamespace(text="wrong" if defect == "message" else "Please enter a filename:")
+    widgets = [label, SaveButton("Save", disabled=defect == "save_disabled"), SaveButton("Cancel")]
+    if defect != "missing_field":
+        widgets.append(field)
+    with pytest.raises(RuntimeError, match="Unexpected native save filename dialog|Expected exactly one enabled button"):
+        drive_native_save_dialog(4, [save_popup("Save as", *widgets)], save_widgets(),
+                                 SaveButton, SaveField, tmp_path / "window-check.json")
+
+
+def test_native_save_dialog_rejects_unexpected_cancelled_save(tmp_path):
+    from util.frozen_gui import drive_native_save_dialog
+    (tmp_path / "session-unexpected.json").touch()
+    with pytest.raises(RuntimeError, match="Native save cancellation"):
+        drive_native_save_dialog(2, [], save_widgets(), SaveButton, SaveField,
+                                 tmp_path / "window-check.json")
+
+
+def test_native_final_results_waits_for_actual_game_over_and_dismissal():
+    from util.frozen_gui import drive_native_final_results
+    state = {1: {"health": 100}, 2: {"health": 97.5}}
+    calls = []
+    popup = SimpleNamespace(
+        title="Game Over",
+        content=SimpleNamespace(text="Final Results:\n\nBot 1's health: 100\nBot 2's health: 97.5\n"),
+        dismiss=lambda: calls.append("dismiss"))
+    assert drive_native_final_results(-2, [], state) == -2
+    assert drive_native_final_results(-2, [popup], state) == -1
+    assert drive_native_final_results(-1, [popup], state) == -1
+    assert calls == ["dismiss"]
+    assert drive_native_final_results(-1, [], state) == 0
+
+
+@pytest.mark.parametrize("defect", ["title", "results", "multiple"])
+def test_native_final_results_refuses_unrelated_or_incorrect_modal(defect):
+    from util.frozen_gui import drive_native_final_results
+    state = {1: {"health": 100}, 2: {"health": 100}}
+    calls = []
+    popup = SimpleNamespace(
+        title="Other" if defect == "title" else "Game Over",
+        content=SimpleNamespace(text="incorrect" if defect == "results" else
+                                "Final Results:\n\nBot 1's health: 100\nBot 2's health: 100\n"),
+        dismiss=lambda: calls.append("dismiss"))
+    with pytest.raises(RuntimeError, match="Unexpected native final-results modal"):
+        drive_native_final_results(-2, [popup, popup] if defect == "multiple" else [popup], state)
+    assert not calls
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("Unexpected native final-results modal.", "final_results_modal"),
+    ("Unexpected native save modal.", "save_modal"),
+    ("Native save dialog did not write the expected session.", "save_file_missing"),
+    ("private response body", "unknown"),
+])
+def test_native_window_failure_diagnostic_is_content_free(tmp_path, message, expected):
+    path = tmp_path / "diagnostic.txt"
+    path.write_text("Traceback:\nRuntimeError: " + message + "\n", encoding="utf-8")
+    assert HARNESS["startup_diagnostic_code"](path) == expected
