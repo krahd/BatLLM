@@ -106,6 +106,15 @@ def startup_diagnostic_code(path):
         "Declining startup did not leave the game open.": "decline_navigation",
         "Settings did not open after declining startup.": "settings_navigation",
         "Ollama Config did not open after declining startup.": "config_navigation",
+        "Unexpected setup modal.": "setup_modal",
+        "Unexpected setup fields.": "setup_fields",
+        "Missing CLI setup fields are not safe.": "setup_field_safety",
+        "Missing CLI setup permits verification.": "setup_verification_enabled",
+        "Expected exactly one enabled button: Reinspect CLI locations": "setup_reinspect_control",
+        "Expected exactly one enabled button: Cancel": "setup_cancel_control",
+        "Setup closed during read-only discovery.": "setup_discovery_closed",
+        "Setup reinspection lost the selected release.": "setup_release_lost",
+        "Setup cancellation did not return to Ollama Config.": "setup_cancel_navigation",
         "Ollama Config did not return to Settings.": "return_settings",
         "The game did not remain accessible after declining startup.": "return_game",
     }
@@ -218,6 +227,7 @@ def run(args, report):
         startup_port = int(preflight.endpoint.rsplit(":", 1)[1])
         run_frozen_startup(frozen_apps, root, startup_port, "missing", graphics, windows=windows)
         report["frozen_startup_missing_declined"] = True
+        report["frozen_missing_setup_reinspected"] = True
     plan = preflight.plan_installation()
     if windows:
         cli = upstream["install_windows_zip"](artifact, root / "install", report)
