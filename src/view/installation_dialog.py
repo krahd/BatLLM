@@ -16,7 +16,7 @@ from llm import installation
 
 
 def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None,
-                on_distribution=None):
+                on_distribution=None, on_reinspect=None):
     layout = BoxLayout(orientation="vertical", padding=12, spacing=12)
     scroll = ScrollView()
     body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=8)
@@ -30,8 +30,9 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             "Verify CLI runs the displayed executable's version command once "
             f"(timeout {installation.CLI_VERIFICATION_TIMEOUT:g} seconds). "
             "It does not establish server readiness or binary authenticity.",
-            ("Optional: complete the OS step yourself, then enter the exact discovered CLI path "
-             "and stable release version to confirm and verify the original plan." if on_resume else ""),
+            ("Optional: complete the OS step yourself, then reinspect the local CLI locations "
+             "and enter the stable release version to confirm and verify the original plan. "
+             "Reinspection does not run the CLI." if on_resume else ""),
             ("To download, enter an unused full official asset filename in an existing folder, "
              "the exact release and your maximum download size in MiB. "
              "The download button approves that transfer only, not installation." if can_download else ""),
@@ -83,7 +84,8 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
     if on_resume is not None:
         advanced = BoxLayout(orientation="vertical", size_hint_y=None,
                              height=(384 if can_download else 152)
-                             + (64 if can_handoff else 0), spacing=4)
+                             + (64 if can_handoff else 0)
+                             + (92 if on_reinspect is not None else 0), spacing=4)
         advanced.add_widget(Label(
             text="Optional exact-release check",
             size_hint_y=None, height=32,
@@ -100,6 +102,11 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         observed_selection = None
 
         def refresh(*_):
+            verify_button.disabled = (checking or handoff_started or evidence is None
+                                      or evidence.status != "candidate_found")
+            executable.disabled = checking
+            if on_reinspect is not None:
+                reinspect_button.disabled = checking
             confirm.disabled = checking or not bool(executable.text and version.text)
             if on_distribution is not None:
                 check.disabled = checking or handoff_started or not bool(artifact.text and version.text)
@@ -124,7 +131,6 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             def finish_check(message):
                 nonlocal checking
                 checking = False
-                verify_button.disabled = handoff_started or evidence.status != "candidate_found"
                 distribution_result.text = message
                 refresh()
 
@@ -214,10 +220,41 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 advanced.add_widget(handoff_button)
             advanced.add_widget(distribution_result)
 
+        if on_reinspect is not None:
+            reinspect_button = Button(text="Reinspect CLI locations", disabled=False)
+            inspection_result = Label(text="Read-only discovery; version not verified.",
+                                      size_hint_y=None, height=48, halign="left", valign="middle")
+            inspection_result.bind(size=lambda obj, size: setattr(obj, "text_size", size))
+
+            def finish_reinspection(result, message):
+                nonlocal checking, evidence
+                evidence = result
+                executable.text = (result.executable or ""
+                                   if result is not None and result.status == "candidate_found" else "")
+                inspection_result.text = message
+                checking = False
+                refresh()
+
+            def reinspect(*_):
+                nonlocal checking
+                if checking:
+                    return
+                checking = True
+                inspection_result.text = "Inspecting local CLI locations..."
+                refresh()
+                if not on_reinspect(finish_reinspection):
+                    finish_reinspection(None, "Inspection not started; use the current setup plan.")
+
+            reinspect_button.bind(on_release=reinspect)
+            advanced.add_widget(reinspect_button)
+            advanced.add_widget(inspection_result)
+
         executable.bind(text=refresh)
         if on_distribution is None:
             version.bind(text=refresh)
         def confirm_release(*_):
+            if checking or confirm.disabled:
+                return
             path, selected_version = executable.text, version.text
             choose(lambda: on_resume(path, selected_version))
 
@@ -272,6 +309,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         cancelled = False
         guide_opened = False
         distribution_token = None
+        inspection_pending = False
         verified_selection = None
         handoff_selection = None
         awaiting_user = plan.status == "awaiting_user"
@@ -287,7 +325,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
 
         def take():
             nonlocal consumed
-            if consumed or distribution_token is not None or not active():
+            if consumed or inspection_pending or distribution_token is not None or not active():
                 return False
             consumed = True
             return True
@@ -316,7 +354,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def verify():
-            if (handoff_selection is not None or evidence.status != "candidate_found"
+            if (handoff_selection is not None or evidence is None or evidence.status != "candidate_found"
                     or not evidence.executable or not take()):
                 return
             executable = evidence.executable
@@ -355,11 +393,42 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             set_status("Verifying the explicitly selected CLI release...")
             worker(work)
 
+        def reinspect(done):
+            nonlocal inspection_pending
+            if (not awaiting_user or consumed or inspection_pending
+                    or distribution_token is not None or not active()):
+                return False
+            inspection_pending = True
+
+            def finish(result, message):
+                nonlocal inspection_pending, evidence
+                inspection_pending = False
+                if active() and not consumed:
+                    evidence = result
+                    set_status(message)
+                    done(result, message)
+
+            def work():
+                if not active() or consumed:
+                    return
+                result = None
+                try:
+                    result = installation.inspect_installation(endpoint=endpoint, backend="modelito")
+                    message = installation.installation_message(result)
+                except (ValueError, TypeError, RuntimeError, OSError) as exc:
+                    message = f"Unable to inspect installation: {exc}"
+                    result = None
+                Clock.schedule_once(lambda *_: finish(result, message), 0)
+
+            worker(work)
+            return True
+
         def verify_distribution(artifact, release_version, done, *, max_bytes=None,
                                 on_progress=None, on_observed=None, handoff=False):
             nonlocal distribution_token, verified_selection, handoff_selection
             if (not awaiting_user or not artifact or not release_version or consumed
-                    or distribution_token is not None or handoff_selection is not None or not active()):
+                    or inspection_pending or distribution_token is not None
+                    or handoff_selection is not None or not active()):
                 return False
             if handoff:
                 if (max_bytes is not None or not plan.platform.startswith("win")
@@ -462,7 +531,8 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             return True
 
         _show_setup(evidence, plan, open_guide, verify, resume if awaiting_user else None,
-                    cancel_dialog, verify_distribution if awaiting_user else None)
+                    cancel_dialog, verify_distribution if awaiting_user else None,
+                    reinspect if awaiting_user else None)
 
     def discover():
         if not current():
