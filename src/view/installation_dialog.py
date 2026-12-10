@@ -1,6 +1,7 @@
 """Shared application setup controls, not an installer."""
 from __future__ import annotations
 
+import re
 import threading
 import webbrowser
 
@@ -13,6 +14,11 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
 from llm import installation
+
+
+def _exact_release(value):
+    """UI preflight matching Modelito's exact stable release syntax; never coerce."""
+    return isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) is not None
 
 
 def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=None,
@@ -32,7 +38,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             f"(timeout {installation.CLI_VERIFICATION_TIMEOUT:g} seconds). "
             "It does not establish server readiness or binary authenticity.",
             ("Optional: complete the OS step yourself, then reinspect the local CLI locations "
-             "and enter the stable release version to confirm and verify the original plan. "
+             "and enter the stable release version (x.y.z, without a v prefix) to confirm and verify the original plan. "
              "Reinspection does not run the CLI." if on_resume else ""),
             ("To download, enter an unused full official asset filename in an existing folder, "
              "the exact release and your maximum download size in MiB. "
@@ -109,17 +115,19 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
             executable.disabled = checking
             if on_reinspect is not None:
                 reinspect_button.disabled = checking
-            confirm.disabled = checking or not bool(executable.text and version.text)
+            valid_release = _exact_release(version.text)
+            confirm.disabled = checking or not bool(executable.text and valid_release)
             if on_distribution is not None:
-                check.disabled = checking or handoff_started or not bool(artifact.text and version.text)
+                check.disabled = checking or handoff_started or not bool(artifact.text and valid_release)
                 artifact.disabled = checking or handoff_started
                 version.disabled = checking or handoff_started
             if can_handoff:
                 handoff_button.disabled = (checking or handoff_started
+                                           or not valid_release
                                            or observed_selection != (artifact.text, version.text))
             if can_download:
                 download.disabled = (checking or handoff_started
-                                     or not bool(artifact.text and version.text and ceiling.text))
+                                     or not bool(artifact.text and valid_release and ceiling.text))
                 ceiling.disabled = checking or handoff_started
 
         if on_distribution is not None:
@@ -143,7 +151,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
 
             def check_file(*_):
                 nonlocal checking, observed_selection
-                if checking or handoff_started or not artifact.text or not version.text:
+                if checking or handoff_started or not artifact.text or not _exact_release(version.text):
                     return
                 checking = True
                 observed_selection = None
@@ -162,7 +170,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
                 def download_file(*_):
                     nonlocal checking, observed_selection
                     raw = ceiling.text.strip()
-                    if checking or handoff_started or not artifact.text or not version.text:
+                    if checking or handoff_started or not artifact.text or not _exact_release(version.text):
                         return
                     if not raw.isascii() or not raw.isdecimal() or len(raw) > 9 or int(raw) <= 0:
                         distribution_result.text = "Enter a positive whole MiB download ceiling."
@@ -187,7 +195,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
 
                 def open_installer(*_):
                     nonlocal checking, handoff_started
-                    if (checking or handoff_started
+                    if (checking or handoff_started or not _exact_release(version.text)
                             or observed_selection != (artifact.text, version.text)):
                         return
                     checking = True
@@ -256,7 +264,7 @@ def _show_setup(evidence, plan, on_open, on_verify, on_resume=None, on_cancel=No
         if on_distribution is None:
             version.bind(text=refresh)
         def confirm_release(*_):
-            if checking or confirm.disabled:
+            if checking or confirm.disabled or not _exact_release(version.text):
                 return
             path, selected_version = executable.text, version.text
             choose(lambda: on_resume(path, selected_version))
@@ -376,7 +384,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
             worker(work)
 
         def resume(executable, release_version):
-            if (not awaiting_user or not executable or not release_version
+            if (not awaiting_user or not executable or not _exact_release(release_version)
                     or (handoff_selection is not None and handoff_selection[1] != release_version)
                     or not take()):
                 return
@@ -429,7 +437,7 @@ def request_setup(owner, *, get_endpoint, set_status, context_current=lambda: Tr
         def verify_distribution(artifact, release_version, done, *, max_bytes=None,
                                 on_progress=None, on_observed=None, handoff=False):
             nonlocal distribution_token, verified_selection, handoff_selection
-            if (not awaiting_user or not artifact or not release_version or consumed
+            if (not awaiting_user or not artifact or not _exact_release(release_version) or consumed
                     or inspection_pending or distribution_token is not None
                     or handoff_selection is not None or not active()):
                 return False

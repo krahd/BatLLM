@@ -286,6 +286,25 @@ def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
     assert [name for name, _ in flow.calls] == ["inspect", "plan"]
 
 
+@pytest.mark.parametrize("invalid", ["", "latest", "v0.12.6", "0.12", "0.12.6-rc1",
+                                     " 0.12.6", "0.12.6 ", "０.12.6", None])
+def test_invalid_release_does_not_consume_plan_or_queue_work(flow, invalid):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    resume, check = flow.presented[0][4], flow.presented[0][6]
+    resume("/fixture/ollama", invalid)
+    assert not check("/fixture/asset", invalid, lambda *_: pytest.fail("unexpected result"))
+    assert not check("/fixture/asset", invalid, lambda *_: pytest.fail("unexpected download"),
+                     max_bytes=1024)
+    assert not workers
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    workers.pop(0)()
+    assert flow.calls[-1][0] == "resume"
+
+
 def test_same_dialog_resume_rejects_superseded_plan(flow):
     flow.request()
     resume = flow.presented[0][4]
@@ -675,9 +694,20 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
     assert (handoff is not None) is windows
     if windows:
         assert handoff.disabled
-    fields["Exact stable release (x.y.z)"].enter("0.40.18")
     fields["Official asset: absolute file path"].enter("/fixture/asset")
     ceiling = fields["Maximum download size (whole MiB)"]
+    ceiling.enter("2048")
+    confirm = next(w for w in widgets if w.text == "Confirm OS step & verify version")
+    check_button = next(w for w in widgets if w.text == "Check file against official GitHub metadata")
+    for invalid in ("latest", "v0.40.18", "0.40.18-rc1", " 0.40.18"):
+        fields["Exact stable release (x.y.z)"].enter(invalid)
+        assert confirm.disabled and check_button.disabled and button.disabled
+        check_button.click()
+        button.click()
+        confirm.click()
+        assert not calls
+    fields["Exact stable release (x.y.z)"].enter("0.40.18")
+    assert not confirm.disabled and not check_button.disabled
     ceiling.enter("0")
     button.click()
     assert not calls
