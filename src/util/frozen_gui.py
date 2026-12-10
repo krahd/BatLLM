@@ -143,7 +143,7 @@ def missing_setup_controls(popup, button_type, text_input_type):
             enabled_text_button(widgets, "Cancel", button_type))
 
 
-def found_setup_controls(popup, button_type, text_input_type, expected_cli):
+def found_setup_controls(popup, button_type, text_input_type, expected_cli, *, confirm_enabled):
     """Check exact discovered identity and require explicit verification."""
     if popup.title != "Ollama setup":
         raise RuntimeError("Unexpected setup modal.")
@@ -163,9 +163,9 @@ def found_setup_controls(popup, button_type, text_input_type, expected_cli):
     verify = enabled_text_button(widgets, "Verify CLI", button_type)
     confirm = [widget for widget in widgets if isinstance(widget, button_type)
                and widget.text == "Confirm OS step & verify version"]
-    if len(confirm) != 1 or confirm[0].disabled != (release.text != "0.40.18"):
+    if len(confirm) != 1 or confirm[0].disabled == confirm_enabled:
         raise RuntimeError("Found CLI setup release control is incorrect.")
-    return release, enabled_text_button(widgets, "Reinspect CLI locations", button_type), verify
+    return release, enabled_text_button(widgets, "Reinspect CLI locations", button_type), verify, confirm[0]
 
 
 def exercise_window(application: str, port: int, *, live_model: str | None = None,
@@ -199,6 +199,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         submitted = False
         verified = False
         startup_phase = 0
+        setup_probe = 0
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
         if expected_cli:
@@ -215,7 +216,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 raise RuntimeError("Found CLI setup identity is not exact.")
 
         def observe(_dt):
-            nonlocal submitted, verified, startup_phase
+            nonlocal submitted, verified, startup_phase, setup_probe
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
                 return
             if startup_state is not None:
@@ -237,7 +238,20 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                     if popups:
                         return
                     screen = root.get_screen("ollama_config")
-                    if screen.status_text != "CLI client version verified: 0.40.18. Server readiness not tested.":
+                    expected_status = (
+                        "The observed CLI version does not match the selected release. "
+                        "Inspect the installation before explicitly resuming again."
+                        if setup_probe == 1 else
+                        "CLI client version verified: 0.40.18. Server readiness not tested."
+                    )
+                    if screen.status_text != expected_status:
+                        return
+                    if setup_probe < 2:
+                        # Each explicit verification consumes its plan. Reopen setup
+                        # for a fresh plan, never retry a consumed version probe.
+                        setup_probe += 1
+                        enabled_text_button(screen.walk(restrict=True), "Install Ollama", Button).dispatch("on_press")
+                        startup_phase = 6
                         return
                     screen.go_to_settings_screen()
                     startup_phase = 4
@@ -262,20 +276,24 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                         if not any(getattr(widget, "text", None) == expected_message for widget in widgets):
                             return
                     if expected_cli:
-                        release, reinspect, verify = found_setup_controls(
-                            popup, Button, TextInput, expected_cli)
+                        selected_release = "0.40.19" if setup_probe == 1 else "0.40.18"
+                        release, reinspect, verify, confirm = found_setup_controls(
+                            popup, Button, TextInput, expected_cli, confirm_enabled=startup_phase == 7)
                         if startup_phase == 6:
                             release.text = "v0.40.18"
-                            found_setup_controls(popup, Button, TextInput, expected_cli)
-                            release.text = "0.40.18"
-                            found_setup_controls(popup, Button, TextInput, expected_cli)
+                            found_setup_controls(popup, Button, TextInput, expected_cli, confirm_enabled=False)
+                            release.text = selected_release
+                            found_setup_controls(popup, Button, TextInput, expected_cli, confirm_enabled=True)
                             reinspect.dispatch("on_release")
                             startup_phase = 7
                         else:
-                            if release.text != "0.40.18":
+                            if release.text != selected_release:
                                 raise RuntimeError("Setup reinspection lost the selected release.")
-                            # Explicit CLI-only verification; do not claim an OS step.
-                            verify.dispatch("on_release")
+                            # The private archive installation has already completed.
+                            # Exercise the actual scripted confirmation for a wrong,
+                            # then matching release; no OS installer is invoked.
+                            action = verify if setup_probe == 0 else confirm
+                            action.dispatch("on_release")
                             startup_phase = 9
                         return
                     release, reinspect, cancel = missing_setup_controls(popup, Button, TextInput)
@@ -382,6 +400,6 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
             return False
 
         Clock.schedule_interval(observe, 0.2)
-        Clock.schedule_once(lambda _dt: app.stop(), 245 if live_model else 45)
+        Clock.schedule_once(lambda _dt: app.stop(), 245 if live_model else (95 if expected_cli else 45))
         app.run()
         return 0 if verified else 1

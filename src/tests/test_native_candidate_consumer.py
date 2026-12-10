@@ -242,10 +242,12 @@ def test_missing_setup_requires_actual_discovery_and_disabled_verification(defec
             missing_setup_controls(popup, StartupButton, SetupField)
 
 
-@pytest.mark.parametrize("release", ["", "v0.40.18", "0.40.18"])
+@pytest.mark.parametrize("release,confirm_enabled", [
+    ("", False), ("v0.40.18", False), ("0.40.18", True), ("0.40.19", True),
+])
 @pytest.mark.parametrize("defect", [None, "path_mismatch", "path_editable",
                                     "path_disabled", "verify_disabled", "resume_inverted"])
-def test_found_setup_requires_exact_cli_and_release_controls(tmp_path, release, defect):
+def test_found_setup_requires_exact_cli_and_release_controls(tmp_path, release, confirm_enabled, defect):
     from util.frozen_gui import found_setup_controls
 
     expected = str(tmp_path / "ollama")
@@ -254,7 +256,7 @@ def test_found_setup_requires_exact_cli_and_release_controls(tmp_path, release, 
                       disabled=defect == "path_disabled")
     version = SetupField("Exact stable release (x.y.z)", text=release)
     verify = StartupButton("Verify CLI", disabled=defect == "verify_disabled")
-    disabled = release != "0.40.18"
+    disabled = not confirm_enabled
     if defect == "resume_inverted":
         disabled = not disabled
     resume = StartupButton("Confirm OS step & verify version", disabled=disabled)
@@ -262,10 +264,12 @@ def test_found_setup_requires_exact_cli_and_release_controls(tmp_path, release, 
     popup = SimpleNamespace(title="Ollama setup", content=SimpleNamespace(
         walk=lambda **kwargs: iter([path, version, verify, resume, reinspect])))
     if defect is None:
-        assert found_setup_controls(popup, StartupButton, SetupField, expected) == (version, reinspect, verify)
+        assert found_setup_controls(
+            popup, StartupButton, SetupField, expected, confirm_enabled=confirm_enabled,
+        ) == (version, reinspect, verify, resume)
     else:
         with pytest.raises(RuntimeError):
-            found_setup_controls(popup, StartupButton, SetupField, expected)
+            found_setup_controls(popup, StartupButton, SetupField, expected, confirm_enabled=confirm_enabled)
 
 
 @pytest.mark.parametrize("error,expected", [
