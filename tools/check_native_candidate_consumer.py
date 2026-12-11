@@ -6,10 +6,12 @@ The native windows save and reopen a gameplay session in a disposable profile.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import runpy
 import socket
 import subprocess
@@ -120,6 +122,39 @@ def ensure_native_cold_model(runtime, child, model):
             "native_cold_state_unverified")
 
 
+def verify_switch_manifest(store, digest):
+    """Verify the fixed second model's authoritative v2 manifest and blob."""
+    digest = digest.removeprefix("sha256:")
+    require(re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+            and digest.startswith("dbc9f6c89cb0"), "switch_model_digest_changed")
+    named = store / "manifests-v2" / "ollama.com" / "library" / "smollm2" / "135m-instruct-q4_0"
+    blob = store / "blobs" / ("sha256-" + digest)
+    try:
+        require(store.resolve(strict=True) == store
+                and named.parent.resolve(strict=True) == named.parent
+                and blob.resolve(strict=True) == blob, "switch_manifest_path_redirected")
+        target = named.resolve(strict=True)
+        require(target == (blob if named.is_symlink() else named), "switch_manifest_path_redirected")
+        for path in (blob, named) if target == named else (blob,):
+            require(path.is_file(), "switch_manifest_unverified")
+            with path.open("rb") as handle:
+                content = handle.read(8 * 1024 * 1024 + 1)
+            require(len(content) <= 8 * 1024 * 1024
+                    and hashlib.sha256(content).hexdigest() == digest, "switch_manifest_mismatch")
+        require(named.resolve(strict=True) == target and blob.resolve(strict=True) == blob,
+                "switch_manifest_path_redirected")
+    except (OSError, RuntimeError) as exc:
+        if isinstance(exc, AcceptanceFailure):
+            raise
+        raise AcceptanceFailure("switch_manifest_unverified") from None
+
+
+def verify_pair_inventory(runtime, expected):
+    observed = runtime.list_models(timeout=10)
+    require(len(observed) == len(expected) and all(model in observed for model in expected),
+            "model_changed_after_gui")
+
+
 def verify_native_prepared_preferences(path, model):
     """Require saved preference values, not merely an in-process override."""
     import yaml
@@ -172,6 +207,7 @@ def startup_diagnostic_code(path):
         "Native model residency differs from the expected state.": "model_residency",
         "Expected exactly one enabled button: Use Selected": "model_use_control",
         "Expected exactly one enabled button: qwen3:0.6b": "model_picker_item",
+        "Expected exactly one enabled button: smollm2:135m-instruct-q4_0": "model_picker_item",
         "Unexpected native final-results phase.": "final_results_phase",
         "Unexpected native final-results modal.": "final_results_modal",
         "Unexpected native save phase.": "save_phase",
@@ -432,6 +468,7 @@ def run(args, report):
             # The frozen pair must share the ordinary platform-default profile.
             # Retain the original exchange copy only as an independent byte witness.
             profile = None
+            switch_model = None
             if frozen_apps is not None:
                 profile = root / "home" / ("BatLLM" if windows else ".local/share/BatLLM")
                 require(not profile.exists() and profile.resolve() == profile,
@@ -440,10 +477,34 @@ def run(args, report):
                 upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
                 env["BATLLM_WINDOW_TEST_DEFAULT_PROFILE"] = "1"
                 env["BATLLM_WINDOW_TEST_MODEL_DIGEST"] = model.digest
+                # The second small official model is only used on the explicitly
+                # gated hosted private runtime. No additional user consent path
+                # or production model catalogue is changed.
+                from util.frozen_gui import NATIVE_SWITCH_MODEL, verify_native_switch_inventory
+
+                with runtime.download(NATIVE_SWITCH_MODEL, timeout=180) as operation:
+                    for _ in operation:
+                        pass
+                    completed = operation.result
+                    require(completed is not None and operation.state == "completed",
+                            "switch_model_download_unverified")
+                switch_model = completed.installed_model
+                require(switch_model.name == NATIVE_SWITCH_MODEL and switch_model.digest is not None
+                        and switch_model.remote_model is None and switch_model.remote_host is None
+                        and switch_model.digest != model.digest, "switch_model_identity_unverified")
+                verify_switch_manifest(root / "models", switch_model.digest)
+                upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+                inventory = (model, switch_model)
+                verify_native_switch_inventory(runtime, {model.name: model.digest,
+                                                         switch_model.name: switch_model.digest}, None)
+                require(child.poll() is None, "runtime_not_running")
+                env["BATLLM_WINDOW_TEST_SWITCH_DIGEST"] = switch_model.digest
+                report["switch_model_digest"] = switch_model.digest
             for app in ("game", "analyser"):
                 if profile is not None and app == "analyser":
                     env.pop("BATLLM_WINDOW_TEST_SESSION")
                     env.pop("BATLLM_WINDOW_TEST_MODEL_DIGEST")
+                    env.pop("BATLLM_WINDOW_TEST_SWITCH_DIGEST")
                 if frozen_apps is None:
                     command = [
                         sys.executable, "-I", "-c",
@@ -471,8 +532,12 @@ def run(args, report):
                     require(session.read_bytes() == (root / "native-game.json").read_bytes(),
                             "native_default_session_changed")
                 require(child.poll() is None, "runtime_not_running_after_gui")
-                require(runtime.list_models(timeout=10) == inventory, "model_changed_after_gui")
+                verify_pair_inventory(runtime, inventory)
                 upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
+                if switch_model is not None:
+                    verify_switch_manifest(root / "models", switch_model.digest)
+                    verify_native_switch_inventory(runtime, {model.name: model.digest,
+                                                             switch_model.name: switch_model.digest}, model.name)
             require((root / "native-game.json").is_file(), "saved_game_missing")
             if frozen_apps is None:
                 report["native_game_save_and_standalone_analyser"] = True
@@ -481,6 +546,7 @@ def run(args, report):
                 report["frozen_native_default_profile_recent_session"] = True
                 report["frozen_native_local_model_selection_and_preferences"] = True
                 report["frozen_native_cold_model_preparation"] = True
+                report["frozen_native_two_model_switch_preparation"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 
