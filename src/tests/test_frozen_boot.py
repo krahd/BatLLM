@@ -75,6 +75,21 @@ def test_frozen_boot_rejects_wrong_provider_or_lock(monkeypatch, frozen_resource
     assert verify_frozen_bundle() == 12
 
 
+def test_frozen_boot_requires_embedded_wheel_lock(frozen_resources, tmp_path):
+    (tmp_path / "packaging/frozen/requirements-modelito.txt").unlink()
+    assert verify_frozen_bundle() == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX application resource cross-link")
+def test_frozen_boot_accepts_synthetic_origin_with_cross_linked_resources(frozen_resources, tmp_path):
+    package = tmp_path / "modelito"
+    resource_package = tmp_path / "Resources" / "modelito"
+    resource_package.parent.mkdir()
+    package.rename(resource_package)
+    package.symlink_to(resource_package, target_is_directory=True)
+    assert verify_frozen_bundle() == 0
+
+
 def test_entrypoint_self_tests_are_before_gui_imports():
     root = Path(__file__).resolve().parents[2]
     for path, module in (("run_batllm.py", "main"), ("run_game_analyzer.py", "analyzer_main"), ("run_batllm_helper.py", "llm.service")):
