@@ -40,11 +40,19 @@ def _embedded_modelito_matches(root: Path, module) -> bool:
     """Reject a different reported version or an import from outside the bundle."""
     expected = _locked_modelito_version(root)
     origin = getattr(module, "__file__", None)
-    return bool(
-        expected and getattr(module, "__version__", None) == expected
-        and isinstance(origin, str) and Path(origin).is_absolute()
-        and Path(origin).resolve().is_relative_to(root / "modelito")
-    )
+    if not expected or getattr(module, "__version__", None) != expected or not isinstance(origin, str):
+        return False
+    # PyInstaller reports a synthetic module filename, which need not exist
+    # on disk. Resolve the bundle root, not the package's data directory:
+    # macOS app bundles cross-link Frameworks and Resources.
+    path = Path(origin)
+    try:
+        return (
+            path.is_absolute() and path.name in ("__init__.py", "__init__.pyc")
+            and path.parent.name == "modelito" and path.parent.parent.resolve() == root
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def verify_frozen_bundle(*, check_helper: bool = False) -> int:
