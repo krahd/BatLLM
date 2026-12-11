@@ -26,6 +26,25 @@ candidate manifest explicitly stating what has not been verified. No
 installer, Ollama model download, API call, release/tag or distribution upload
 runs as part of this command.
 
+To assemble a locally usable, still unapproved desktop archive from that exact build:
+
+```sh
+python -I -B tools/package_frozen_candidate.py /new/unused/directory --extract-to "/new/extracted candidate"
+```
+
+The assembler creates a Windows ZIP or POSIX tar.gz, including only the three
+sibling applications, candidate metadata, project licence and START_HERE.txt.
+It refuses existing output and redirected or escaping application paths, checks
+the build manifest against the maintained version and Modelito wheel lock, and
+preserves relative internal links and executable bits in POSIX archives. The
+optional extraction check requires Python 3.12 or newer on the build machine
+and checks the complete inventory, file bytes, link targets and user-execute
+bits. The extracted programs do not need an ambient Python installation.
+Keep the helper beside both applications. No archive is uploaded or published.
+The existing frozen workflow also accepts the explicit canonical
+`acceptance/frozen-archive-*` branch and tests the extracted programs from a
+path containing spaces, subject to the existing renderer gate.
+
 The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
 
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
