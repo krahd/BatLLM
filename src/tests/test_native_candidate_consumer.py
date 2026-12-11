@@ -44,6 +44,35 @@ def test_native_pair_refuses_unverified_response(changes, code):
         verify_response(response(**changes), "M", "test:latest", trim=True)
 
 
+def test_native_pair_requires_exact_extracted_distribution(tmp_path):
+    temp = tmp_path.resolve()
+    expected = temp / "extracted native candidate" / "BatLLM-frozen-candidate"
+    raw = temp / "batllm-native-frozen" / "apps"
+    raw.mkdir(parents=True)
+    check = HARNESS["verified_extracted_apps"]
+    with pytest.raises(AcceptanceFailure, match="unexpected_frozen_apps_directory"):
+        check(expected, temp)
+    expected.mkdir(parents=True)
+    assert check(expected, temp) == expected
+    for invalid in (raw, Path(expected.name), expected.parent):
+        with pytest.raises(AcceptanceFailure, match="unexpected_frozen_apps_directory"):
+            check(invalid, temp)
+
+
+def test_native_pair_rejects_redirected_extracted_distribution(tmp_path):
+    temp = tmp_path.resolve()
+    expected = temp / "extracted native candidate" / "BatLLM-frozen-candidate"
+    expected.parent.mkdir()
+    other = temp / "other"
+    other.mkdir()
+    try:
+        expected.symlink_to(other, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(AcceptanceFailure, match="unexpected_frozen_apps_directory"):
+        HARNESS["verified_extracted_apps"](expected, temp)
+
+
 def test_native_pair_requires_fresh_exact_archive_destination(tmp_path):
     destination = tmp_path / "ollama-linux-amd64.tar.zst"
     check = HARNESS["fresh_archive_destination"]
