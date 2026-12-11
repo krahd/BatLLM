@@ -2,6 +2,7 @@
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -545,8 +546,10 @@ def test_native_model_selection_uses_real_control_sequence():
 
     f = native_selection_fixture()
 
+    checks = []
+
     def drive(phase, *popups):
-        return drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model)
+        return drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model, checks.append)
 
     assert drive(0) == 1
     f.root.current = "settings"
@@ -574,6 +577,7 @@ def test_native_model_selection_uses_real_control_sequence():
     f.root.current = "home"
     assert drive(7) == 8
     assert f.calls == ["home_settings", "config_settings", "settings_home"]
+    assert checks == [False, True]
 
 
 @pytest.mark.parametrize("defect", ["preexisting", "inventory", "spinner", "picker", "disabled",
@@ -609,7 +613,8 @@ def test_native_model_selection_rejects_unverified_controls_or_state(defect):
     else:
         popups = [save_popup("Other")]
     with pytest.raises(RuntimeError, match="Native|native|Expected exactly one enabled button"):
-        drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model)
+        drive_native_model_selection(phase, f.root, popups, SaveButton, f.config, f.model,
+                                     lambda resident: pytest.fail("unexpected residency check"))
     assert not f.use.events
 
 
@@ -631,3 +636,113 @@ def test_native_model_selection_requires_saved_preferences(tmp_path, content, co
     else:
         with pytest.raises(AcceptanceFailure, match=code):
             verify(path, "qwen3:0.6b")
+
+
+def cold_fixture():
+    model = SimpleNamespace(name="qwen3:0.6b", digest="abc", remote_model=None, remote_host=None)
+    child = SimpleNamespace(pid=123, poll=Mock(return_value=None))
+    runtime = Mock(endpoint="http://127.0.0.1:12345")
+    runtime.inspect_lifecycle.return_value = SimpleNamespace(
+        inspection=SimpleNamespace(verified_runtime=True),
+        ownership=SimpleNamespace(receipt_status="matched", listener_matches=True,
+                                  receipt=SimpleNamespace(pid=123)))
+    runtime.list_models.return_value = (model,)
+    runtime.list_running_models.side_effect = [(model,), ()]
+    runtime.unload.return_value = SimpleNamespace(disposition="unloaded", model=model.name,
+                                                  digest=model.digest, endpoint=runtime.endpoint)
+    return runtime, child, model
+
+
+@pytest.mark.parametrize("resident", [True, False])
+def test_cold_preparation_requires_exact_unload_only_if_resident(resident):
+    runtime, child, model = cold_fixture()
+    if not resident:
+        runtime.list_running_models.side_effect = [(), ()]
+    HARNESS["ensure_native_cold_model"](runtime, child, model)
+    if resident:
+        runtime.unload.assert_called_once_with(model.name, expected_digest=model.digest,
+                                               confirm_shared=True, timeout=30)
+    else:
+        runtime.unload.assert_not_called()
+
+
+@pytest.mark.parametrize("defect,code", [
+    ("child", "native_cold_child_exited"),
+    ("owner", "native_cold_ownership_unverified"),
+    ("inventory", "native_cold_inventory_changed"),
+    ("running", "native_cold_running_identity_changed"),
+    ("ack", "native_cold_unload_unverified"),
+    ("still_running", "native_cold_state_unverified"),
+    ("removed", "native_cold_state_unverified"),
+])
+def test_cold_preparation_rejects_changed_identity_or_state(defect, code):
+    runtime, child, model = cold_fixture()
+    if defect == "child":
+        child.poll.return_value = 1
+    elif defect == "owner":
+        runtime.inspect_lifecycle.return_value.ownership.receipt.pid = 456
+    elif defect == "inventory":
+        runtime.list_models.return_value = ()
+    elif defect == "running":
+        runtime.list_running_models.side_effect = [(SimpleNamespace(name="other", digest="bad"),)]
+    elif defect == "ack":
+        runtime.unload.return_value.disposition = "already_absent"
+    elif defect == "still_running":
+        runtime.list_running_models.side_effect = [(model,), (model,)]
+    else:
+        runtime.list_models.side_effect = [(model,), ()]
+    with pytest.raises(AcceptanceFailure, match=code):
+        HARNESS["ensure_native_cold_model"](runtime, child, model)
+    if defect in ("child", "owner", "inventory", "running"):
+        runtime.unload.assert_not_called()
+
+
+@pytest.mark.parametrize("resident,defect", [(False, None), (True, None),
+    (False, "unexpected_running"), (True, "missing"), (True, "digest"),
+    (True, "remote"), (False, "installed"), (True, "additional")])
+def test_native_residency_requires_exact_inventory(resident, defect):
+    from util.frozen_gui import verify_native_model_residency
+
+    runtime, _, model = cold_fixture()
+    runtime.list_running_models.side_effect = None
+    runtime.list_running_models.return_value = (model,) if resident else ()
+    if defect == "unexpected_running":
+        runtime.list_running_models.return_value = (model,)
+    elif defect == "missing":
+        runtime.list_running_models.return_value = ()
+    elif defect in ("digest", "remote"):
+        changed = SimpleNamespace(**vars(model))
+        if defect == "digest":
+            changed.digest = "bad"
+        else:
+            changed.remote_host = "other"
+        runtime.list_running_models.return_value = (changed,)
+    elif defect == "installed":
+        runtime.list_models.return_value = ()
+    elif defect == "additional":
+        runtime.list_running_models.return_value = (model, model)
+    if defect:
+        with pytest.raises(RuntimeError, match="Native model residency differs"):
+            verify_native_model_residency(runtime, model.name, model.digest, resident=resident)
+    else:
+        verify_native_model_residency(runtime, model.name, model.digest, resident=resident)
+    runtime.unload.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", [4, 5])
+def test_native_selection_stops_on_residency_failure(phase):
+    from util.frozen_gui import drive_native_model_selection
+
+    f = native_selection_fixture()
+    f.root.current = "ollama_config"
+    f.local.local_models = [f.model]
+    f.local.output_log = "[12:00:00] Model ready: " + f.model
+    f.values["last_served_model"] = f.model
+
+    def reject(resident):
+        assert resident is (phase == 5)
+        raise RuntimeError("Native model residency differs from the expected state.")
+
+    with pytest.raises(RuntimeError, match="Native model residency differs"):
+        drive_native_model_selection(phase, f.root, [], SaveButton, f.config, f.model, reject)
+    assert not f.use.events and not f.calls

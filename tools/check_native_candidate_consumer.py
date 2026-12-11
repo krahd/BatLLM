@@ -93,6 +93,33 @@ def require_stopped_endpoint(port):
     raise AcceptanceFailure("startup_endpoint_not_refused")
 
 
+def ensure_native_cold_model(runtime, child, model):
+    """Unload only the exact model on the freshly verified private child."""
+    require(child.poll() is None, "native_cold_child_exited")
+    lifecycle = runtime.inspect_lifecycle(timeout=10)
+    ownership = lifecycle.ownership
+    require(lifecycle.inspection.verified_runtime is True
+            and ownership.receipt_status == "matched"
+            and ownership.listener_matches is True and ownership.receipt is not None
+            and ownership.receipt.pid == child.pid and child.poll() is None,
+            "native_cold_ownership_unverified")
+    require(runtime.list_models(timeout=10) == (model,), "native_cold_inventory_changed")
+    running = runtime.list_running_models(timeout=10)
+    if running:
+        require(len(running) == 1 and running[0].name == model.name
+                and running[0].digest == model.digest
+                and running[0].remote_model is None and running[0].remote_host is None,
+                "native_cold_running_identity_changed")
+        unloaded = runtime.unload(model.name, expected_digest=model.digest,
+                                  confirm_shared=True, timeout=30)
+        require(unloaded.disposition == "unloaded" and unloaded.model == model.name
+                and unloaded.digest == model.digest and unloaded.endpoint == runtime.endpoint,
+                "native_cold_unload_unverified")
+    require(not runtime.list_running_models(timeout=10)
+            and runtime.list_models(timeout=10) == (model,) and child.poll() is None,
+            "native_cold_state_unverified")
+
+
 def verify_native_prepared_preferences(path, model):
     """Require saved preference values, not merely an in-process override."""
     import yaml
@@ -142,6 +169,7 @@ def startup_diagnostic_code(path):
         "Unexpected native local-model control.": "model_picker_control",
         "Native local-model selection differs.": "model_selection",
         "Native prepared-model preferences differ.": "model_preferences",
+        "Native model residency differs from the expected state.": "model_residency",
         "Expected exactly one enabled button: Use Selected": "model_use_control",
         "Expected exactly one enabled button: qwen3:0.6b": "model_picker_item",
         "Unexpected native final-results phase.": "final_results_phase",
@@ -408,10 +436,14 @@ def run(args, report):
                 profile = root / "home" / ("BatLLM" if windows else ".local/share/BatLLM")
                 require(not profile.exists() and profile.resolve() == profile,
                         "native_default_profile_not_fresh")
+                ensure_native_cold_model(runtime, child, model)
+                upstream["verify_serving_store_manifest"](root / "models", manifest_digest)
                 env["BATLLM_WINDOW_TEST_DEFAULT_PROFILE"] = "1"
+                env["BATLLM_WINDOW_TEST_MODEL_DIGEST"] = model.digest
             for app in ("game", "analyser"):
                 if profile is not None and app == "analyser":
                     env.pop("BATLLM_WINDOW_TEST_SESSION")
+                    env.pop("BATLLM_WINDOW_TEST_MODEL_DIGEST")
                 if frozen_apps is None:
                     command = [
                         sys.executable, "-I", "-c",
@@ -448,6 +480,7 @@ def run(args, report):
                 report["frozen_native_game_save_and_standalone_analyser"] = True
                 report["frozen_native_default_profile_recent_session"] = True
                 report["frozen_native_local_model_selection_and_preferences"] = True
+                report["frozen_native_cold_model_preparation"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
 
 
