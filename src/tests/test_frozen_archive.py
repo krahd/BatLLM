@@ -41,6 +41,10 @@ def fixture(tmp_path, platform):
         executable = app / (name + ".exe" if platform == "win32" else name)
         executable.write_bytes(b"not a real executable")
         executable.chmod(0o755)
+        data_root = app.parent / "Frameworks" if platform == "darwin" and name != archive.NAMES[-1] else app / "_internal"
+        embedded = data_root / "packaging/frozen/requirements-modelito.txt"
+        embedded.parent.mkdir(parents=True)
+        embedded.write_bytes(lock.read_bytes())
     (candidate / "work").mkdir()
     (candidate / "work/secret").write_text("not part of the application")
     return root, candidate
@@ -138,3 +142,48 @@ def test_extracted_comparison_rejects_substituted_bytes(tmp_path):
     with pytest.raises(ValueError, match="file differs"):
         archive.check_extracted(package, archive.package_entries(candidate, root, "win32"),
                                 archive.start_here("win32"), platform="win32")
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("name", archive.NAMES)
+@pytest.mark.parametrize("defect", ["missing", "same_version_wrong_hash"])
+def test_archive_refuses_inconsistent_embedded_lock(tmp_path, platform, name, defect):
+    root, candidate = fixture(tmp_path, platform)
+    app = candidate / "apps" / name
+    if platform == "darwin" and name != archive.NAMES[-1]:
+        data = app.with_suffix(".app") / "Contents/Frameworks"
+    else:
+        data = app / "_internal"
+    lock = data / "packaging/frozen/requirements-modelito.txt"
+    if defect == "missing":
+        lock.unlink()
+    else:
+        lock.write_bytes(lock.read_bytes().replace(b"a" * 64, b"b" * 64))
+    with pytest.raises(ValueError, match="embedded Modelito wheel lock|Embedded Modelito wheel lock"):
+        archive.package_candidate(candidate, root=root, platform=platform)
+    assert not list(candidate.glob("*.zip"))
+    assert not list(candidate.glob("*.tar.gz"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX frozen links")
+def test_embedded_lock_accepts_app_local_frameworks_resource_link(tmp_path):
+    root, candidate = fixture(tmp_path, "darwin")
+    app = candidate / "apps/BatLLM.app"
+    lock = app / "Contents/Frameworks/packaging/frozen/requirements-modelito.txt"
+    resource = app / "Contents/Resources/packaging/frozen/requirements-modelito.txt"
+    resource.parent.mkdir(parents=True)
+    lock.rename(resource)
+    lock.symlink_to(os.path.relpath(resource, lock.parent))
+    archive.package_candidate(candidate, root=root, platform="darwin")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX frozen links")
+def test_embedded_lock_rejects_external_equal_bytes(tmp_path):
+    root, candidate = fixture(tmp_path, "linux")
+    app = candidate / "apps/BatLLM"
+    lock = app / "_internal/packaging/frozen/requirements-modelito.txt"
+    lock.unlink()
+    lock.symlink_to(root / "packaging/frozen/requirements-modelito.txt")
+    with pytest.raises(ValueError, match="Unsafe frozen application link"):
+        archive.package_candidate(candidate, root=root, platform="linux")
+    assert not list(candidate.glob("*.tar.gz"))
