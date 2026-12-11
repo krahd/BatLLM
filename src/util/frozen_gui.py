@@ -130,10 +130,63 @@ def native_residency_check(port, model, digest):
     return check
 
 
-def drive_native_model_selection(phase, root, popups, button_type, config, model, check_residency):
+NATIVE_SWITCH_MODEL = "smollm2:135m-instruct-q4_0"
+
+
+def verify_native_switch_inventory(runtime, expected, resident):
+    """Require two exact local identities and the selected running model (or none)."""
+    def exact(entries, identities):
+        return (len(entries) == len(identities)
+                and len({entry.name for entry in entries}) == len(entries)
+                and all(entry.name in identities and entry.digest == identities[entry.name]
+                        and entry.remote_model is None and entry.remote_host is None
+                        for entry in entries))
+
+    if (not exact(runtime.list_models(timeout=10), expected)
+            or not exact(runtime.list_running_models(timeout=10),
+                         {} if resident is None else {resident: expected[resident]})):
+        raise RuntimeError("Native model residency differs from the expected state.")
+
+
+def native_switch_residency_check(port, model, digest, alternate_digest):
+    """Observe only the two fixed local models on the explicit private endpoint."""
+    from modelito.runtime import RuntimeManager
+
+    expected = {model: digest, NATIVE_SWITCH_MODEL: alternate_digest}
+    if (model != "qwen3:0.6b" or any(not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", value)
+                                     for value in expected.values())
+            or digest.removeprefix("sha256:") == alternate_digest.removeprefix("sha256:")):
+        raise RuntimeError("Native model residency differs from the expected state.")
+    runtime = RuntimeManager(endpoint=f"http://127.0.0.1:{port}",
+                             application_id="batllm-native-window-acceptance")
+
+    def check(resident):
+        verify_native_switch_inventory(runtime, expected, resident)
+
+    return check
+
+
+def verify_saved_native_selection(path, model):
+    """Independently observe each completed switch in the ordinary saved profile."""
+    import yaml
+
+    if not path.is_file() or path.resolve() != path:
+        raise RuntimeError("Native prepared-model preferences differ.")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    llm = data.get("llm") if isinstance(data, dict) else None
+    if not isinstance(llm, dict) or llm.get("model") != model or llm.get("last_served_model") != model:
+        raise RuntimeError("Native prepared-model preferences differ.")
+
+
+def drive_native_model_selection(phase, root, popups, button_type, config, model, check_residency,
+                                 *, inventory=None, previous_model=None, ready_before=0):
     """Exercise the real local inventory, picker and explicit preparation controls."""
     if phase not in range(8):
         raise RuntimeError("Unexpected native model-selection phase.")
+    expected_inventory = [model] if inventory is None else inventory
+
+    def inventory_matches(screen):
+        return sorted(screen.local_models) == sorted(expected_inventory)
     if root.transition.is_active:
         return phase
     expected_screen = ("home", "settings", "ollama_config", "ollama_config",
@@ -153,28 +206,40 @@ def drive_native_model_selection(phase, root, popups, button_type, config, model
         raise RuntimeError("Unexpected native model-selection modal.")
     screen = root.get_screen(expected_screen)
     if phase == 0:
-        if config.get("llm", "last_served_model") == model:
-            raise RuntimeError("Native model-selection readiness was already recorded.")
+        if previous_model is None:
+            if config.get("llm", "last_served_model") == model:
+                raise RuntimeError("Native model-selection readiness was already recorded.")
+        elif (config.get("llm", "model") != previous_model
+              or config.get("llm", "last_served_model") != previous_model):
+            raise RuntimeError("Native prepared-model preferences differ.")
         screen.go_to_settings_screen()
     elif phase == 1:
         enabled_text_button(screen.walk(restrict=True), "Ollama Config", button_type).dispatch("on_release")
     elif phase == 2:
         if not screen.local_models:
             return phase
-        if list(screen.local_models) != [model]:
+        if not inventory_matches(screen):
             raise RuntimeError("Native local-model inventory differs.")
         button = screen.ids.local_spinner
-        if not isinstance(button, button_type) or button.disabled or button.text != model:
+        if (not isinstance(button, button_type) or button.disabled
+                or button.text != (previous_model or model)):
             raise RuntimeError("Unexpected native local-model control.")
         button.dispatch("on_press")
     elif phase == 4:
-        if screen.selected_local_model != model or list(screen.local_models) != [model]:
+        if screen.selected_local_model != model or not inventory_matches(screen):
             raise RuntimeError("Native local-model selection differs.")
+        if sum(line.endswith("] Model ready: " + model)
+               for line in screen.output_log.splitlines()) != ready_before:
+            raise RuntimeError("Native model-selection readiness was already recorded.")
         check_residency(False)
         enabled_text_button(screen.walk(restrict=True), "Use Selected", button_type).dispatch("on_press")
     elif phase == 5:
-        if not any(line.endswith("] Model ready: " + model) for line in screen.output_log.splitlines()):
+        ready_count = sum(line.endswith("] Model ready: " + model)
+                          for line in screen.output_log.splitlines())
+        if ready_count <= ready_before:
             return phase
+        if ready_count != ready_before + 1:
+            raise RuntimeError("Native model-selection readiness was already recorded.")
         if (screen.selected_local_model != model
                 or config.get("llm", "model") != model
                 or config.get("llm", "last_served_model") != model):
@@ -380,8 +445,15 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         if profile is not None and config._path != profile / "config.yaml":
             raise RuntimeError("Native default configuration path differs.")
         if profile is not None and application == "game":
-            check_residency = native_residency_check(
-                port, live_model, os.environ.get("BATLLM_WINDOW_TEST_MODEL_DIGEST", ""))
+            digest = os.environ.get("BATLLM_WINDOW_TEST_MODEL_DIGEST", "")
+            alternate_digest = os.environ.get("BATLLM_WINDOW_TEST_SWITCH_DIGEST")
+            if alternate_digest is None:
+                check_residency = native_residency_check(port, live_model, digest)
+                selection_targets = (live_model,)
+            else:
+                check_switch_residency = native_switch_residency_check(
+                    port, live_model, digest, alternate_digest)
+                selection_targets = (live_model, NATIVE_SWITCH_MODEL, live_model)
         if application == "analyser":
             from analyzer_main import GameAnalyzerApp
             app = GameAnalyzerApp(initial_session=(
@@ -404,6 +476,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         setup_probe = 0
         save_phase = -2
         selection_phase = 0
+        selection_index = 0
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
         if expected_cli:
@@ -420,7 +493,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 raise RuntimeError("Found CLI setup identity is not exact.")
 
         def observe(_dt):
-            nonlocal submitted, verified, startup_phase, setup_probe, save_phase, selection_phase
+            nonlocal submitted, verified, startup_phase, setup_probe, save_phase, selection_phase, selection_index
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
                 return
             if startup_state is not None:
@@ -587,10 +660,28 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 else:
                     verified = app.root.current == "analyzer_load"
             else:
-                if profile is not None and selection_phase < 8:
+                if profile is not None and selection_index < len(selection_targets):
                     popups = [widget for widget in Window.children if isinstance(widget, Popup)]
-                    selection_phase = drive_native_model_selection(
-                        selection_phase, app.root, popups, Button, config, live_model, check_residency)
+                    target = selection_targets[selection_index]
+                    if len(selection_targets) == 1:
+                        selection_phase = drive_native_model_selection(
+                            selection_phase, app.root, popups, Button, config, target, check_residency)
+                    else:
+                        previous = selection_targets[selection_index - 1] if selection_index else None
+
+                        def observe_residency(resident):
+                            check_switch_residency(target if resident else previous)
+
+                        old_phase = selection_phase
+                        selection_phase = drive_native_model_selection(
+                            selection_phase, app.root, popups, Button, config, target, observe_residency,
+                            inventory=[live_model, NATIVE_SWITCH_MODEL], previous_model=previous,
+                            ready_before=selection_targets[:selection_index].count(target))
+                        if old_phase == 5 and selection_phase == 6:
+                            verify_saved_native_selection(config._path, target)
+                    if selection_phase == 8:
+                        selection_index += 1
+                        selection_phase = 0
                     return
                 home = app.root.get_screen("home")
                 board = home.get_game_board()
