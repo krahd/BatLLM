@@ -776,3 +776,73 @@ def test_native_residency_check_rejects_invalid_digest(digest):
 
     with pytest.raises(RuntimeError, match="Native model residency differs"):
         native_residency_check(12345, "qwen3:0.6b", digest)
+
+
+@pytest.mark.parametrize("defect", [None, "missing", "extra", "remote", "digest", "duplicate",
+                                     "wrong_resident", "two_resident", "stale_resident"])
+def test_native_switch_requires_both_exact_local_models_and_selected_residency(defect):
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, verify_native_switch_inventory
+
+    primary = SimpleNamespace(name="qwen3:0.6b", digest="a" * 64,
+                              remote_model=None, remote_host=None)
+    alternate = SimpleNamespace(name=NATIVE_SWITCH_MODEL, digest="b" * 64,
+                                remote_model=None, remote_host=None)
+    expected = {primary.name: primary.digest, alternate.name: alternate.digest}
+    installed, running, target = [primary, alternate], [alternate], alternate.name
+    if defect == "missing":
+        installed = [primary]
+    elif defect == "extra":
+        installed.append(SimpleNamespace(name="extra"))
+    elif defect == "remote":
+        alternate.remote_host = "remote"
+    elif defect == "digest":
+        alternate.digest = "c" * 64
+    elif defect == "duplicate":
+        installed = [primary, primary]
+    elif defect == "wrong_resident":
+        running = [primary]
+    elif defect == "two_resident":
+        running = [primary, alternate]
+    elif defect == "stale_resident":
+        target = None
+    runtime = SimpleNamespace(list_models=lambda **_: installed,
+                              list_running_models=lambda **_: running)
+    if defect is None:
+        verify_native_switch_inventory(runtime, expected, target)
+        runtime.list_running_models = lambda **_: []
+        verify_native_switch_inventory(runtime, expected, None)
+    else:
+        with pytest.raises(RuntimeError, match="Native model residency"):
+            verify_native_switch_inventory(runtime, expected, target)
+
+
+def test_native_switch_requires_fresh_readiness_on_return_to_original_model():
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, drive_native_model_selection
+
+    f = native_selection_fixture()
+    f.root.current = "ollama_config"
+    f.local.local_models = [NATIVE_SWITCH_MODEL, f.model]
+    f.values.update(model=NATIVE_SWITCH_MODEL, last_served_model=NATIVE_SWITCH_MODEL)
+    f.local.output_log = "[12:00:00] Model ready: " + f.model
+    checks = []
+
+    def drive(phase):
+        return drive_native_model_selection(
+            phase, f.root, [], SaveButton, f.config, f.model, checks.append,
+            inventory=[f.model, NATIVE_SWITCH_MODEL], previous_model=NATIVE_SWITCH_MODEL,
+            ready_before=1)
+
+    assert drive(4) == 5
+    assert checks == [False]
+    assert drive(5) == 5
+    f.values.update(model=f.model, last_served_model=f.model)
+    assert drive(5) == 5
+    f.local.output_log += "\n[12:00:01] Model ready: " + f.model
+    assert drive(5) == 6
+    assert checks == [False, True]
+
+
+@pytest.mark.parametrize("digest", ["", "a" * 64, "dbc9f6c89cb0" + "g" * 52])
+def test_switch_manifest_refuses_unpinned_or_malformed_digest(tmp_path, digest):
+    with pytest.raises(AcceptanceFailure, match="switch_model_digest_changed"):
+        HARNESS["verify_switch_manifest"](tmp_path, digest)
