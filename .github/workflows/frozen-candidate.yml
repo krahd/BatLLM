@@ -6,6 +6,7 @@ on:
       - "src/**"
       - "requirements.txt"
       - "tools/build_frozen_candidate.py"
+      - "tools/package_frozen_candidate.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
       - "src/util/paths.py"
@@ -31,7 +32,7 @@ permissions:
 
 jobs:
   candidate:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && (github.head_ref == 'integration/modelito-1.5.0' || startsWith(github.head_ref, 'acceptance/frozen-archive-'))) }}
     name: "${{ matrix.os }} frozen candidate"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -78,6 +79,12 @@ jobs:
             --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build \
             --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl
 
+      - name: Assemble and verify the local candidate archive
+        shell: bash
+        run: |
+          python -I -B tools/package_frozen_candidate.py \
+            "$RUNNER_TEMP/batllm-frozen-candidate" --extract-to "$RUNNER_TEMP/extracted frozen candidate"
+
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
         id: renderer
         if: runner.os == 'macOS'
@@ -103,7 +110,7 @@ jobs:
           KIVY_WINDOW: sdl2
           KCFG_GRAPHICS_MULTISAMPLES: "0"
         run: |
-          command=(python tools/check_frozen_windows.py "${{ runner.temp }}/batllm-frozen-candidate/apps")
+          command=(python tools/check_frozen_windows.py "${{ runner.temp }}/extracted frozen candidate/BatLLM-frozen-candidate")
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             xvfb-run -a "${command[@]}"
           elif [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -120,7 +127,7 @@ jobs:
           import subprocess
           import sys
           from pathlib import Path
-          folder = Path(r"${{ runner.temp }}") / "batllm-frozen-candidate"
+          folder = Path(r"${{ runner.temp }}") / "extracted frozen candidate" / "BatLLM-frozen-candidate"
           report = json.loads((folder / "candidate.json").read_text())
           assert report["status"] == "unverified-candidate"
           pin = next(line.split("==", 1)[1].strip() for line in
@@ -132,11 +139,11 @@ jobs:
           assert report["modelito_wheel_sha256"] == lock.split("--hash=sha256:", 1)[1].strip()
           for name in ("BatLLM", "BatLLM-Analyzer", "BatLLM-Helper"):
               if sys.platform == "darwin" and name != "BatLLM-Helper":
-                  candidate = folder / "apps" / f"{name}.app"
+                  candidate = folder / f"{name}.app"
               elif sys.platform == "win32":
-                  candidate = folder / "apps" / name / f"{name}.exe"
+                  candidate = folder / name / f"{name}.exe"
               else:
-                  candidate = folder / "apps" / name / name
+                  candidate = folder / name / name
               assert candidate.exists(), candidate
               executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" and name != "BatLLM-Helper" else candidate
               assert executable.is_file(), executable
