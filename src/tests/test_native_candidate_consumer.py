@@ -736,8 +736,9 @@ def test_native_selection_stops_on_residency_failure(phase):
     f = native_selection_fixture()
     f.root.current = "ollama_config"
     f.local.local_models = [f.model]
-    f.local.output_log = "[12:00:00] Model ready: " + f.model
-    f.values["last_served_model"] = f.model
+    if phase == 5:
+        f.local.output_log = "[12:00:00] Model ready: " + f.model
+        f.values["last_served_model"] = f.model
 
     def reject(resident):
         assert resident is (phase == 5)
@@ -846,3 +847,64 @@ def test_native_switch_requires_fresh_readiness_on_return_to_original_model():
 def test_switch_manifest_refuses_unpinned_or_malformed_digest(tmp_path, digest):
     with pytest.raises(AcceptanceFailure, match="switch_model_digest_changed"):
         HARNESS["verify_switch_manifest"](tmp_path, digest)
+
+
+def test_native_switch_completes_all_three_actual_control_sequences():
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, drive_native_model_selection
+
+    f = native_selection_fixture()
+    targets = (f.model, NATIVE_SWITCH_MODEL, f.model)
+    checks = []
+    for index, target in enumerate(targets):
+        previous = targets[index - 1] if index else None
+
+        def drive(phase, *popups):
+            return drive_native_model_selection(
+                phase, f.root, popups, SaveButton, f.config, target,
+                lambda resident: checks.append(target if resident else previous),
+                inventory=[f.model, NATIVE_SWITCH_MODEL], previous_model=previous,
+                ready_before=targets[:index].count(target))
+
+        f.root.current = "home"
+        assert drive(0) == 1
+        f.root.current = "settings"
+        assert drive(1) == 2
+        f.root.current = "ollama_config"
+        f.local.local_models = [NATIVE_SWITCH_MODEL, f.model]
+        f.spinner.text = previous or target
+        assert drive(2) == 3
+        assert drive(3) == 3
+        item = SaveButton(target)
+        popup = save_popup("Local Models", item)
+        assert drive(3, popup) == 4
+        assert item.events == ["on_release"]
+        assert drive(4, popup) == 4
+        f.local.selected_local_model = target
+        assert drive(4) == 5
+        assert drive(5) == 5
+        f.values.update(model=target, last_served_model=target)
+        assert drive(5) == 5
+        f.local.output_log += "\n[12:00:00] Model ready: " + target
+        assert drive(5) == 6
+        f.root.current = "settings"
+        assert drive(6) == 7
+        f.root.current = "home"
+        assert drive(7) == 8
+    assert checks == [None, f.model, f.model, NATIVE_SWITCH_MODEL, NATIVE_SWITCH_MODEL, f.model]
+    assert f.use.events == ["on_press"] * 3
+
+
+@pytest.mark.parametrize("content", [None,
+    "llm: {model: other, last_served_model: qwen3:0.6b}",
+    "llm: {model: qwen3:0.6b, last_served_model: qwen3:0.6b}"])
+def test_switch_preference_witness_reads_saved_bytes(tmp_path, content):
+    from util.frozen_gui import verify_saved_native_selection
+
+    path = tmp_path / "config.yaml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    if content is not None and "other" not in content:
+        verify_saved_native_selection(path, "qwen3:0.6b")
+    else:
+        with pytest.raises(RuntimeError, match="Native prepared-model preferences differ"):
+            verify_saved_native_selection(path, "qwen3:0.6b")
