@@ -74,3 +74,40 @@ def test_game_boot_checks_actual_helper_route_and_requires_parser_output(monkeyp
     monkeypatch.setattr(ollama_helper, "run_ollama_helper", lambda *a, **kw:
                         subprocess.CompletedProcess([], 1, "inspect-installation", ""))
     assert verify_frozen_bundle(check_helper=True) == 7
+
+
+def test_upgrade_profile_refuses_source_mode_and_missing_explicit_profile(monkeypatch):
+    from util.frozen_selftest import verify_frozen_upgrade_profile
+
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert verify_frozen_upgrade_profile() == 2
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delenv("BATLLM_HOME", raising=False)
+    assert verify_frozen_upgrade_profile() == 9
+
+
+@pytest.mark.parametrize("defect,expected", [(None, 0), ("font", 10), ("session", 11),
+                                             ("missing", 9), ("folder", 10)])
+def test_frozen_upgrade_profile_reads_existing_v2_without_writes(monkeypatch, tmp_path, defect, expected):
+    import shutil
+    from util.frozen_selftest import verify_frozen_upgrade_profile
+
+    profile = tmp_path.resolve()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("BATLLM_HOME", str(profile))
+    config_path = profile / "config.yaml"
+    font = 20 if defect == "font" else 19
+    folder = "other" if defect == "folder" else "saved_sessions"
+    config_path.write_text(f"ui:\n  font_size: {font}\ndata:\n  saved_sessions_folder: {folder}\n",
+                           encoding="utf-8")
+    session = profile / "saved_sessions" / "previous-game.json"
+    session.parent.mkdir()
+    fixture = (Path(__file__).resolve().parents[2] /
+               "research/urucon2026/results/poster_capture/synthetic-replay-v2.json")
+    if defect == "session":
+        session.write_text("{}", encoding="utf-8")
+    elif defect != "missing":
+        shutil.copyfile(fixture, session)
+    before = {p.relative_to(profile): p.read_bytes() for p in profile.rglob("*") if p.is_file()}
+    assert verify_frozen_upgrade_profile() == expected
+    assert {p.relative_to(profile): p.read_bytes() for p in profile.rglob("*") if p.is_file()} == before

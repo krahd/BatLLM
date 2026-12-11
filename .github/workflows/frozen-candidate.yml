@@ -7,6 +7,7 @@ on:
       - "requirements.txt"
       - "tools/build_frozen_candidate.py"
       - "tools/package_frozen_candidate.py"
+      - "tools/check_bundle_upgrade.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
       - "src/util/paths.py"
@@ -152,3 +153,22 @@ jobs:
               assert result.returncode == 0, (name, result.returncode)
           print("All three frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
           PY
+
+      - name: Check out the exact previous platform bundle source
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-upgrade-')
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: krahd/BatLLM
+          ref: ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          path: _previous_frozen_upgrade
+          persist-credentials: false
+
+      - name: Verify previous installed bundle profile in both extracted frozen applications
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-upgrade-')
+        shell: bash
+        env:
+          BATLLM_FROZEN_UPGRADE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          python -I tools/check_bundle_upgrade.py _previous_frozen_upgrade \
+            --frozen-apps "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"

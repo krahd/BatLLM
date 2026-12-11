@@ -51,3 +51,37 @@ def verify_frozen_bundle(*, check_helper: bool = False) -> int:
         if result.returncode != 0 or "inspect-installation" not in (result.stdout or ""):
             return 7
     return 0
+
+
+def verify_frozen_upgrade_profile() -> int:
+    """Read the previous bundle's disposable acceptance profile; never save it."""
+    if not getattr(sys, "frozen", False):
+        return 2
+    import os
+    from pathlib import Path
+
+    configured = os.environ.get("BATLLM_HOME")
+    if not configured:
+        return 9
+    profile = Path(configured)
+    config_path = profile / "config.yaml"
+    session = profile / "saved_sessions" / "previous-game.json"
+    if (not profile.is_absolute() or profile.resolve() != profile
+            or any(not path.is_file() or path.resolve() != path
+                   for path in (config_path, session))):
+        return 9
+
+    from configs.app_config import AppConfig
+    from game.session_schema import load_session_payload
+
+    config = AppConfig()
+    if (config._path != config_path or config.get("ui", "font_size") != 19
+            or config.get("data", "saved_sessions_folder") != "saved_sessions"):
+        return 10
+    try:
+        saved = load_session_payload(session)
+    except (OSError, ValueError):
+        return 11
+    if saved.get("schema_version") != 2 or not saved.get("games"):
+        return 11
+    return 0
