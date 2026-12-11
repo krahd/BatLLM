@@ -115,6 +115,33 @@ def test_frozen_search_path_refuses_interpreter_in_private_runtime(tmp_path):
         HARNESS["restricted_frozen_environment"](env, root, windows=windows)
 
 
+@pytest.mark.parametrize("root_key,path_key", [("SYSTEMROOT", "PATH"), ("SystemRoot", "Path")])
+def test_frozen_windows_environment_normalises_keys(tmp_path, root_key, path_key):
+    import os
+
+    root = tmp_path.resolve()
+    private = root / "install"
+    private.mkdir()
+    system = root / "windows" / "System32"
+    system.mkdir(parents=True)
+    env = {root_key: str(system.parent), path_key: "ambient", "PythonPath": "ambient",
+           "NoDefaultCurrentDirectoryInExePath": "0", "HOME": str(root)}
+    isolated = HARNESS["restricted_frozen_environment"](env, root, windows=True)
+    assert isolated["SYSTEMROOT"] == str(system.parent)
+    assert isolated["PATH"].split(os.pathsep) == [str(private), str(system)]
+    assert isolated["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"
+    assert all(key == key.upper() for key in isolated)
+    assert "PYTHONPATH" not in isolated
+    assert isolated["HOME"] == str(root)
+    assert env[path_key] == "ambient"
+
+
+@pytest.mark.parametrize("env", [{}, {"SYSTEMROOT": "relative"}])
+def test_frozen_windows_environment_requires_system_root(tmp_path, env):
+    with pytest.raises(AcceptanceFailure, match="missing_windows_system_path"):
+        HARNESS["restricted_frozen_environment"](env, tmp_path.resolve(), windows=True)
+
+
 def test_frozen_helper_requires_exact_sibling_binary(tmp_path):
     import os
 

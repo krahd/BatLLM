@@ -81,13 +81,15 @@ def restricted_frozen_environment(env, root, *, windows):
     cli_dir = install if windows else install / "bin"
     require(root.is_absolute() and root.resolve(strict=True) == root
             and cli_dir.resolve() == cli_dir, "redirected_frozen_search_path")
-    result = dict(env)
+    # Windows os.environ exposes uppercase keys; a plain dict loses its
+    # case-insensitive lookup. Canonicalise before reading or replacing PATH.
+    result = {key.upper(): value for key, value in env.items()} if windows else dict(env)
     paths = [str(cli_dir)]
     if windows:
-        system = Path(result.get("SystemRoot", "")) / "System32"
+        system = Path(result.get("SYSTEMROOT", "")) / "System32"
         require(system.is_absolute() and system.is_dir(), "missing_windows_system_path")
         paths.append(str(system))
-        result["NoDefaultCurrentDirectoryInExePath"] = "1"
+        result["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
     result["PATH"] = os.pathsep.join(paths)
     for key in tuple(result):
         if key.upper().startswith("PYTHON") or key.upper() in ("VIRTUAL_ENV", "CONDA_PREFIX"):
