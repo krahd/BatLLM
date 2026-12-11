@@ -736,8 +736,9 @@ def test_native_selection_stops_on_residency_failure(phase):
     f = native_selection_fixture()
     f.root.current = "ollama_config"
     f.local.local_models = [f.model]
-    f.local.output_log = "[12:00:00] Model ready: " + f.model
-    f.values["last_served_model"] = f.model
+    if phase == 5:
+        f.local.output_log = "[12:00:00] Model ready: " + f.model
+        f.values["last_served_model"] = f.model
 
     def reject(resident):
         assert resident is (phase == 5)
@@ -776,3 +777,134 @@ def test_native_residency_check_rejects_invalid_digest(digest):
 
     with pytest.raises(RuntimeError, match="Native model residency differs"):
         native_residency_check(12345, "qwen3:0.6b", digest)
+
+
+@pytest.mark.parametrize("defect", [None, "missing", "extra", "remote", "digest", "duplicate",
+                                     "wrong_resident", "two_resident", "stale_resident"])
+def test_native_switch_requires_both_exact_local_models_and_selected_residency(defect):
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, verify_native_switch_inventory
+
+    primary = SimpleNamespace(name="qwen3:0.6b", digest="a" * 64,
+                              remote_model=None, remote_host=None)
+    alternate = SimpleNamespace(name=NATIVE_SWITCH_MODEL, digest="b" * 64,
+                                remote_model=None, remote_host=None)
+    expected = {primary.name: primary.digest, alternate.name: alternate.digest}
+    installed, running, target = [primary, alternate], [alternate], alternate.name
+    if defect == "missing":
+        installed = [primary]
+    elif defect == "extra":
+        installed.append(SimpleNamespace(name="extra"))
+    elif defect == "remote":
+        alternate.remote_host = "remote"
+    elif defect == "digest":
+        alternate.digest = "c" * 64
+    elif defect == "duplicate":
+        installed = [primary, primary]
+    elif defect == "wrong_resident":
+        running = [primary]
+    elif defect == "two_resident":
+        running = [primary, alternate]
+    elif defect == "stale_resident":
+        target = None
+    runtime = SimpleNamespace(list_models=lambda **_: installed,
+                              list_running_models=lambda **_: running)
+    if defect is None:
+        verify_native_switch_inventory(runtime, expected, target)
+        runtime.list_running_models = lambda **_: []
+        verify_native_switch_inventory(runtime, expected, None)
+    else:
+        with pytest.raises(RuntimeError, match="Native model residency"):
+            verify_native_switch_inventory(runtime, expected, target)
+
+
+def test_native_switch_requires_fresh_readiness_on_return_to_original_model():
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, drive_native_model_selection
+
+    f = native_selection_fixture()
+    f.root.current = "ollama_config"
+    f.local.local_models = [NATIVE_SWITCH_MODEL, f.model]
+    f.values.update(model=NATIVE_SWITCH_MODEL, last_served_model=NATIVE_SWITCH_MODEL)
+    f.local.output_log = "[12:00:00] Model ready: " + f.model
+    checks = []
+
+    def drive(phase):
+        return drive_native_model_selection(
+            phase, f.root, [], SaveButton, f.config, f.model, checks.append,
+            inventory=[f.model, NATIVE_SWITCH_MODEL], previous_model=NATIVE_SWITCH_MODEL,
+            ready_before=1)
+
+    assert drive(4) == 5
+    assert checks == [False]
+    assert drive(5) == 5
+    f.values.update(model=f.model, last_served_model=f.model)
+    assert drive(5) == 5
+    f.local.output_log += "\n[12:00:01] Model ready: " + f.model
+    assert drive(5) == 6
+    assert checks == [False, True]
+
+
+@pytest.mark.parametrize("digest", ["", "a" * 64, "dbc9f6c89cb0" + "g" * 52])
+def test_switch_manifest_refuses_unpinned_or_malformed_digest(tmp_path, digest):
+    with pytest.raises(AcceptanceFailure, match="switch_model_digest_changed"):
+        HARNESS["verify_switch_manifest"](tmp_path, digest)
+
+
+def test_native_switch_completes_all_three_actual_control_sequences():
+    from util.frozen_gui import NATIVE_SWITCH_MODEL, drive_native_model_selection
+
+    f = native_selection_fixture()
+    targets = (f.model, NATIVE_SWITCH_MODEL, f.model)
+    checks = []
+    for index, target in enumerate(targets):
+        previous = targets[index - 1] if index else None
+
+        def drive(phase, *popups):
+            return drive_native_model_selection(
+                phase, f.root, popups, SaveButton, f.config, target,
+                lambda resident: checks.append(target if resident else previous),
+                inventory=[f.model, NATIVE_SWITCH_MODEL], previous_model=previous,
+                ready_before=targets[:index].count(target))
+
+        f.root.current = "home"
+        assert drive(0) == 1
+        f.root.current = "settings"
+        assert drive(1) == 2
+        f.root.current = "ollama_config"
+        f.local.local_models = [NATIVE_SWITCH_MODEL, f.model]
+        f.spinner.text = previous or target
+        assert drive(2) == 3
+        assert drive(3) == 3
+        item = SaveButton(target)
+        popup = save_popup("Local Models", item)
+        assert drive(3, popup) == 4
+        assert item.events == ["on_release"]
+        assert drive(4, popup) == 4
+        f.local.selected_local_model = target
+        assert drive(4) == 5
+        assert drive(5) == 5
+        f.values.update(model=target, last_served_model=target)
+        assert drive(5) == 5
+        f.local.output_log += "\n[12:00:00] Model ready: " + target
+        assert drive(5) == 6
+        f.root.current = "settings"
+        assert drive(6) == 7
+        f.root.current = "home"
+        assert drive(7) == 8
+    assert checks == [None, f.model, f.model, NATIVE_SWITCH_MODEL, NATIVE_SWITCH_MODEL, f.model]
+    assert f.use.events == ["on_press"] * 3
+
+
+@pytest.mark.parametrize("content", [None,
+    "llm: {model: other, last_served_model: qwen3:0.6b}",
+    "llm: {model: qwen3:0.6b, last_served_model: qwen3:0.6b}"])
+def test_switch_preference_witness_reads_saved_bytes(tmp_path, content):
+    from util.frozen_gui import verify_saved_native_selection
+
+    path = tmp_path / "config.yaml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    if content is not None and "other" not in content:
+        verify_saved_native_selection(path, "qwen3:0.6b")
+    else:
+        with pytest.raises(RuntimeError, match="Native prepared-model preferences differ"):
+            verify_saved_native_selection(path, "qwen3:0.6b")
