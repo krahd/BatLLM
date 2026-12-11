@@ -62,6 +62,20 @@ def collect(path: Path, name: str, boundary: Path, *, links: bool):
         raise ValueError("Non-ordinary frozen application entry")
 
 
+def verify_embedded_lock(app: Path, expected: bytes) -> None:
+    """Compare the actual PyInstaller data root with the independently read build lock."""
+    # PyInstaller 6 onedir uses _internal; macOS windowed apps use Frameworks
+    # with relative links to Resources. The target must remain inside this app.
+    data_root = app / "Contents/Frameworks" if app.suffix == ".app" else app / "_internal"
+    lock = data_root / "packaging/frozen/requirements-modelito.txt"
+    try:
+        target = lock.resolve(strict=True)
+        if not target.is_relative_to(app) or not target.is_file() or target.read_bytes() != expected:
+            raise ValueError("Embedded Modelito wheel lock differs from the current build lock")
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("Missing or invalid embedded Modelito wheel lock") from exc
+
+
 def package_entries(candidate: Path, root: Path, platform: str):
     if platform not in ("linux", "darwin", "win32"):
         raise ValueError("Unsupported frozen archive platform")
@@ -74,8 +88,9 @@ def package_entries(candidate: Path, root: Path, platform: str):
         if not path.is_file() or path.resolve(strict=True) != path:
             raise ValueError("Missing or redirected candidate metadata")
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    lock = [line.strip() for line in (root / "packaging/frozen/requirements-modelito.txt")
-            .read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    expected_lock = (root / "packaging/frozen/requirements-modelito.txt").read_bytes()
+    lock = [line.strip() for line in expected_lock.decode("utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
     pin = re.fullmatch(r"modelito==([0-9]+\.[0-9]+\.[0-9]+) --hash=sha256:([0-9a-f]{64})",
                        lock[0]) if len(lock) == 1 else None
     if (pin is None or metadata.get("schema_version") != 1
@@ -95,6 +110,7 @@ def package_entries(candidate: Path, root: Path, platform: str):
                 or not executable.resolve(strict=True).is_relative_to(app)):
             raise ValueError("Missing or redirected frozen application")
         entries.extend(collect(app, app.name, app, links=platform != "win32"))
+        verify_embedded_lock(app, expected_lock)
     return entries
 
 
