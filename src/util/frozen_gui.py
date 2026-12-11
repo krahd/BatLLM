@@ -100,6 +100,60 @@ def enabled_text_button(widgets, label, button_type):
     return matches[0]
 
 
+def drive_native_model_selection(phase, root, popups, button_type, config, model):
+    """Exercise the real local inventory, picker and explicit preparation controls."""
+    if phase not in range(8):
+        raise RuntimeError("Unexpected native model-selection phase.")
+    if root.transition.is_active:
+        return phase
+    expected_screen = ("home", "settings", "ollama_config", "ollama_config",
+                       "ollama_config", "ollama_config", "settings", "home")[phase]
+    if root.current != expected_screen:
+        raise RuntimeError("Unexpected native model-selection navigation.")
+    if phase == 3:
+        if not popups:
+            return phase
+        if len(popups) != 1 or popups[0].title != "Local Models":
+            raise RuntimeError("Unexpected native local-model picker.")
+        enabled_text_button(popups[0].content.walk(restrict=True), model, button_type).dispatch("on_release")
+        return 4
+    if phase == 4 and len(popups) == 1 and popups[0].title == "Local Models":
+        return phase
+    if popups:
+        raise RuntimeError("Unexpected native model-selection modal.")
+    screen = root.get_screen(expected_screen)
+    if phase == 0:
+        if config.get("llm", "last_served_model") == model:
+            raise RuntimeError("Native model-selection readiness was already recorded.")
+        screen.go_to_settings_screen()
+    elif phase == 1:
+        enabled_text_button(screen.walk(restrict=True), "Ollama Config", button_type).dispatch("on_release")
+    elif phase == 2:
+        if not screen.local_models:
+            return phase
+        if list(screen.local_models) != [model]:
+            raise RuntimeError("Native local-model inventory differs.")
+        button = screen.ids.local_spinner
+        if not isinstance(button, button_type) or button.disabled or button.text != model:
+            raise RuntimeError("Unexpected native local-model control.")
+        button.dispatch("on_press")
+    elif phase == 4:
+        if screen.selected_local_model != model or list(screen.local_models) != [model]:
+            raise RuntimeError("Native local-model selection differs.")
+        enabled_text_button(screen.walk(restrict=True), "Use Selected", button_type).dispatch("on_press")
+    elif phase == 5:
+        if not any(line.endswith("] Model ready: " + model) for line in screen.output_log.splitlines()):
+            return phase
+        if (screen.selected_local_model != model
+                or config.get("llm", "model") != model
+                or config.get("llm", "last_served_model") != model):
+            raise RuntimeError("Native prepared-model preferences differ.")
+        screen.go_to_settings_screen()
+    elif phase == 6:
+        screen.go_to_home_screen()
+    return phase + 1
+
+
 def drive_native_final_results(phase, popups, post_state):
     """Observe the actual game-completion modal before opening the save dialog."""
     if phase not in (-2, -1):
@@ -314,6 +368,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         startup_phase = 0
         setup_probe = 0
         save_phase = -2
+        selection_phase = 0
         expected_cli = (os.environ.get("BATLLM_WINDOW_TEST_CLI")
                         if startup_state == "stopped" else None)
         if expected_cli:
@@ -330,7 +385,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 raise RuntimeError("Found CLI setup identity is not exact.")
 
         def observe(_dt):
-            nonlocal submitted, verified, startup_phase, setup_probe, save_phase
+            nonlocal submitted, verified, startup_phase, setup_probe, save_phase, selection_phase
             if not Window or min(Window.size) <= 0 or not app.root.get_parent_window():
                 return
             if startup_state is not None:
@@ -497,6 +552,11 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 else:
                     verified = app.root.current == "analyzer_load"
             else:
+                if profile is not None and selection_phase < 8:
+                    popups = [widget for widget in Window.children if isinstance(widget, Popup)]
+                    selection_phase = drive_native_model_selection(
+                        selection_phase, app.root, popups, Button, config, live_model)
+                    return
                 home = app.root.get_screen("home")
                 board = home.get_game_board()
                 if not submitted:
