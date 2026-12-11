@@ -202,7 +202,7 @@ The user-facing analyzer supports the current BatLLM session schema v2. Older to
 
 Only completed turns are exported. An active turn or a cancelled zero-play turn is omitted so that unfinished state does not invalidate an otherwise useful session.
 
-Saved rounds include a frozen gameplay-settings snapshot. Saved sessions also include a configuration metadata snapshot; saving does not query the live server. The analyzer therefore uses the rules recorded with the session rather than the current settings file.
+Saved rounds include a frozen gameplay-settings snapshot. The model metadata panel displays each round's recorded inference provider and model separately from the session metadata, which is captured when saving and may reflect a later selection. Older sessions without a recorded round route are not assigned an inferred model. Saving does not query the live server. The analyzer uses the rules recorded with the session rather than the current settings file.
 
 Configuration and save locations depend on how BatLLM was launched. See [Installation channels and mutable state](STATE_AND_INSTALLATION.md).
 
