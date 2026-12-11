@@ -13,12 +13,30 @@ ROOT = Path(__file__).resolve().parents[1]
 HISTORICAL_BASELINE = "ebe2153b4e8fd421866edebbd75f9647297bcd8a"
 
 
-def run(previous: Path):
+def verified_frozen_upgrade_directory(directory: Path) -> Path:
+    """Restrict the installer-to-frozen acceptance to its disposable hosted archive."""
+    if (os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("GITHUB_REPOSITORY") != "krahd/BatLLM"
+            or os.environ.get("BATLLM_FROZEN_UPGRADE") != "github-hosted"):
+        raise RuntimeError("Frozen upgrade requires explicit standard hosted acceptance.")
+    expected = (Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) /
+                "extracted frozen candidate" / "BatLLM-frozen-candidate")
+    if directory != expected or not directory.is_dir() or directory.resolve(strict=True) != directory:
+        raise RuntimeError("Unexpected frozen upgrade archive directory.")
+    return directory
+
+
+def run(previous: Path, frozen: Path | None = None):
+    if frozen is not None:
+        frozen = verified_frozen_upgrade_directory(frozen)
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=previous,
+                                   text=True).strip() != HISTORICAL_BASELINE:
+            raise RuntimeError("Unexpected previous bundle source.")
     sys.path.insert(0, str(ROOT / "src"))
     from util.packaging_smoke import run_release_installer_smoke
     with tempfile.TemporaryDirectory(prefix="batllm-upgrade-") as folder:
-        profile = Path(folder)
-        env = {**os.environ, "BATLLM_HOME": folder, "KIVY_HOME": str(profile / "kivy"),
+        profile = Path(folder).resolve()
+        env = {**os.environ, "BATLLM_HOME": str(profile), "KIVY_HOME": str(profile / "kivy"),
                "KIVY_NO_ARGS": "1", "KIVY_WINDOW": "mock"}
         session = profile / "saved_sessions" / "previous-game.json"
         session.parent.mkdir()
@@ -34,7 +52,8 @@ def run(previous: Path):
         def hashes():
             return [hashlib.sha256(p.read_bytes()).digest() for p in (profile/"config.yaml", session, receipt)]
 
-        for phase, checkout in (("previous", previous), ("candidate", ROOT)):
+        stages = (("previous", previous),) if frozen is not None else (("previous", previous), ("candidate", ROOT))
+        for phase, checkout in stages:
             subprocess.run([sys.executable, "create_release_bundles.py"], cwd=checkout, check=True)
             # Only the exact historical checkout may omit its known missing
             # catalogue. The candidate always runs the full current probe.
@@ -53,7 +72,21 @@ def run(previous: Path):
                 before = hashes()
             elif hashes() != before:
                 raise RuntimeError("The upgrade changed existing preferences, session or receipt.")
-        print("Both installed bundle interpreters loaded the saved session and preserved the user profile.")
+        if frozen is not None:
+            for name in ("BatLLM", "BatLLM-Analyzer"):
+                if sys.platform == "darwin":
+                    executable = frozen / f"{name}.app" / "Contents" / "MacOS" / name
+                else:
+                    executable = frozen / name / (name + ".exe" if sys.platform == "win32" else name)
+                if not executable.is_file() or executable.resolve(strict=True) != executable:
+                    raise RuntimeError("Missing or redirected frozen upgrade executable.")
+                subprocess.run([str(executable), "--packaging-profile-test"], env=env,
+                               cwd=profile, check=True, timeout=75)
+                if hashes() != before:
+                    raise RuntimeError("Frozen upgrade changed previous preferences, session or receipt.")
+            print("Both extracted frozen executables loaded the previous installed bundle profile and preserved its bytes.")
+        else:
+            print("Both installed bundle interpreters loaded the saved session and preserved the user profile.")
 
 
 def probe(stage: Path, phase: str):
@@ -76,4 +109,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "--probe":
         probe(Path(sys.argv[2]), sys.argv[3])
     else:
-        run(Path(sys.argv[1]).resolve())
+        import argparse
+
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("previous", type=Path)
+        parser.add_argument("--frozen-apps", type=Path)
+        args = parser.parse_args()
+        run(args.previous.resolve(), args.frozen_apps)

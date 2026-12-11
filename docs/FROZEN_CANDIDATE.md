@@ -53,6 +53,15 @@ System32), no ambient Python launcher on that path and an isolated working
 directory; the exact sibling helper must also load its command parser. This is
 hosted-runner PATH isolation, not clean-machine acceptance.
 
+An explicit canonical `acceptance/frozen-archive-upgrade-*` PR additionally
+installs the exact previously validated 1.4.9-pinned platform bundle in a
+disposable environment, uses its installed interpreter to save a nondefault
+preference and read the existing v2 fixture, then invokes the actual extracted
+game and analyser's read-only profile checks. The driver verifies unchanged
+preference, session and historical receipt bytes after each binary. This
+checks source-bundle-to-frozen profile compatibility independently of the
+renderer; it does not establish interactive migration or distribution trust.
+
 The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
 
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
