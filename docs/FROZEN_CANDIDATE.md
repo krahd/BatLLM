@@ -43,7 +43,11 @@ bits. The extracted programs do not need an ambient Python installation.
 Keep the helper beside both applications. No archive is uploaded or published.
 The existing frozen workflow also accepts the explicit canonical
 `acceptance/frozen-archive-*` branch and tests the extracted programs from a
-path containing spaces, subject to the existing renderer gate.
+path containing spaces, subject to the existing renderer gate. The separate
+`acceptance/frozen-native-local-*` workflow also assembles and verifies the archive
+before running real private Ollama preparation, gameplay, save and analyser
+checks. The harness accepts only the exact extracted path in runner temporary
+storage, not the raw build. Native archive-backed inference CI is required.
 
 The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
 

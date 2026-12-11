@@ -65,6 +65,15 @@ def fresh_archive_destination(path, temp):
     return path
 
 
+def verified_extracted_apps(directory, temp):
+    """Refuse raw build directories and redirected extracted candidate paths."""
+    expected = temp / "extracted native candidate" / "BatLLM-frozen-candidate"
+    require(directory == expected and directory.is_dir()
+            and directory.resolve(strict=True) == directory,
+            "unexpected_frozen_apps_directory")
+    return directory
+
+
 def frozen_window_command(directory, app, port, model_name, *, windows, startup_state=None):
     """Select the exact native executable, never an ambient Python launcher."""
     require(app in ("game", "analyser"), "unexpected_frozen_application")
@@ -294,9 +303,7 @@ def run(args, report):
     require(not root.exists(), "root_already_exists")
     frozen_apps = args.frozen_apps
     if frozen_apps is not None:
-        require(frozen_apps == temp / "batllm-native-frozen" / "apps"
-                and frozen_apps.is_dir() and frozen_apps.resolve() == frozen_apps,
-                "unexpected_frozen_apps_directory")
+        frozen_apps = verified_extracted_apps(frozen_apps, temp)
     source = args.modelito_source.resolve(strict=True)
     if windows:
         artifact = args.archive
@@ -548,6 +555,8 @@ def run(args, report):
                 report["frozen_native_cold_model_preparation"] = True
                 report["frozen_native_two_model_switch_preparation"] = True
     require(child.poll() is not None, "owned_child_not_reaped")
+    if frozen_apps is not None:
+        report["frozen_native_extracted_distribution"] = True
 
 
 def main():
@@ -555,7 +564,7 @@ def main():
     parser.add_argument("--modelito-source", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--frozen-apps", type=Path,
-                        help="Exact freshly built native candidate apps directory in runner temp")
+                        help="Exact verified extracted native archive directory in runner temp")
     parser.add_argument("--write-hosted-report", action="store_true",
                         help="Write the fixed content-free report in disposable runner temp")
     args = parser.parse_args()

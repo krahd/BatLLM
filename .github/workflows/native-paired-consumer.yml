@@ -11,6 +11,7 @@ on:
       - 'run_batllm.py'
       - 'run_game_analyzer.py'
       - 'tools/build_frozen_candidate.py'
+      - 'tools/package_frozen_candidate.py'
       - 'packaging/frozen/requirements-build.txt'
 permissions:
   contents: read
@@ -87,6 +88,12 @@ jobs:
             tail -c 8192 "$build_log"
             exit 1
           fi
+      - name: Verify and extract the portable desktop archive
+        if: startsWith(github.head_ref, 'acceptance/frozen-native-local-')
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/frozen-venv/$PAIR_PYTHON" -I -B tools/package_frozen_candidate.py \
+            "$RUNNER_TEMP/batllm-native-frozen" --extract-to "$RUNNER_TEMP/extracted native candidate"
       - name: Retrieve the corrected native acceptance script
         run: |
           harness_ref=f9ca1a3b64b06f16459f983652823384bbaa35e0
@@ -110,7 +117,7 @@ jobs:
           report="$RUNNER_TEMP/batllm-native-pair-report.json"
           result=0
           if [[ "$GITHUB_HEAD_REF" == acceptance/frozen-native-local-* ]]; then
-            command+=(--frozen-apps "$RUNNER_TEMP/batllm-native-frozen/apps")
+            command+=(--frozen-apps "$RUNNER_TEMP/extracted native candidate/BatLLM-frozen-candidate")
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             "${command[@]}" --archive "$RUNNER_TEMP/ollama-windows-amd64.zip" > "$log" 2>&1 || result=$?
