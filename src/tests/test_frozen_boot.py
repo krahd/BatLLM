@@ -30,6 +30,11 @@ def frozen_resources(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     provider = tmp_path / "modelito"
+    import modelito
+    monkeypatch.setattr(modelito, "__file__", str(provider / "__init__.py"))
+    monkeypatch.setattr(modelito, "__version__", "1.5.2")
+    (tmp_path / "packaging/frozen/requirements-modelito.txt").write_text(
+        "modelito==1.5.2 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
     catalogue = provider / "data" / "ollama_remote_timeout_catalog.json"
     catalogue.parent.mkdir(parents=True)
     catalogue.write_text("{}", encoding="utf-8")
@@ -45,6 +50,27 @@ def test_frozen_boot_check_loads_only_local_files_and_package(frozen_resources):
 def test_frozen_boot_check_rejects_missing_provider_data(frozen_resources):
     frozen_resources.unlink()
     assert verify_frozen_bundle() == 8
+
+
+@pytest.mark.parametrize("defect", ["version", "external", "relative", "no_origin",
+                                      "malformed_lock", "duplicate_lock"])
+def test_frozen_boot_rejects_wrong_provider_or_lock(monkeypatch, frozen_resources, tmp_path, defect):
+    import modelito
+
+    lock = tmp_path / "packaging/frozen/requirements-modelito.txt"
+    if defect == "version":
+        monkeypatch.setattr(modelito, "__version__", "1.4.9")
+    elif defect == "external":
+        monkeypatch.setattr(modelito, "__file__", str(tmp_path.parent / "modelito/__init__.py"))
+    elif defect == "relative":
+        monkeypatch.setattr(modelito, "__file__", "modelito/__init__.py")
+    elif defect == "no_origin":
+        monkeypatch.setattr(modelito, "__file__", None)
+    elif defect == "malformed_lock":
+        lock.write_text("modelito==1.5.2", encoding="utf-8")
+    else:
+        lock.write_text(lock.read_text(encoding="utf-8") * 2, encoding="utf-8")
+    assert verify_frozen_bundle() == 12
 
 
 def test_entrypoint_self_tests_are_before_gui_imports():
