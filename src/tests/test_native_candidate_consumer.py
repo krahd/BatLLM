@@ -746,3 +746,33 @@ def test_native_selection_stops_on_residency_failure(phase):
     with pytest.raises(RuntimeError, match="Native model residency differs"):
         drive_native_model_selection(phase, f.root, [], SaveButton, f.config, f.model, reject)
     assert not f.use.events and not f.calls
+
+
+@pytest.mark.parametrize("digest", ["a" * 64, "sha256:" + "b" * 64])
+def test_native_residency_check_constructs_real_pinned_manager(monkeypatch, digest):
+    from modelito.runtime import RuntimeManager
+    from util import frozen_gui
+
+    observations = []
+
+    def observe(runtime, model, expected_digest, *, resident):
+        assert isinstance(runtime, RuntimeManager)
+        assert runtime.endpoint == "http://127.0.0.1:12345"
+        assert runtime.application_id == "batllm-native-window-acceptance"
+        assert model == "qwen3:0.6b" and expected_digest == digest
+        observations.append((runtime, resident))
+
+    monkeypatch.setattr(frozen_gui, "verify_native_model_residency", observe)
+    check = frozen_gui.native_residency_check(12345, "qwen3:0.6b", digest)
+    check(False)
+    check(True)
+    assert [resident for _, resident in observations] == [False, True]
+    assert observations[0][0] is observations[1][0]
+
+
+@pytest.mark.parametrize("digest", ["", "a" * 63, "g" * 64])
+def test_native_residency_check_rejects_invalid_digest(digest):
+    from util.frozen_gui import native_residency_check
+
+    with pytest.raises(RuntimeError, match="Native model residency differs"):
+        native_residency_check(12345, "qwen3:0.6b", digest)

@@ -115,6 +115,21 @@ def verify_native_model_residency(runtime, model, digest, *, resident):
         raise RuntimeError("Native model residency differs from the expected state.")
 
 
+def native_residency_check(port, model, digest):
+    """Bind read-only residency observations to the explicit private endpoint."""
+    from modelito.runtime import RuntimeManager
+
+    if not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest):
+        raise RuntimeError("Native model residency differs from the expected state.")
+    runtime = RuntimeManager(endpoint=f"http://127.0.0.1:{port}",
+                             application_id="batllm-native-window-acceptance")
+
+    def check(resident):
+        verify_native_model_residency(runtime, model, digest, resident=resident)
+
+    return check
+
+
 def drive_native_model_selection(phase, root, popups, button_type, config, model, check_residency):
     """Exercise the real local inventory, picker and explicit preparation controls."""
     if phase not in range(8):
@@ -365,15 +380,8 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
         if profile is not None and config._path != profile / "config.yaml":
             raise RuntimeError("Native default configuration path differs.")
         if profile is not None and application == "game":
-            from modelito.runtime import RuntimeManager
-
-            digest = os.environ.get("BATLLM_WINDOW_TEST_MODEL_DIGEST", "")
-            if not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest):
-                raise RuntimeError("Native model residency differs from the expected state.")
-            residency_runtime = RuntimeManager(endpoint=f"http://127.0.0.1:{port}")
-
-            def check_residency(resident):
-                verify_native_model_residency(residency_runtime, live_model, digest, resident=resident)
+            check_residency = native_residency_check(
+                port, live_model, os.environ.get("BATLLM_WINDOW_TEST_MODEL_DIGEST", ""))
         if application == "analyser":
             from analyzer_main import GameAnalyzerApp
             app = GameAnalyzerApp(initial_session=(
