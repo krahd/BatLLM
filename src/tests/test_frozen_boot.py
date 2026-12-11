@@ -53,7 +53,7 @@ def test_frozen_boot_check_rejects_missing_provider_data(frozen_resources):
 
 
 @pytest.mark.parametrize("defect", ["version", "external", "relative", "no_origin",
-                                      "malformed_lock", "duplicate_lock"])
+                                      "malformed_lock", "duplicate_lock", "wrong_module"])
 def test_frozen_boot_rejects_wrong_provider_or_lock(monkeypatch, frozen_resources, tmp_path, defect):
     import modelito
 
@@ -66,6 +66,8 @@ def test_frozen_boot_rejects_wrong_provider_or_lock(monkeypatch, frozen_resource
         monkeypatch.setattr(modelito, "__file__", "modelito/__init__.py")
     elif defect == "no_origin":
         monkeypatch.setattr(modelito, "__file__", None)
+    elif defect == "wrong_module":
+        monkeypatch.setattr(modelito, "__file__", str(tmp_path / "modelito/other.py"))
     elif defect == "malformed_lock":
         lock.write_text("modelito==1.5.2", encoding="utf-8")
     else:
