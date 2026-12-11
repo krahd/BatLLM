@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import re
 import runpy
+import shutil
 import socket
 import subprocess
 import sys
@@ -74,13 +75,45 @@ def verified_extracted_apps(directory, temp):
     return directory
 
 
+def restricted_frozen_environment(env, root, *, windows):
+    """Remove ambient interpreter discovery from frozen child launches only."""
+    install = root / "install"
+    cli_dir = install if windows else install / "bin"
+    require(root.is_absolute() and root.resolve(strict=True) == root
+            and cli_dir.resolve() == cli_dir, "redirected_frozen_search_path")
+    # Windows os.environ exposes uppercase keys; a plain dict loses its
+    # case-insensitive lookup. Canonicalise before reading or replacing PATH.
+    result = {key.upper(): value for key, value in env.items()} if windows else dict(env)
+    paths = [str(cli_dir)]
+    if windows:
+        system = Path(result.get("SYSTEMROOT", "")) / "System32"
+        require(system.is_absolute() and system.is_dir(), "missing_windows_system_path")
+        paths.append(str(system))
+        result["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+    result["PATH"] = os.pathsep.join(paths)
+    for key in tuple(result):
+        if key.upper().startswith("PYTHON") or key.upper() in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+            result.pop(key)
+    for name in ("python", "python3", "python3.10", "python3.11", "python3.12",
+                 "python3.13", "python3.14", "pythonw", "py", "pypy", "pypy3", "pip", "pip3"):
+        require(shutil.which(name, path=result["PATH"]) is None,
+                "ambient_python_in_frozen_search_path")
+    return result
+
+
+def frozen_executable(directory, name, *, windows):
+    """Require the exact non-redirected sibling executable."""
+    executable = directory / name / (name + ".exe" if windows else name)
+    require(executable.is_file() and executable.resolve() == executable,
+            "missing_or_redirected_frozen_executable")
+    return str(executable)
+
+
 def frozen_window_command(directory, app, port, model_name, *, windows, startup_state=None):
     """Select the exact native executable, never an ambient Python launcher."""
     require(app in ("game", "analyser"), "unexpected_frozen_application")
     name = "BatLLM" if app == "game" else "BatLLM-Analyzer"
-    executable = directory / name / (name + ".exe" if windows else name)
-    require(executable.is_file() and executable.resolve() == executable,
-            "missing_or_redirected_frozen_executable")
+    executable = frozen_executable(directory, name, windows=windows)
     if startup_state is not None:
         require(app == "game" and model_name is None and startup_state in ("missing", "stopped"),
                 "unexpected_startup_acceptance")
@@ -274,7 +307,8 @@ def run_frozen_startup(directory, root, port, state, graphics, *, windows, cli=N
         env["BATLLM_WINDOW_TEST_CLI"] = str(cli)
     command = frozen_window_command(directory, "game", port, None, windows=windows, startup_state=state)
     try:
-        subprocess.run(command, env=env, check=True, timeout=125 if cli is not None else 80)
+        subprocess.run(command, env=restricted_frozen_environment(env, root, windows=windows),
+                       cwd=root / "tmp", check=True, timeout=125 if cli is not None else 80)
     except subprocess.TimeoutExpired:
         raise AcceptanceFailure("startup_" + state + "_window_timeout") from None
     except subprocess.CalledProcessError:
@@ -477,6 +511,12 @@ def run(args, report):
             profile = None
             switch_model = None
             if frozen_apps is not None:
+                env = restricted_frozen_environment(env, root, windows=windows)
+                helper = subprocess.run(
+                    [frozen_executable(frozen_apps, "BatLLM-Helper", windows=windows), "--help"],
+                    env=env, cwd=root / "tmp", capture_output=True, text=True, timeout=45, check=True,
+                )
+                require("inspect-installation" in helper.stdout, "frozen_helper_parser_missing")
                 profile = root / "home" / ("BatLLM" if windows else ".local/share/BatLLM")
                 require(not profile.exists() and profile.resolve() == profile,
                         "native_default_profile_not_fresh")
@@ -524,7 +564,8 @@ def run(args, report):
                     env["BATLLM_WINDOW_TEST_DIAGNOSTIC"] = str(root / (app + "-diagnostic.txt"))
                 diagnostic = root / (app + "-diagnostic.txt")
                 try:
-                    subprocess.run(command, env=env, check=True, timeout=270)
+                    subprocess.run(command, env=env, check=True, timeout=270,
+                                   cwd=root / "tmp" if frozen_apps is not None else None)
                 except subprocess.CalledProcessError:
                     raise AcceptanceFailure("native_" + app + "_window_failed:"
                                             + startup_diagnostic_code(diagnostic)) from None
@@ -557,6 +598,8 @@ def run(args, report):
     require(child.poll() is not None, "owned_child_not_reaped")
     if frozen_apps is not None:
         report["frozen_native_extracted_distribution"] = True
+        report["frozen_native_restricted_python_search_path"] = True
+        report["frozen_native_helper_parser"] = True
 
 
 def main():

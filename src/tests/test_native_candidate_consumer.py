@@ -73,6 +73,89 @@ def test_native_pair_rejects_redirected_extracted_distribution(tmp_path):
         HARNESS["verified_extracted_apps"](expected, temp)
 
 
+def test_frozen_search_path_excludes_ambient_interpreters(tmp_path):
+    import os
+    import shutil
+
+    root = tmp_path.resolve()
+    windows = os.name == "nt"
+    private = root / "install" if windows else root / "install" / "bin"
+    private.mkdir(parents=True)
+    ambient = root / "ambient"
+    ambient.mkdir()
+    binary = ambient / ("python.exe" if windows else "python")
+    binary.write_bytes(b"not executed")
+    binary.chmod(0o755)
+    env = {"PATH": str(ambient), "PYTHONHOME": str(ambient),
+           "PYTHONPATH": str(ambient), "VIRTUAL_ENV": str(ambient), "HOME": str(root)}
+    if windows:
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    assert shutil.which("python", path=env["PATH"]) is not None
+    isolated = HARNESS["restricted_frozen_environment"](env, root, windows=windows)
+    assert isolated["PATH"].split(os.pathsep)[0] == str(private)
+    assert str(ambient) not in isolated["PATH"]
+    assert shutil.which("python", path=isolated["PATH"]) is None
+    assert all(key not in isolated for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"))
+    assert isolated["HOME"] == str(root)
+    assert env["PATH"] == str(ambient)
+
+
+def test_frozen_search_path_refuses_interpreter_in_private_runtime(tmp_path):
+    import os
+
+    root = tmp_path.resolve()
+    windows = os.name == "nt"
+    private = root / "install" if windows else root / "install" / "bin"
+    private.mkdir(parents=True)
+    binary = private / ("python.exe" if windows else "python")
+    binary.write_bytes(b"not executed")
+    binary.chmod(0o755)
+    env = {"SystemRoot": os.environ["SystemRoot"]} if windows else {}
+    with pytest.raises(AcceptanceFailure, match="ambient_python_in_frozen_search_path"):
+        HARNESS["restricted_frozen_environment"](env, root, windows=windows)
+
+
+@pytest.mark.parametrize("root_key,path_key", [("SYSTEMROOT", "PATH"), ("SystemRoot", "Path")])
+def test_frozen_windows_environment_normalises_keys(tmp_path, root_key, path_key):
+    import os
+
+    root = tmp_path.resolve()
+    private = root / "install"
+    private.mkdir()
+    system = root / "windows" / "System32"
+    system.mkdir(parents=True)
+    env = {root_key: str(system.parent), path_key: "ambient", "PythonPath": "ambient",
+           "NoDefaultCurrentDirectoryInExePath": "0", "HOME": str(root)}
+    isolated = HARNESS["restricted_frozen_environment"](env, root, windows=True)
+    assert isolated["SYSTEMROOT"] == str(system.parent)
+    assert isolated["PATH"].split(os.pathsep) == [str(private), str(system)]
+    assert isolated["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"
+    assert all(key == key.upper() for key in isolated)
+    assert "PYTHONPATH" not in isolated
+    assert isolated["HOME"] == str(root)
+    assert env[path_key] == "ambient"
+
+
+@pytest.mark.parametrize("env", [{}, {"SYSTEMROOT": "relative"}])
+def test_frozen_windows_environment_requires_system_root(tmp_path, env):
+    with pytest.raises(AcceptanceFailure, match="missing_windows_system_path"):
+        HARNESS["restricted_frozen_environment"](env, tmp_path.resolve(), windows=True)
+
+
+def test_frozen_helper_requires_exact_sibling_binary(tmp_path):
+    import os
+
+    windows = os.name == "nt"
+    app = tmp_path.resolve() / "BatLLM-Helper"
+    app.mkdir()
+    binary = app / ("BatLLM-Helper.exe" if windows else "BatLLM-Helper")
+    check = HARNESS["frozen_executable"]
+    with pytest.raises(AcceptanceFailure, match="missing_or_redirected_frozen_executable"):
+        check(app.parent, app.name, windows=windows)
+    binary.write_bytes(b"not executed")
+    assert check(app.parent, app.name, windows=windows) == str(binary)
+
+
 def test_native_pair_requires_fresh_exact_archive_destination(tmp_path):
     destination = tmp_path / "ollama-linux-amd64.tar.zst"
     check = HARNESS["fresh_archive_destination"]
