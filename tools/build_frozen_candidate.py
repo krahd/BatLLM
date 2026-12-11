@@ -25,7 +25,7 @@ IGNORED_PARTS = {"__pycache__", ".pytest_cache", "tests"}
 
 def bundled_files(root: Path = ROOT) -> tuple[Path, ...]:
     """Enumerate only shipped non-Python resources; retain relative paths."""
-    entries = [root / "VERSION"]
+    entries = [root / "VERSION", root / "packaging/frozen/requirements-modelito.txt"]
     for folder in RESOURCE_DIRS:
         source = root / folder
         if not source.is_dir():
@@ -35,8 +35,9 @@ def bundled_files(root: Path = ROOT) -> tuple[Path, ...]:
                 IGNORED_PARTS & set(path.relative_to(root).parts)
             ):
                 entries.append(path)
-    if not entries[0].is_file():
-        raise FileNotFoundError("Missing VERSION")
+    for required in entries[:2]:
+        if not required.is_file():
+            raise FileNotFoundError(f"Missing {required.relative_to(root)}")
     return tuple(sorted(set(entries)))
 
 

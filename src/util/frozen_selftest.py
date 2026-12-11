@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import sys
+from pathlib import Path
 
 
 _REQUIRED_RESOURCES = (
     "VERSION",
+    "packaging/frozen/requirements-modelito.txt",
     "src/configs/config.yaml",
     "src/view/home_screen.kv",
     "src/view/analyzer_load_screen.kv",
@@ -14,6 +17,42 @@ _REQUIRED_RESOURCES = (
     "src/assets/ollama_remote_timeout_catalog.json",
     "src/assets/batllm-session-v3.schema.json",
 )
+
+
+def _locked_modelito_version(root: Path) -> str | None:
+    """Read the same wheel lock used for the verified build and archive."""
+    try:
+        lines = [
+            line.strip()
+            for line in (root / "packaging/frozen/requirements-modelito.txt")
+            .read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+    except (OSError, UnicodeError):
+        return None
+    match = re.fullmatch(
+        r"modelito==([0-9]+\.[0-9]+\.[0-9]+) --hash=sha256:[0-9a-f]{64}", lines[0]
+    ) if len(lines) == 1 else None
+    return match.group(1) if match else None
+
+
+def _embedded_modelito_matches(root: Path, module) -> bool:
+    """Reject a different reported version or an import from outside the bundle."""
+    expected = _locked_modelito_version(root)
+    origin = getattr(module, "__file__", None)
+    if not expected or getattr(module, "__version__", None) != expected or not isinstance(origin, str):
+        return False
+    # PyInstaller reports a synthetic module filename, which need not exist
+    # on disk. Resolve the bundle root, not the package's data directory:
+    # macOS app bundles cross-link Frameworks and Resources.
+    path = Path(origin)
+    try:
+        return (
+            path.is_absolute() and path.name in ("__init__.py", "__init__.pyc")
+            and path.parent.name == "modelito" and path.parent.parent.resolve() == root
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def verify_frozen_bundle(*, check_helper: bool = False) -> int:
@@ -30,7 +69,10 @@ def verify_frozen_bundle(*, check_helper: bool = False) -> int:
     # Check the actual embedded provider. No inference or network is attempted.
     try:
         from importlib.resources import files
+        import modelito
         from modelito import Client
+        if not _embedded_modelito_matches(root, modelito):
+            return 12
         if not files("modelito").joinpath("data", "ollama_remote_timeout_catalog.json").is_file():
             print("Bundled Modelito timeout data is missing.", file=sys.stderr)
             return 8
@@ -58,7 +100,6 @@ def verify_frozen_upgrade_profile() -> int:
     if not getattr(sys, "frozen", False):
         return 2
     import os
-    from pathlib import Path
 
     configured = os.environ.get("BATLLM_HOME")
     if not configured:
