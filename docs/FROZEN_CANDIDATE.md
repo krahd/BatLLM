@@ -62,7 +62,7 @@ preference, session and historical receipt bytes after each binary. This
 checks source-bundle-to-frozen profile compatibility independently of the
 renderer; it does not establish interactive migration or distribution trust.
 
-The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues and the GUI-to-helper route. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
+The public integration branch and the explicitly authorised manual workflow build on Linux, macOS and Windows. The packaged game opens a native window, plays against a disposable loopback fixture, saves and opens the session in its analyser. A second check opens that saved game in the standalone analyser window and exercises the console helper. The resource test checks both timeout catalogues, the GUI-to-helper route, and the reported Modelito version and bundle-local import origin against the embedded existing wheel lock in all three actual binaries. This verifies the loaded package identity, not the authenticity of a distributed executable. The 1.5.1 patch ships the catalogue omitted from 1.5.0. [Packaging evidence](MODELITO_INTEGRATION.md)
 
 The frozen resource root is `sys._MEIPASS`; shipped game assets, KV views,
 configuration defaults and the version file are placed underneath that root.
