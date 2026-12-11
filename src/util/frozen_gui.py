@@ -65,7 +65,15 @@ def verify_window_replay(review, session: Path, *, live_model: str | None = None
     if (len(games) != 1 or len(games[0]["rounds"]) != 1
             or len(games[0]["rounds"][0]["turns"]) != 1):
         raise RuntimeError("Expected exactly one saved game, round and turn.")
-    turn = games[0]["rounds"][0]["turns"][0]
+    round_entry = games[0]["rounds"][0]
+    if live_model is not None:
+        if round_entry.get("inference") != {"provider": "ollama", "model": live_model}:
+            raise RuntimeError("Saved round inference route differs from the selected model.")
+        metadata = review.ids.model_metadata_text.text.splitlines()
+        if ("[b]Recorded round provider[/b]: ollama" not in metadata
+                or f"[b]Recorded round model[/b]: {live_model}" not in metadata):
+            raise RuntimeError("Analyser did not display the recorded round inference route.")
+    turn = round_entry["turns"][0]
     if not turn.get("end_time"):
         raise RuntimeError("The saved turn was not completed.")
     plays = turn["plays"]
@@ -695,6 +703,9 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 rounds = board.history_manager.games[0]["rounds"]
                 if not rounds or not rounds[0]["turns"] or not rounds[0]["turns"][0].get("end_time"):
                     return
+                if (live_model is not None and
+                        rounds[0].get("inference") != {"provider": "ollama", "model": live_model}):
+                    raise RuntimeError("Original round inference route differs from the selected model.")
                 plays = rounds[0]["turns"][0]["plays"]
                 verify_window_plays(plays, live_model=live_model)
                 session = Path(area) / "saved_sessions" / "window-check.json"
