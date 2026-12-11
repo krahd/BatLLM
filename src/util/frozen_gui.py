@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import tempfile
 import traceback
@@ -100,7 +101,36 @@ def enabled_text_button(widgets, label, button_type):
     return matches[0]
 
 
-def drive_native_model_selection(phase, root, popups, button_type, config, model):
+def verify_native_model_residency(runtime, model, digest, *, resident):
+    """Observe the exact installed model and native running inventory, read-only."""
+    installed = runtime.list_models(timeout=10)
+    running = runtime.list_running_models(timeout=10)
+
+    def exact(entries):
+        return (len(entries) == 1 and entries[0].name == model
+                and entries[0].digest == digest and entries[0].remote_model is None
+                and entries[0].remote_host is None)
+
+    if not exact(installed) or (not exact(running) if resident else bool(running)):
+        raise RuntimeError("Native model residency differs from the expected state.")
+
+
+def native_residency_check(port, model, digest):
+    """Bind read-only residency observations to the explicit private endpoint."""
+    from modelito.runtime import RuntimeManager
+
+    if not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest):
+        raise RuntimeError("Native model residency differs from the expected state.")
+    runtime = RuntimeManager(endpoint=f"http://127.0.0.1:{port}",
+                             application_id="batllm-native-window-acceptance")
+
+    def check(resident):
+        verify_native_model_residency(runtime, model, digest, resident=resident)
+
+    return check
+
+
+def drive_native_model_selection(phase, root, popups, button_type, config, model, check_residency):
     """Exercise the real local inventory, picker and explicit preparation controls."""
     if phase not in range(8):
         raise RuntimeError("Unexpected native model-selection phase.")
@@ -140,6 +170,7 @@ def drive_native_model_selection(phase, root, popups, button_type, config, model
     elif phase == 4:
         if screen.selected_local_model != model or list(screen.local_models) != [model]:
             raise RuntimeError("Native local-model selection differs.")
+        check_residency(False)
         enabled_text_button(screen.walk(restrict=True), "Use Selected", button_type).dispatch("on_press")
     elif phase == 5:
         if not any(line.endswith("] Model ready: " + model) for line in screen.output_log.splitlines()):
@@ -148,6 +179,7 @@ def drive_native_model_selection(phase, root, popups, button_type, config, model
                 or config.get("llm", "model") != model
                 or config.get("llm", "last_served_model") != model):
             raise RuntimeError("Native prepared-model preferences differ.")
+        check_residency(True)
         screen.go_to_settings_screen()
     elif phase == 6:
         screen.go_to_home_screen()
@@ -347,6 +379,9 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
 
         if profile is not None and config._path != profile / "config.yaml":
             raise RuntimeError("Native default configuration path differs.")
+        if profile is not None and application == "game":
+            check_residency = native_residency_check(
+                port, live_model, os.environ.get("BATLLM_WINDOW_TEST_MODEL_DIGEST", ""))
         if application == "analyser":
             from analyzer_main import GameAnalyzerApp
             app = GameAnalyzerApp(initial_session=(
@@ -555,7 +590,7 @@ def exercise_window(application: str, port: int, *, live_model: str | None = Non
                 if profile is not None and selection_phase < 8:
                     popups = [widget for widget in Window.children if isinstance(widget, Popup)]
                     selection_phase = drive_native_model_selection(
-                        selection_phase, app.root, popups, Button, config, live_model)
+                        selection_phase, app.root, popups, Button, config, live_model, check_residency)
                     return
                 home = app.root.get_screen("home")
                 board = home.get_game_board()
