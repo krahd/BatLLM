@@ -27,7 +27,7 @@ def framework(tmp_path):
         "CFBundleExecutable": "Python", "CFBundlePackageType": "FMWK"}))
     try:
         (bundle / "Versions/Current").symlink_to(version.name, target_is_directory=True)
-        (bundle / "Python").symlink_to("Versions/Current/Python")
+        (bundle / "Python").symlink_to(Path("Versions") / "Current" / "Python")
     except OSError:
         pytest.skip("framework symlinks unavailable")
     return root, bundle, version
