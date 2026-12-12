@@ -78,9 +78,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Preserve the full build log on the disposable runner; keep the
+          # downloadable job log small enough to expose later native checks.
+          build_log="$RUNNER_TEMP/frozen-build.log"
+          result=0
           python -I -B tools/build_frozen_candidate.py \
             --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build \
-            --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl
+            --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl > "$build_log" 2>&1 || result=$?
+          tail -c 65536 "$build_log"
+          exit "$result"
 
       - name: Assemble and verify the local candidate archive
         shell: bash
