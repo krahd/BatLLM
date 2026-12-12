@@ -61,7 +61,16 @@ host interpreter or runtime mount. It records the resolved base image identity
 and glibc version and rejects ambient Python and Ollama executables. It does not
 install packages, open a GUI, start a model or establish older-distribution,
 clean-machine or human first-run acceptance. This reference-rootfs check is
-pending native hosted execution.
+verified on the [#158 native hosted Linux job](https://github.com/krahd/BatLLM/actions/runs/48903659934).
+
+The explicit canonical `acceptance/frozen-archive-macos-trust-*` PR observes
+native signature integrity on the extracted game and analyser bundles and the
+helper executable, independently of the renderer gate. It requires strict
+`codesign` verification (deep for bundles) and records the signature metadata,
+Gatekeeper policy status and each assessment's native exit code/output. It
+never signs, notarises or alters trust policy. Even a positive assessment is
+not distribution trust sign-off; the helper executable check does not attest
+its entire onedir payload. Native execution is pending.
 
 An explicit canonical `acceptance/frozen-archive-upgrade-*` PR additionally
 installs the exact previously validated 1.4.9-pinned platform bundle in a

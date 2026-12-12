@@ -8,6 +8,7 @@ on:
       - "tools/build_frozen_candidate.py"
       - "tools/package_frozen_candidate.py"
       - "tools/check_frozen_clean_linux.sh"
+      - "tools/check_frozen_macos_trust.py"
       - "tools/check_bundle_upgrade.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
@@ -92,6 +93,14 @@ jobs:
         shell: bash
         run: |
           bash tools/check_frozen_clean_linux.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
+
+      - name: Inspect extracted macOS code integrity and Gatekeeper (not trust sign-off)
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-macos-trust-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I tools/check_frozen_macos_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/macos-trust-observations.json"
+          cat "$RUNNER_TEMP/macos-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
         id: renderer
