@@ -7,6 +7,7 @@ on:
       - "requirements.txt"
       - "tools/build_frozen_candidate.py"
       - "tools/package_frozen_candidate.py"
+      - "tools/check_frozen_clean_linux.sh"
       - "tools/check_bundle_upgrade.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
@@ -85,6 +86,12 @@ jobs:
         run: |
           python -I -B tools/package_frozen_candidate.py \
             "$RUNNER_TEMP/batllm-frozen-candidate" --extract-to "$RUNNER_TEMP/extracted frozen candidate"
+
+      - name: Boot extracted binaries in an isolated Linux rootfs
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-')
+        shell: bash
+        run: |
+          bash tools/check_frozen_clean_linux.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
 
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
         id: renderer

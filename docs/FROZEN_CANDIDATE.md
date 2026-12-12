@@ -53,6 +53,16 @@ System32), no ambient Python launcher on that path and an isolated working
 directory; the exact sibling helper must also load its command parser. This is
 hosted-runner PATH isolation, not clean-machine acceptance.
 
+The explicit canonical `acceptance/frozen-archive-linux-clean-*` PR additionally
+runs all three extracted Linux x86_64 boot/resource checks as an unprivileged
+user in an official Ubuntu 24.04 container, with a read-only root and archive,
+a disposable writable temporary directory, no container networking and no
+host interpreter or runtime mount. It records the resolved base image identity
+and glibc version and rejects ambient Python and Ollama executables. It does not
+install packages, open a GUI, start a model or establish older-distribution,
+clean-machine or human first-run acceptance. This reference-rootfs check is
+pending native hosted execution.
+
 An explicit canonical `acceptance/frozen-archive-upgrade-*` PR additionally
 installs the exact previously validated 1.4.9-pinned platform bundle in a
 disposable environment, uses its installed interpreter to save a nondefault
