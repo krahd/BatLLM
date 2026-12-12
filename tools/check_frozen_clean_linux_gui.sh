@@ -23,7 +23,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 docker build --platform linux/amd64 --pull=false --iidfile "$scratch/image-id" - <<DOCKERFILE
 FROM $base_digest
-RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon0 libxkbcommon-x11-0 libxrandr2 libxcursor1 libxi6 libxinerama1 libxss1 libasound2t64 libpulse0 libmtdev1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon0 libxkbcommon-x11-0 libxrandr2 libxcursor1 libxi6 libxinerama1 libxss1 libasound2t64 libpulse0 libmtdev1 && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
 image_id=$(cat "$scratch/image-id")
 [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -46,7 +46,7 @@ docker run --rm --pull=never --platform linux/amd64 \
         test "$ID" = ubuntu
         test "$VERSION_ID" = 24.04
         getconf GNU_LIBC_VERSION
-        dpkg-query -W xvfb libgl1-mesa-dri libglx-mesa0
+        dpkg-query -W xvfb mesa-utils libgl1-mesa-dri libglx-mesa0
         for executable in python python3 python3.12 ollama; do
             if command -v "$executable" >/dev/null 2>&1; then
                 echo "Unexpected ambient executable: $executable" >&2
@@ -76,11 +76,27 @@ docker run --rm --pull=never --platform linux/amd64 \
         require_refusal
         require_empty_store
         test ! -w /candidate/BatLLM/BatLLM
+        run_display() {
+            glxinfo -B > /tmp/glxinfo.txt 2>&1
+            cat /tmp/glxinfo.txt
+            grep -q "^direct rendering: Yes" /tmp/glxinfo.txt
+            grep -Eiq "^OpenGL renderer string: (llvmpipe|softpipe|swrast|Software Rasterizer)" /tmp/glxinfo.txt
+            LIBGL_DEBUG=verbose LD_DEBUG=libs,versions LD_DEBUG_OUTPUT=/tmp/batllm-loader \
+                /candidate/BatLLM/BatLLM --packaging-startup-test 11434 missing
+        }
+        export -f run_display
         result=0
-        timeout --kill-after=5s 80s xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" \
-            /candidate/BatLLM/BatLLM --packaging-startup-test 11434 missing || result=$?
-        if [[ -e "$BATLLM_WINDOW_TEST_DIAGNOSTIC" ]]; then
-            cat "$BATLLM_WINDOW_TEST_DIAGNOSTIC" >&2
+        timeout --kill-after=5s 80s xvfb-run -a -e /tmp/xvfb-error.txt \
+            -s "-screen 0 1280x960x24 -nolisten tcp +extension GLX -noreset" \
+            /bin/bash -euc "run_display" || result=$?
+        if [[ "$result" != 0 || -e "$BATLLM_WINDOW_TEST_DIAGNOSTIC" ]]; then
+            for log in /tmp/glxinfo.txt /tmp/xvfb-error.txt "$BATLLM_WINDOW_TEST_DIAGNOSTIC"; do
+                if [[ -f "$log" ]]; then tail -c 16384 -- "$log" >&2; fi
+            done
+            shopt -s nullglob
+            for log in /tmp/batllm-loader.*; do
+                grep -Ei "(libGL|libstdc\+\+|libLLVM|libdrm|libgbm|swrast|libX11|libzstd|version lookup error|symbol lookup error)" "$log" | tail -n 100 >&2 || true
+            done
             exit 1
         fi
         test "$result" = 0
