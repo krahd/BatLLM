@@ -9,6 +9,7 @@ on:
       - "tools/package_frozen_candidate.py"
       - "tools/check_frozen_clean_linux.sh"
       - "tools/check_frozen_macos_trust.py"
+      - "tools/check_frozen_windows_trust.py"
       - "tools/check_bundle_upgrade.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
@@ -108,6 +109,16 @@ jobs:
           result=0
           python -I tools/check_frozen_macos_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/macos-trust-observations.json" || result=$?
           cat "$RUNNER_TEMP/macos-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+
+      - name: Observe extracted Windows Authenticode (not trust sign-off)
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-windows-trust-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=0
+          python -I -B tools/check_frozen_windows_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/windows-trust-observations.json" || result=$?
+          cat "$RUNNER_TEMP/windows-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
           exit "$result"
 
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
