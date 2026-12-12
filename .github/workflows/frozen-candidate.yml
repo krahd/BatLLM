@@ -99,8 +99,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -I tools/check_frozen_macos_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/macos-trust-observations.json"
+          result=0
+          python -I tools/check_frozen_macos_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/macos-trust-observations.json" || result=$?
           cat "$RUNNER_TEMP/macos-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
         id: renderer
