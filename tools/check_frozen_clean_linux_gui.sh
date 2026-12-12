@@ -53,7 +53,8 @@ docker run --rm --pull=never --platform linux/amd64 \
                 exit 1
             fi
         done
-        test -z "$(find /usr/bin /usr/local/bin -maxdepth 1 -name "python[0-9]*" -print -quit)"
+        interpreters=$(find /usr/bin /usr/local/bin -maxdepth 1 -name "python[0-9]*" -print -quit)
+        test -z "$interpreters"
         mkdir -p "$HOME" "$OLLAMA_MODELS"
         mkdir -m 700 "$XDG_RUNTIME_DIR"
         require_refusal() {
@@ -64,7 +65,16 @@ docker run --rm --pull=never --platform linux/amd64 \
                 exit 1
             fi
         }
+        require_empty_store() {
+            test -d "$OLLAMA_MODELS"
+            test ! -L "$OLLAMA_MODELS"
+            entries=$(find "$OLLAMA_MODELS" -mindepth 1 -print -quit)
+            test -z "$entries"
+            test ! -e "$HOME/.ollama/models"
+            test ! -L "$HOME/.ollama/models"
+        }
         require_refusal
+        require_empty_store
         test ! -w /candidate/BatLLM/BatLLM
         result=0
         timeout --kill-after=5s 80s xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" \
@@ -75,8 +85,7 @@ docker run --rm --pull=never --platform linux/amd64 \
         fi
         test "$result" = 0
         require_refusal
-        test -z "$(find "$OLLAMA_MODELS" -mindepth 1 -print -quit)"
-        test ! -e "$HOME/.ollama/models"
+        require_empty_store
         if command -v ollama >/dev/null 2>&1; then exit 1; fi
         echo "Clean display rootfs: missing runtime declined, setup reinspected, gameplay accessible."
     '
