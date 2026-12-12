@@ -18,7 +18,9 @@ SPEC.loader.exec_module(archive)
 # No path or file content is interpolated into the PowerShell program.
 COMMAND = r"""
 $ErrorActionPreference = 'Stop'
-$paths = @(ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))
+# A top-level object avoids Windows PowerShell 5.1 array pipeline wrapping.
+$request = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())))
+$paths = $request.paths
 $rows = @()
 for ($i = 0; $i -lt $paths.Count; $i++) {
     $sig = Get-AuthenticodeSignature -LiteralPath $paths[$i]
@@ -75,7 +77,7 @@ def observe(directory: Path, *, powershell: Path, run=subprocess.run):
     """Return complete observations and fail on any status other than valid/unsigned."""
     directory = directory.absolute()
     paths = inventory(directory)
-    encoded = base64.b64encode(json.dumps([str(path) for path in paths],
+    encoded = base64.b64encode(json.dumps({"paths": [str(path) for path in paths]},
                                           ensure_ascii=False).encode("utf-8"))
     result = run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", COMMAND],
                  input=encoded, capture_output=True, timeout=300, check=False)

@@ -36,7 +36,9 @@ def mock_run(transform=lambda rows: rows, *, exit_code=0, stderr=b""):
         assert command[4] == trust.COMMAND
         assert "-LiteralPath" in command[4] and "ExecutionPolicy" not in command[4]
         assert kwargs["timeout"] == 300 and kwargs["capture_output"] and not kwargs["check"]
-        paths = json.loads(base64.b64decode(kwargs["input"]))
+        request = json.loads(base64.b64decode(kwargs["input"]))
+        assert set(request) == {"paths"}
+        paths = request["paths"]
         assert len(paths) == 9 and len(set(paths)) == 9
         assert all(Path(p).is_file() for p in paths)
         rows = [{"index": i, "status": "NotSigned", "signer": False} for i in range(len(paths))]
