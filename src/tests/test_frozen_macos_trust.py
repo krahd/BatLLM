@@ -18,6 +18,8 @@ def candidate(tmp_path):
     for name in ("BatLLM.app", "BatLLM-Analyzer.app", "BatLLM-Helper"):
         (root / name).mkdir(parents=True)
     (root / "BatLLM-Helper/BatLLM-Helper").write_bytes(b"inert")
+    (root / "BatLLM-Helper/_internal").mkdir()
+    (root / "BatLLM-Helper/_internal/libpython.dylib").write_bytes(bytes.fromhex("cffaedfe"))
     return root
 
 
@@ -39,8 +41,9 @@ def test_observation_is_not_trust(candidate, assessment):
     assert all(t["gatekeeper_assessment"]["exit_code"] == assessment for t in report["targets"].values())
     assert commands[0] == [trust.SPCTL, "--status"]
     verifies = [c for c in commands if c[:2] == [trust.CODESIGN, "--verify"]]
-    assert len(verifies) == 3 and all("--strict" in c for c in verifies)
-    assert ["--deep" in c for c in verifies] == [True, True, False]
+    assert len(verifies) == 4 and all("--strict" in c for c in verifies)
+    assert ["--deep" in c for c in verifies] == [True, True, False, False]
+    assert report["helper_native_payload"] == {"_internal/libpython.dylib": {"exit_code": 0}}
     assert all(str(candidate) in c[-1] for c in commands[1:])
     assert all(c[1] in ("--status", "--verify", "--display", "--assess") for c in commands)
 
@@ -79,3 +82,42 @@ def test_timeout_is_not_success(candidate):
         raise subprocess.TimeoutExpired(command, 90)
     with pytest.raises(subprocess.TimeoutExpired):
         trust.observe(candidate, run=run)
+
+
+@pytest.mark.parametrize("magic", sorted(trust.MACHO_MAGIC))
+def test_native_inventory_ignores_extension_and_data(candidate, magic):
+    helper = candidate / "BatLLM-Helper"
+    (helper / "_internal/native-without-extension").write_bytes(magic)
+    (helper / "_internal/data.dylib").write_bytes(b"not native")
+    assert {p.name for p in trust.helper_native_payload(helper, helper / "BatLLM-Helper")} == {
+        "libpython.dylib", "native-without-extension"}
+
+
+def test_nested_signature_failure_fails_integrity(candidate):
+    def run(command, **_):
+        code = int(command[1] == "--verify" and command[-1].endswith("libpython.dylib"))
+        return subprocess.CompletedProcess(command, code, "", "observed")
+    report, intact = trust.observe(candidate, run=run)
+    assert not intact
+    assert report["helper_native_payload"]["_internal/libpython.dylib"]["exit_code"] == 1
+    assert not report["distribution_trust_verified"]
+
+
+def test_missing_native_payload_fails_closed(candidate):
+    (candidate / "BatLLM-Helper/_internal/libpython.dylib").unlink()
+    with pytest.raises(ValueError, match="payload is missing"):
+        trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))
+
+
+def test_helper_links_are_not_followed(candidate):
+    helper = candidate / "BatLLM-Helper"
+    alias = helper / "alias"
+    try:
+        alias.symlink_to(helper / "_internal", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    assert len(trust.helper_native_payload(helper, helper / "BatLLM-Helper")) == 1
+    alias.unlink()
+    alias.symlink_to(candidate / "BatLLM.app", target_is_directory=True)
+    with pytest.raises(ValueError, match="escapes"):
+        trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))

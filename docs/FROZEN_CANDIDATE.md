@@ -69,8 +69,7 @@ helper executable, independently of the renderer gate. It requires strict
 `codesign` verification (deep for bundles) and records the signature metadata,
 Gatekeeper policy status and each assessment's native exit code/output. It
 never signs, notarises or alters trust policy. Even a positive assessment is
-not distribution trust sign-off; the helper executable check does not attest
-its entire onedir payload. Native execution is pending.
+not distribution trust sign-off. The [#159 native hosted macOS job](https://github.com/krahd/BatLLM/actions/runs/48923643821) passed the original bundle and helper executable checks. The follow-on candidate inventories regular thin/universal Mach-O files in the helper's onedir payload without following links, rejects escaping links and missing native payload, and requires strict verification of each native file. Its native execution is pending; this does not attest non-native data or distribution trust.
 
 An explicit canonical `acceptance/frozen-archive-upgrade-*` PR additionally
 installs the exact previously validated 1.4.9-pinned platform bundle in a

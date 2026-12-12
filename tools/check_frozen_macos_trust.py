@@ -1,12 +1,46 @@
 """Observe macOS code integrity and Gatekeeper policy without changing either."""
 from pathlib import Path
 import json
+import os
+import stat
 import subprocess
 import sys
 
 
 CODESIGN = "/usr/bin/codesign"
 SPCTL = "/usr/sbin/spctl"
+# Thin and universal Mach-O, including swapped and 64-bit fat headers.
+MACHO_MAGIC = {bytes.fromhex(value) for value in (
+    "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+    "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+)}
+
+
+def helper_native_payload(root, executable):
+    """Inventory regular Mach-O files without traversing symlinks."""
+    def fail(error):
+        raise error
+
+    payload = []
+    for parent, directories, files in os.walk(root, followlinks=False, onerror=fail):
+        directories.sort()
+        for name in sorted(directories + files):
+            entry = Path(parent) / name
+            mode = entry.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                if not entry.resolve(strict=True).is_relative_to(root):
+                    raise ValueError("Helper payload link escapes its directory")
+            elif stat.S_ISREG(mode):
+                if entry == executable:
+                    continue
+                with entry.open("rb") as handle:
+                    if handle.read(4) in MACHO_MAGIC:
+                        payload.append(entry)
+            elif not stat.S_ISDIR(mode):
+                raise ValueError("Unsupported helper payload entry")
+    if not payload:
+        raise ValueError("Helper native payload is missing")
+    return payload
 
 
 def observe(directory, *, run=subprocess.run):
@@ -21,6 +55,9 @@ def observe(directory, *, run=subprocess.run):
         if (target.resolve(strict=True) != target
                 or not (target.is_dir() if bundle else target.is_file())):
             raise ValueError("Redirected or missing native target")
+
+    helper_root = directory / "BatLLM-Helper"
+    payload = helper_native_payload(helper_root, targets[-1][0])
 
     def invoke(command):
         return run(command, capture_output=True, text=True, errors="replace",
@@ -44,6 +81,15 @@ def observe(directory, *, run=subprocess.run):
                                          "signature": evidence(details),
                                          "gatekeeper_assessment": evidence(assessment)}
         intact = intact and signature.returncode == 0 and details.returncode == 0
+    # The standalone helper is not an app bundle: --deep on its executable
+    # does not cover neighbouring Python/framework libraries.
+    checked = {}
+    for library in payload:
+        result = invoke([CODESIGN, "--verify", "--strict", str(library)])
+        checked[library.relative_to(helper_root).as_posix()] = (
+            {"exit_code": 0} if result.returncode == 0 else evidence(result))
+        intact = intact and result.returncode == 0
+    report["helper_native_payload"] = checked
     return report, intact
 
 
