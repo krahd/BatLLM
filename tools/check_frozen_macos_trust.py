@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import plistlib
 import stat
 import subprocess
 import sys
@@ -43,6 +44,29 @@ def helper_native_payload(root, executable):
     return payload
 
 
+def native_verification(library):
+    """Verify a framework executable in its versioned signing context."""
+    version = library.parent
+    framework = version.parent.parent
+    verify = [CODESIGN, "--verify", "--strict"]
+    if (version.parent.name != "Versions" or framework.suffix != ".framework"
+            or library.name != framework.stem):
+        return verify + [str(library)], {}
+    # A framework's seal includes resources; verifying its Mach-O alone
+    # incorrectly treats it as a detached executable. Bind the native check
+    # to the exact inventoried version and its declared main executable.
+    info = version / "Resources" / "Info.plist"
+    if info.resolve(strict=True) != info or not info.is_file():
+        raise ValueError("Redirected or missing framework metadata")
+    with info.open("rb") as handle:
+        metadata = plistlib.load(handle)
+    if (not isinstance(metadata, dict) or metadata.get("CFBundleExecutable") != library.name
+            or metadata.get("CFBundlePackageType") != "FMWK"):
+        raise ValueError("Framework metadata does not identify the inventoried executable")
+    return (verify + ["--deep", f"--bundle-version={version.name}", str(framework)],
+            {"framework_version": version.name})
+
+
 def observe(directory, *, run=subprocess.run):
     """Require intact native signatures; report policy separately, never sign."""
     directory = Path(directory).absolute()
@@ -58,6 +82,8 @@ def observe(directory, *, run=subprocess.run):
 
     helper_root = directory / "BatLLM-Helper"
     payload = helper_native_payload(helper_root, targets[-1][0])
+
+    payload_checks = [(library, *native_verification(library)) for library in payload]
 
     def invoke(command):
         return run(command, capture_output=True, text=True, errors="replace",
@@ -84,10 +110,10 @@ def observe(directory, *, run=subprocess.run):
     # The standalone helper is not an app bundle: --deep on its executable
     # does not cover neighbouring Python/framework libraries.
     checked = {}
-    for library in payload:
-        result = invoke([CODESIGN, "--verify", "--strict", str(library)])
-        checked[library.relative_to(helper_root).as_posix()] = (
-            {"exit_code": 0} if result.returncode == 0 else evidence(result))
+    for library, command, context in payload_checks:
+        result = invoke(command)
+        checked[library.relative_to(helper_root).as_posix()] = {
+            **context, **({"exit_code": 0} if result.returncode == 0 else evidence(result))}
         intact = intact and result.returncode == 0
     report["helper_native_payload"] = checked
     return report, intact

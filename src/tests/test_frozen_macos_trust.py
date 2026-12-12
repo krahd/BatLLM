@@ -1,5 +1,6 @@
 """Inert command-contract tests; not native trust evidence."""
 import importlib.util
+import plistlib
 from pathlib import Path
 import subprocess
 
@@ -121,3 +122,73 @@ def test_helper_links_are_not_followed(candidate):
     alias.symlink_to(candidate / "BatLLM.app", target_is_directory=True)
     with pytest.raises(ValueError, match="escapes"):
         trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))
+
+
+def framework_binary(candidate, version="3.12", executable="Python", package_type="FMWK"):
+    root = candidate / "BatLLM-Helper/_internal/Python.framework"
+    binary = root / "Versions" / version / "Python"
+    resources = binary.parent / "Resources"
+    resources.mkdir(parents=True)
+    binary.write_bytes(bytes.fromhex("cffaedfe"))
+    (resources / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleExecutable": executable, "CFBundlePackageType": package_type}))
+    return root, binary
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_framework_verifies_exact_version_as_bundle(candidate, code):
+    root, binary = framework_binary(candidate)
+    _, other = framework_binary(candidate, version="3.13")
+    commands = []
+
+    def run(command, **_):
+        commands.append(command)
+        result = code if command[-1] == str(root) else 0
+        return subprocess.CompletedProcess(command, result, "", "observed")
+
+    report, intact = trust.observe(candidate, run=run)
+    assert intact is (code == 0)
+    for version, item in (("3.12", binary), ("3.13", other)):
+        assert [trust.CODESIGN, "--verify", "--strict", "--deep",
+                f"--bundle-version={version}", str(root)] in commands
+        assert not any(c[-1] == str(item) for c in commands)
+        record = report["helper_native_payload"][item.relative_to(candidate / "BatLLM-Helper").as_posix()]
+        assert record["exit_code"] == code and record["framework_version"] == version
+    assert report["helper_native_payload"]["_internal/libpython.dylib"]["exit_code"] == 0
+    assert not report["distribution_trust_verified"]
+
+
+@pytest.mark.parametrize("executable,package_type", [("Decoy", "FMWK"), ("Python", "APPL")])
+def test_framework_metadata_mismatch_fails_closed(candidate, executable, package_type):
+    framework_binary(candidate, executable=executable, package_type=package_type)
+    with pytest.raises(ValueError, match="Framework metadata"):
+        trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))
+
+
+def test_framework_missing_metadata_fails_closed(candidate):
+    _, binary = framework_binary(candidate)
+    (binary.parent / "Resources/Info.plist").unlink()
+    with pytest.raises((ValueError, OSError)):
+        trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))
+
+
+def test_framework_redirected_metadata_fails_closed(candidate):
+    _, binary = framework_binary(candidate)
+    info = binary.parent / "Resources/Info.plist"
+    decoy = info.with_name("decoy.plist")
+    info.rename(decoy)
+    try:
+        info.symlink_to(decoy)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="framework metadata"):
+        trust.observe(candidate, run=lambda *_a, **_kw: pytest.fail("native call"))
+
+
+def test_other_framework_native_file_still_checked_individually(candidate):
+    _, binary = framework_binary(candidate)
+    extra = binary.with_name("Other.dylib")
+    extra.write_bytes(bytes.fromhex("cffaedfe"))
+    command, context = trust.native_verification(extra)
+    assert command == [trust.CODESIGN, "--verify", "--strict", str(extra)]
+    assert context == {}
