@@ -11,6 +11,9 @@ import hashlib
 from importlib import metadata, util
 import io
 import json
+import os
+import plistlib
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -163,6 +166,69 @@ def verify_build_environment(root: Path, wheel: Path) -> tuple[str, str]:
     return version, expected_sha256
 
 
+def seal_macos_helper_framework(output: Path, *, platform: str, run=subprocess.run) -> None:
+    """Complete PyInstaller's ad hoc framework seal in a fresh build only."""
+    if platform != "darwin":
+        return
+    framework = output / "apps/BatLLM-Helper/_internal/Python.framework"
+    if not framework.exists() and not framework.is_symlink():
+        return  # Non-framework Python builds require no framework repair.
+    version = framework / "Versions" / f"{sys.version_info.major}.{sys.version_info.minor}"
+    binary = version / "Python"
+    info = version / "Resources/Info.plist"
+    if any(path.resolve(strict=True) != path for path in (framework, version, binary, info)):
+        raise ValueError("Redirected generated Python framework")
+    if (not framework.is_dir() or not version.is_dir() or not binary.is_file()
+            or binary.stat().st_nlink != 1 or not info.is_file()
+            or (framework / "Versions/Current").resolve(strict=True) != version
+            or (framework / "Python").resolve(strict=True) != binary):
+        raise ValueError("Unexpected generated Python framework layout")
+    with info.open("rb") as handle:
+        manifest = plistlib.load(handle)
+    if (not isinstance(manifest, dict) or manifest.get("CFBundleExecutable") != "Python"
+            or manifest.get("CFBundlePackageType") != "FMWK"):
+        raise ValueError("Unexpected generated Python framework metadata")
+
+    def fail(error):
+        raise error
+
+    for parent, directories, files in os.walk(framework, followlinks=False, onerror=fail):
+        for name in directories + files:
+            entry = Path(parent) / name
+            mode = entry.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                if not entry.resolve(strict=True).is_relative_to(framework):
+                    raise ValueError("Generated framework link escapes its bundle")
+            elif not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise ValueError("Unsupported generated framework entry")
+
+    selector = [f"--bundle-version={version.name}", str(framework)]
+    def invoke(*arguments):
+        return run(["/usr/bin/codesign", *arguments, *selector],
+                   capture_output=True, text=True, errors="replace", check=False,
+                   stdin=subprocess.DEVNULL, timeout=90, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+
+    verify = ("--verify", "--strict", "--deep")
+    initial = invoke(*verify)
+    if initial.returncode == 0:
+        return
+    # Do not mask corrupt signatures or replace any established signing
+    # identity. Only the observed absent resource seal is eligible here.
+    seal = version / "_CodeSignature/CodeResources"
+    if (seal.exists() or seal.is_symlink()
+            or "code has no resources but signature indicates they must be present" not in initial.stderr):
+        raise RuntimeError(f"Generated framework failed integrity: {initial.stderr[-2000:]}")
+    details = invoke("--display", "--verbose=4")
+    if details.returncode or "Signature=adhoc" not in (details.stdout + details.stderr).splitlines():
+        raise RuntimeError("Refusing to replace a non-ad-hoc framework signature")
+    signed = invoke("--force", "--sign", "-", "--timestamp=none")
+    if signed.returncode:
+        raise RuntimeError(f"Generated framework ad hoc sealing failed: {signed.stderr[-2000:]}")
+    final = invoke(*verify)
+    if final.returncode:
+        raise RuntimeError(f"Generated framework remains invalid: {final.stderr[-2000:]}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path, help="New, unused candidate directory")
@@ -198,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         if proc.returncode:
             print(f"Frozen candidate build failed ({proc.returncode}); preserve {output}", file=sys.stderr)
             return 1
+    seal_macos_helper_framework(output, platform=sys.platform)
     (output / "candidate.json").write_text(json.dumps({
         "schema_version": 1, "status": "unverified-candidate",
         "batllm_version": (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
