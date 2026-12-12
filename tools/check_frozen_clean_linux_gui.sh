@@ -84,11 +84,13 @@ docker run --rm --pull=never --platform linux/amd64 \
             LIBGL_DEBUG=verbose LD_DEBUG=libs,versions LD_DEBUG_OUTPUT=/tmp/batllm-loader \
                 /candidate/BatLLM/BatLLM --packaging-startup-test 11434 missing
         }
-        export -f run_display
+        # xvfb-run is a POSIX shell script; dash strips exported Bash functions.
+        # Pass the fixed definition explicitly rather than relying on environment import.
+        display_command=$(declare -f run_display)
         result=0
         timeout --kill-after=5s 80s xvfb-run -a -e /tmp/xvfb-error.txt \
             -s "-screen 0 1280x960x24 -nolisten tcp +extension GLX -noreset" \
-            /bin/bash -euc "run_display" || result=$?
+            /bin/bash -euc "$display_command; run_display" || result=$?
         if [[ "$result" != 0 || -e "$BATLLM_WINDOW_TEST_DIAGNOSTIC" ]]; then
             for log in /tmp/glxinfo.txt /tmp/xvfb-error.txt "$BATLLM_WINDOW_TEST_DIAGNOSTIC"; do
                 if [[ -f "$log" ]]; then tail -c 16384 -- "$log" >&2; fi
