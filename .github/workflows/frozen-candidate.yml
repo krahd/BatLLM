@@ -8,6 +8,7 @@ on:
       - "tools/build_frozen_candidate.py"
       - "tools/package_frozen_candidate.py"
       - "tools/check_frozen_clean_linux.sh"
+      - "tools/check_frozen_clean_linux_gui.sh"
       - "tools/check_frozen_macos_trust.py"
       - "tools/check_frozen_windows_trust.py"
       - "tools/check_bundle_upgrade.py"
@@ -38,7 +39,8 @@ jobs:
   candidate:
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && (github.head_ref == 'integration/modelito-1.5.0' || startsWith(github.head_ref, 'acceptance/frozen-archive-'))) }}
     name: "${{ matrix.os }} frozen candidate"
-    runs-on: ${{ matrix.os }}
+    # Preserve existing check names; build Linux on the reference ABI, not a moving latest image.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -62,6 +64,16 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
           python-version: "3.12"
+
+      - name: Verify Linux frozen build reference ABI
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.39"
 
       - name: Install pinned application and optional packaging dependencies
         shell: bash
@@ -100,6 +112,12 @@ jobs:
         shell: bash
         run: |
           bash tools/check_frozen_clean_linux.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
+
+      - name: Exercise missing-runtime recovery in an isolated Linux display rootfs
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-gui-')
+        shell: bash
+        run: |
+          bash tools/check_frozen_clean_linux_gui.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
 
       - name: Inspect extracted macOS code integrity and Gatekeeper (not trust sign-off)
         if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-macos-trust-')
