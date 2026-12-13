@@ -6,6 +6,13 @@ on:
       - "src/**"
       - "requirements.txt"
       - "tools/build_frozen_candidate.py"
+      - "tools/package_frozen_candidate.py"
+      - "tools/check_frozen_clean_linux.sh"
+      - "tools/check_frozen_clean_linux_gui.sh"
+      - "tools/check_frozen_windows.py"
+      - "tools/check_frozen_macos_trust.py"
+      - "tools/check_frozen_windows_trust.py"
+      - "tools/check_bundle_upgrade.py"
       - "packaging/frozen/requirements-build.txt"
       - "packaging/frozen/requirements-modelito.txt"
       - "src/util/paths.py"
@@ -31,9 +38,10 @@ permissions:
 
 jobs:
   candidate:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && github.head_ref == 'integration/modelito-1.5.0') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_build) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false && github.repository == 'krahd/BatLLM' && (github.head_ref == 'integration/modelito-1.5.0' || startsWith(github.head_ref, 'acceptance/frozen-archive-'))) }}
     name: "${{ matrix.os }} frozen candidate"
-    runs-on: ${{ matrix.os }}
+    # Preserve existing check names; build Linux on the reference ABI, not a moving latest image.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -58,6 +66,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify Linux frozen build reference ABI
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.39"
+
       - name: Install pinned application and optional packaging dependencies
         shell: bash
         run: |
@@ -74,9 +92,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Preserve the full build log on the disposable runner; keep the
+          # downloadable job log small enough to expose later native checks.
+          build_log="$RUNNER_TEMP/frozen-build.log"
+          result=0
           python -I -B tools/build_frozen_candidate.py \
             --output "${{ runner.temp }}/batllm-frozen-candidate" --allow-build \
-            --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl
+            --modelito-wheel "${{ runner.temp }}/modelito-wheel/"*.whl > "$build_log" 2>&1 || result=$?
+          tail -c 65536 "$build_log"
+          exit "$result"
+
+      - name: Assemble and verify the local candidate archive
+        shell: bash
+        run: |
+          python -I -B tools/package_frozen_candidate.py \
+            "$RUNNER_TEMP/batllm-frozen-candidate" --extract-to "$RUNNER_TEMP/extracted frozen candidate"
+
+      - name: Boot extracted binaries in an isolated Linux rootfs
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-')
+        shell: bash
+        run: |
+          bash tools/check_frozen_clean_linux.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
+
+      - name: Inspect extracted macOS code integrity and Gatekeeper (not trust sign-off)
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-macos-trust-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=0
+          python -I tools/check_frozen_macos_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/macos-trust-observations.json" || result=$?
+          cat "$RUNNER_TEMP/macos-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+
+      - name: Observe extracted Windows Authenticode (not trust sign-off)
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-windows-trust-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=0
+          python -I -B tools/check_frozen_windows_trust.py "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" | tee "$RUNNER_TEMP/windows-trust-observations.json" || result=$?
+          cat "$RUNNER_TEMP/windows-trust-observations.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Probe the native macOS renderer with the unmodified Kivy wheel
         id: renderer
@@ -103,14 +159,23 @@ jobs:
           KIVY_WINDOW: sdl2
           KCFG_GRAPHICS_MULTISAMPLES: "0"
         run: |
-          command=(python tools/check_frozen_windows.py "${{ runner.temp }}/batllm-frozen-candidate/apps")
+          command=(python tools/check_frozen_windows.py "${{ runner.temp }}/extracted frozen candidate/BatLLM-frozen-candidate")
           if [[ "$RUNNER_OS" == "Linux" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == pull_request && "${GITHUB_HEAD_REF:-}" == acceptance/frozen-archive-linux-clean-gui-* ]]; then
+              command+=(--export-fixture-session "$RUNNER_TEMP/frozen-clean-fixture.json")
+            fi
             xvfb-run -a "${command[@]}"
           elif [[ "$RUNNER_OS" == "Windows" ]]; then
             KIVY_GL_BACKEND=angle_sdl2 "${command[@]}"
           else
             "${command[@]}"
           fi
+
+      - name: Exercise missing-runtime recovery and offline saved-session replay in an isolated Linux display rootfs
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-gui-')
+        shell: bash
+        run: |
+          bash tools/check_frozen_clean_linux_gui.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" "$RUNNER_TEMP/frozen-clean-fixture.json"
 
       - name: Verify candidate files without launching a native GUI
         shell: bash
@@ -120,7 +185,7 @@ jobs:
           import subprocess
           import sys
           from pathlib import Path
-          folder = Path(r"${{ runner.temp }}") / "batllm-frozen-candidate"
+          folder = Path(r"${{ runner.temp }}") / "extracted frozen candidate" / "BatLLM-frozen-candidate"
           report = json.loads((folder / "candidate.json").read_text())
           assert report["status"] == "unverified-candidate"
           pin = next(line.split("==", 1)[1].strip() for line in
@@ -132,11 +197,11 @@ jobs:
           assert report["modelito_wheel_sha256"] == lock.split("--hash=sha256:", 1)[1].strip()
           for name in ("BatLLM", "BatLLM-Analyzer", "BatLLM-Helper"):
               if sys.platform == "darwin" and name != "BatLLM-Helper":
-                  candidate = folder / "apps" / f"{name}.app"
+                  candidate = folder / f"{name}.app"
               elif sys.platform == "win32":
-                  candidate = folder / "apps" / name / f"{name}.exe"
+                  candidate = folder / name / f"{name}.exe"
               else:
-                  candidate = folder / "apps" / name / name
+                  candidate = folder / name / name
               assert candidate.exists(), candidate
               executable = candidate / "Contents" / "MacOS" / name if sys.platform == "darwin" and name != "BatLLM-Helper" else candidate
               assert executable.is_file(), executable
@@ -145,3 +210,22 @@ jobs:
               assert result.returncode == 0, (name, result.returncode)
           print("All three frozen binaries passed the no-GUI boot/resource check; native first-run remains unverified.")
           PY
+
+      - name: Check out the exact previous platform bundle source
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-upgrade-')
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: krahd/BatLLM
+          ref: ebe2153b4e8fd421866edebbd75f9647297bcd8a
+          path: _previous_frozen_upgrade
+          persist-credentials: false
+
+      - name: Verify previous installed bundle profile in both extracted frozen applications
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-upgrade-')
+        shell: bash
+        env:
+          BATLLM_FROZEN_UPGRADE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          python -I tools/check_bundle_upgrade.py _previous_frozen_upgrade \
+            --frozen-apps "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"

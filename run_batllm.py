@@ -27,6 +27,11 @@ if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "--packaging
     raise SystemExit(check_window("game", int(sys.argv[2]), startup_state=sys.argv[3]))
 
 
+if __name__ == "__main__" and sys.argv[1:] == ["--packaging-profile-test"]:
+    from util.frozen_selftest import verify_frozen_upgrade_profile
+    raise SystemExit(verify_frozen_upgrade_profile())
+
+
 if __name__ == "__main__" and sys.argv[1:] == ["--packaging-self-test"]:
     from util.frozen_selftest import verify_frozen_bundle
     raise SystemExit(verify_frozen_bundle(check_helper=True))

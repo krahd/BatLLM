@@ -185,6 +185,52 @@ def test_analyzer_model_replays_turns_and_preserves_selection_state() -> None:
     assert "context_window" in metadata
 
 
+def test_analyzer_model_metadata_tracks_round_not_current_configuration():
+    payload = _sample_payload()
+    first = payload["games"][0]["rounds"][0]
+    first["inference"] = {"provider": "ollama", "model": "qwen3:0.6b"}
+    second = deepcopy(first)
+    second["round"] = 2
+    second["inference"] = {"provider": "ollama", "model": "smollm2:135m-instruct-q4_0"}
+    payload["games"][0]["rounds"].append(second)
+    payload["llm_metadata"]["configured_model"] = "different-at-save"
+    model = AnalyzerSessionModel(validate_session_payload(payload), "session.json")
+
+    assert "[b]Recorded round model[/b]: qwen3:0.6b" in model.format_model_metadata()
+    assert "[b]Configured model[/b]: different-at-save" in model.format_model_metadata()
+    model.set_round_index(1)
+    text = model.format_model_metadata()
+    assert "[b]Recorded round model[/b]: smollm2:135m-instruct-q4_0" in text
+    assert "qwen3:0.6b" not in text
+    model.set_round_index(0)
+    assert "[b]Recorded round model[/b]: qwen3:0.6b" in model.format_model_metadata()
+
+
+@pytest.mark.parametrize("route", [None, {}, [], {"provider": "ollama"},
+                                    {"provider": "ollama", "model": 7},
+                                    {"provider": "", "model": "qwen3"},
+                                    {"provider": "ollama", "model": " "}])
+def test_analyzer_model_metadata_does_not_infer_missing_round_route(route):
+    payload = _sample_payload()
+    payload["games"][0]["rounds"][0]["inference"] = route
+    text = AnalyzerSessionModel(validate_session_payload(payload), "session.json").format_model_metadata()
+    assert "No inference route was recorded for this round." in text
+    assert "Recorded round model" not in text
+    assert "[b]Configured model[/b]: smollm2" in text
+
+
+def test_analyzer_model_metadata_escapes_route_without_session_metadata():
+    payload = _sample_payload()
+    payload.pop("llm_metadata")
+    payload["games"][0]["rounds"][0]["inference"] = {
+        "provider": "[ref=attack]ollama[/ref]", "model": "[b]model[/b]",
+    }
+    text = AnalyzerSessionModel(validate_session_payload(payload), "session.json").format_model_metadata()
+    assert "&bl;ref=attack&br;ollama&bl;/ref&br;" in text
+    assert "&bl;b&br;model&bl;/b&br;" in text
+    assert "No saved model metadata was recorded for this session." in text
+
+
 def test_analyzer_load_screen_opens_valid_session(tmp_path: Path) -> None:
     payload = _sample_payload()
     session_path = tmp_path / "session.json"
@@ -477,13 +523,18 @@ def test_preview_reports_inaccessible_file(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("defect", [None, "path", "payload", "command", "original",
-                                   "state", "unfinished", "navigation", "missing_turn"])
+                                   "state", "unfinished", "navigation", "missing_turn",
+                                   "route", "route_display"])
 def test_frozen_window_requires_saved_payload_and_replay_navigation(tmp_path, defect):
     """The real analyser model must reproduce the saved state, not just load a path."""
     from util.frozen_gui import verify_window_replay
 
     payload = _sample_payload()
-    turn = payload["games"][0]["rounds"][0]["turns"][0]
+    round_entry = payload["games"][0]["rounds"][0]
+    round_entry["inference"] = {"provider": "ollama", "model": "qwen3:0.6b"}
+    if defect == "route":
+        round_entry["inference"]["model"] = "wrong-model"
+    turn = round_entry["turns"][0]
     original = deepcopy(turn["plays"])
     if defect == "command":
         turn["plays"][0]["llm_response"] = "S1"
@@ -505,6 +556,8 @@ def test_frozen_window_requires_saved_payload_and_replay_navigation(tmp_path, de
     review = SimpleNamespace(
         model=model, first_step=lambda: model.set_flat_index(0),
         next_step=lambda: model.set_flat_index(model.flat_index + (0 if defect == "navigation" else 1)),
+        ids=SimpleNamespace(model_metadata_text=SimpleNamespace(
+            text="" if defect == "route_display" else model.format_model_metadata())),
     )
     if defect is None:
         verify_window_replay(review, session, live_model="qwen3:0.6b", original_plays=original)

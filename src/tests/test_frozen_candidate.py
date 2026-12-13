@@ -28,6 +28,9 @@ def fixture_root(tmp_path: Path) -> Path:
     for directory in candidate.RESOURCE_DIRS:
         (tmp_path / directory).mkdir(parents=True)
     (tmp_path / "VERSION").write_text("0.3.6\n", encoding="utf-8")
+    lock = tmp_path / "packaging/frozen/requirements-modelito.txt"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("modelito==1.5.2 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
     (tmp_path / "run_batllm.py").write_text("pass\n", encoding="utf-8")
     (tmp_path / "run_game_analyzer.py").write_text("pass\n", encoding="utf-8")
     (tmp_path / "run_batllm_helper.py").write_text("pass\n", encoding="utf-8")
@@ -49,6 +52,7 @@ def test_frozen_resources_preserve_relative_asset_paths(tmp_path):
     assert names == {
         "VERSION", "src/view/home.kv", "src/game/instructions.txt",
         "src/configs/config.yaml", "src/assets/prompt.txt",
+        "packaging/frozen/requirements-modelito.txt",
     }
 
 
@@ -73,7 +77,8 @@ def test_frozen_commands_embed_python_and_all_resources_without_execution(tmp_pa
     delimiter = ";" if platform.startswith("win") else ":"
     for cmd in commands:
         arguments = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "--add-data"]
-        assert len(arguments) == 6
+        assert len(arguments) == 7
+        assert any("requirements-modelito.txt" in value and value.endswith("packaging/frozen") for value in arguments)
         assert all(delimiter in value for value in arguments)
         assert any("batllm-session-v3.schema.json" in value and value.endswith("src/assets") for value in arguments)
         assert not any("private.py" in value for value in arguments)
@@ -97,6 +102,13 @@ def test_unrecognised_platform_and_missing_data_fail_before_build(tmp_path):
         candidate.build_commands(root, tmp_path / "output", sys.executable, platform="freebsd")
     (root / "VERSION").unlink()
     with pytest.raises(FileNotFoundError, match="VERSION"):
+        candidate.build_commands(root, tmp_path / "output", sys.executable, platform="linux")
+
+
+def test_missing_wheel_lock_refuses_frozen_build(tmp_path):
+    root = fixture_root(tmp_path)
+    (root / "packaging/frozen/requirements-modelito.txt").unlink()
+    with pytest.raises(FileNotFoundError, match="requirements-modelito"):
         candidate.build_commands(root, tmp_path / "output", sys.executable, platform="linux")
 
 

@@ -200,6 +200,120 @@ def test_same_dialog_resumes_original_plan_after_guide(flow):
     assert flow.statuses[-1] == "CLI client version verified: 0.12.6. Server readiness not tested."
 
 
+def test_same_dialog_reinspection_discovers_new_cli_without_execution(flow, monkeypatch):
+    flow.request()
+    evidence, plan, _, verify, resume, _, check, reinspect = flow.presented[0]
+    observed = replace(evidence, executable="/new/ollama")
+    monkeypatch.setattr(installation, "inspect_installation",
+                        lambda **kw: flow.calls.append(("inspect", kw)) or observed)
+    results = []
+    assert reinspect(lambda *args: results.append(args))
+    assert results == [(observed, installation.installation_message(observed))]
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "inspect"]
+    resume(observed.executable, "0.12.6")
+    assert flow.calls[-1][0] == "resume"
+    assert flow.calls[-1][1]["plan"] is plan
+    assert flow.calls[-1][1]["executable"] == observed.executable
+    verify()
+    assert not reinspect(lambda *_: pytest.fail("consumed dialog"))
+
+
+@pytest.mark.parametrize("retire", ["cancel", "endpoint", "supersede"])
+def test_reinspection_blocks_overlapping_actions_and_stale_results(flow, retire):
+    workers, results = [], []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    _, _, _, verify, resume, cancel, check, reinspect = flow.presented[0]
+    assert reinspect(lambda *args: results.append(args))
+    assert not reinspect(lambda *_: pytest.fail("duplicate inspection"))
+    assert not check("/fixture/asset", "0.12.6", lambda *_: pytest.fail("overlap"))
+    verify()
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    if retire == "cancel":
+        cancel()
+    elif retire == "endpoint":
+        flow.owner.endpoint = "http://127.0.0.1:11435"
+    else:
+        flow.request()
+    workers.pop(0)()
+    assert not results
+    assert not any(name in ("verify", "resume", "distribution") for name, _ in flow.calls)
+
+
+def test_reinspection_result_retired_between_worker_and_ui_callback(flow, monkeypatch):
+    workers, callbacks, results = [], [], []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    reinspect = flow.presented[0][7]
+    monkeypatch.setattr(installation_dialog.Clock, "schedule_once",
+                        lambda fn, *a: callbacks.append(fn))
+    assert reinspect(lambda *args: results.append(args))
+    workers.pop(0)()
+    assert len(callbacks) == 1
+    assert [name for name, _ in flow.calls] == ["inspect", "plan", "inspect"]
+    installation_dialog.retire_setup(flow.owner)
+    callbacks.pop(0)(0)
+    assert not results
+
+
+def test_reinspection_failure_clears_previous_verify_authority(flow, monkeypatch):
+    flow.request()
+    evidence, _, _, verify, _, _, _, reinspect = flow.presented[0]
+    missing = replace(evidence, status="not_found", executable=None)
+    monkeypatch.setattr(installation, "inspect_installation", lambda **kw: missing)
+    results = []
+    assert reinspect(lambda *args: results.append(args))
+    assert results[0][0] is missing
+    verify()
+    assert not any(name == "verify" for name, _ in flow.calls)
+    monkeypatch.setattr(installation, "inspect_installation",
+                        lambda **kw: (_ for _ in ()).throw(OSError("fixture unavailable")))
+    assert reinspect(lambda *args: results.append(args))
+    assert results[-1][0] is None
+    verify()
+    assert not any(name == "verify" for name, _ in flow.calls)
+
+
+@pytest.mark.parametrize("invalid", ["/other/ollama", "ollama", "/fixture/ollama ", None])
+def test_resume_requires_exact_discovered_path_before_consuming_plan(flow, invalid):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    resume = flow.presented[0][4]
+    resume(invalid, "0.12.6")
+    assert not workers
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    workers.pop(0)()
+    assert flow.calls[-1][0] == "resume"
+
+
+def test_resume_requires_reinspection_after_missing_or_failed_discovery(flow, monkeypatch):
+    flow.request()
+    evidence, plan, _, _, resume, _, _, reinspect = flow.presented[0]
+    missing = replace(evidence, status="not_found", executable=None)
+    monkeypatch.setattr(installation, "inspect_installation", lambda **kw: missing)
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    monkeypatch.setattr(installation, "inspect_installation",
+                        lambda **kw: (_ for _ in ()).throw(OSError("fixture unavailable")))
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    observed = replace(evidence, executable="/new/ollama")
+    monkeypatch.setattr(installation, "inspect_installation", lambda **kw: observed)
+    assert reinspect(lambda *_: None)
+    resume("/fixture/ollama", "0.12.6")
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume(observed.executable, "0.12.6")
+    assert flow.calls[-1][0] == "resume"
+    assert flow.calls[-1][1]["plan"] is plan
+    assert flow.calls[-1][1]["executable"] == observed.executable
+
+
 def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
     flow.request()
     resume = flow.presented[0][4]
@@ -209,6 +323,25 @@ def test_same_dialog_resume_rejects_stale_target_and_empty_inputs(flow):
     flow.owner.endpoint = "http://127.0.0.1:11435"
     resume("/fixture/ollama", "0.12.6")
     assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+
+
+@pytest.mark.parametrize("invalid", ["", "latest", "v0.12.6", "0.12", "0.12.6-rc1",
+                                     " 0.12.6", "0.12.6 ", "０.12.6", None])
+def test_invalid_release_does_not_consume_plan_or_queue_work(flow, invalid):
+    workers = []
+    flow.request(run_worker=workers.append)
+    workers.pop(0)()
+    resume, check = flow.presented[0][4], flow.presented[0][6]
+    resume("/fixture/ollama", invalid)
+    assert not check("/fixture/asset", invalid, lambda *_: pytest.fail("unexpected result"))
+    assert not check("/fixture/asset", invalid, lambda *_: pytest.fail("unexpected download"),
+                     max_bytes=1024)
+    assert not workers
+    assert [name for name, _ in flow.calls] == ["inspect", "plan"]
+    resume("/fixture/ollama", "0.12.6")
+    assert len(workers) == 1
+    workers.pop(0)()
+    assert flow.calls[-1][0] == "resume"
 
 
 def test_same_dialog_resume_rejects_superseded_plan(flow):
@@ -287,7 +420,7 @@ def test_incomplete_installation_api_fails_before_setup(api, monkeypatch):
 
 def test_distribution_check_is_explicit_and_retains_plan(flow):
     flow.request()
-    _, plan, _, _, resume, _, check = flow.presented[0]
+    _, plan, _, _, resume, _, check = flow.presented[0][:7]
     assert check is not None
     results = []
     assert [name for name, _ in flow.calls] == ["inspect", "plan"]
@@ -309,7 +442,7 @@ def test_distribution_cancel_before_worker_does_not_access_file(flow):
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
-    _, _, _, verify, resume, cancel, check = flow.presented[0]
+    _, _, _, verify, resume, cancel, check = flow.presented[0][:7]
     assert check is not None
     results = []
     assert check("/fixture/distribution", "0.12.6", results.append)
@@ -376,7 +509,7 @@ def test_distribution_bridge_maps_real_provider_failure(api, monkeypatch):
 
 def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypatch):
     flow.request()
-    _, _, _, _, _, cancel, check = flow.presented[0]
+    _, _, _, _, _, cancel, check = flow.presented[0][:7]
     assert check is not None
     results = []
     def cancelled_check(**kwargs):
@@ -390,7 +523,7 @@ def test_distribution_cancellation_during_check_suppresses_result(flow, monkeypa
 
 def test_distribution_failure_releases_current_plan_for_explicit_retry(flow, monkeypatch):
     flow.request()
-    _, _, _, _, _, _, check = flow.presented[0]
+    _, _, _, _, _, _, check = flow.presented[0][:7]
     assert check is not None
     results = []
     def failure(**kwargs):
@@ -464,7 +597,7 @@ def test_download_bridge_explicit_budget_and_exact_plan(api, monkeypatch):
 def test_download_dialog_progress_and_explicit_resume(flow, monkeypatch):
 
     flow.request()
-    _, plan, _, _, resume, _, check = flow.presented[0]
+    _, plan, _, _, resume, _, check = flow.presented[0][:7]
     results, progress = [], []
 
     def download(**kwargs):
@@ -513,7 +646,7 @@ def test_download_dialog_cancel_before_worker(flow, monkeypatch):
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
-    _, _, _, _, _, cancel, check = flow.presented[0]
+    _, _, _, _, _, cancel, check = flow.presented[0][:7]
     results = []
 
     def unexpected(**kwargs):
@@ -579,18 +712,49 @@ def test_download_widget_requires_explicit_button_and_mib_ceiling(flow, monkeypa
 
     # flow replaces _show_setup; use the actual function captured before the fixture.
     show = _REAL_SHOW_SETUP
+    inspections = []
     show(evidence, plan, lambda: None, lambda: None, lambda *_: None,
-         lambda: None, operation)
+         lambda: None, operation, lambda done: inspections.append(done) or True)
     fields = {getattr(w, "hint_text", ""): w for w in widgets}
     button = next(w for w in widgets if w.text == "Download exact release (no install)")
     assert button.disabled
+    reinspect = next(w for w in widgets if w.text == "Reinspect CLI locations")
+    reinspect.click()
+    assert len(inspections) == 1 and reinspect.disabled
+    assert next(w for w in widgets if w.text == "Confirm OS step & verify version").disabled
+    inspections[0](replace(evidence, executable="/new/ollama"), "Candidate found, not verified")
+    assert fields["Exact discovered CLI path"].text == "/new/ollama"
+    assert fields["Exact discovered CLI path"].readonly
+    detail = next(w for w in widgets if "Verify CLI runs" in w.text)
+    assert "CLI candidate found (not verified): /new/ollama" in detail.text
+    assert "/fixture/ollama" not in detail.text
+    assert not reinspect.disabled
+    assert not calls
     handoff = next((w for w in widgets if w.text == "Verify & open signed Windows installer"), None)
     assert (handoff is not None) is windows
     if windows:
         assert handoff.disabled
-    fields["Exact stable release (x.y.z)"].enter("0.40.18")
     fields["Official asset: absolute file path"].enter("/fixture/asset")
     ceiling = fields["Maximum download size (whole MiB)"]
+    ceiling.enter("2048")
+    confirm = next(w for w in widgets if w.text == "Confirm OS step & verify version")
+    check_button = next(w for w in widgets if w.text == "Check file against official GitHub metadata")
+    for invalid in ("latest", "v0.40.18", "0.40.18-rc1", " 0.40.18"):
+        fields["Exact stable release (x.y.z)"].enter(invalid)
+        assert confirm.disabled and check_button.disabled and button.disabled
+        check_button.click()
+        button.click()
+        confirm.click()
+        assert not calls
+    fields["Exact stable release (x.y.z)"].enter("0.40.18")
+    assert not confirm.disabled and not check_button.disabled
+    # Programmatic stale value must also be refused, despite the read-only widget.
+    fields["Exact discovered CLI path"].enter("/fixture/ollama")
+    assert confirm.disabled
+    confirm.click()
+    assert not calls
+    fields["Exact discovered CLI path"].enter("/new/ollama")
+    assert not confirm.disabled
     ceiling.enter("0")
     button.click()
     assert not calls
@@ -704,7 +868,7 @@ def test_windows_handoff_requires_exact_observation_and_never_retries(flow, monk
     plan = replace(flow.presented[0][1], platform="win32")
     monkeypatch.setattr(installation, "plan_installation", lambda **kw: plan)
     flow.request()
-    _, _, _, verify, resume, _, check = flow.presented[-1]
+    _, _, _, verify, resume, _, check = flow.presented[-1][:7]
     results, calls = [], []
 
     def open_asset(**kwargs):
@@ -743,7 +907,7 @@ def test_handoff_retired_before_worker_does_not_launch(flow, monkeypatch):
     workers = []
     flow.request(run_worker=workers.append)
     workers.pop(0)()
-    _, _, _, _, _, cancel, check = flow.presented[-1]
+    _, _, _, _, _, cancel, check = flow.presented[-1][:7]
     results = []
     asset = "/fixture/OllamaSetup.exe"
     assert check(asset, "0.40.18", results.append)
