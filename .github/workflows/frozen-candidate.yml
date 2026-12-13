@@ -9,6 +9,7 @@ on:
       - "tools/package_frozen_candidate.py"
       - "tools/check_frozen_clean_linux.sh"
       - "tools/check_frozen_clean_linux_gui.sh"
+      - "tools/check_frozen_windows.py"
       - "tools/check_frozen_macos_trust.py"
       - "tools/check_frozen_windows_trust.py"
       - "tools/check_bundle_upgrade.py"
@@ -113,12 +114,6 @@ jobs:
         run: |
           bash tools/check_frozen_clean_linux.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
 
-      - name: Exercise missing-runtime recovery in an isolated Linux display rootfs
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-gui-')
-        shell: bash
-        run: |
-          bash tools/check_frozen_clean_linux_gui.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate"
-
       - name: Inspect extracted macOS code integrity and Gatekeeper (not trust sign-off)
         if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-macos-trust-')
         shell: bash
@@ -166,12 +161,21 @@ jobs:
         run: |
           command=(python tools/check_frozen_windows.py "${{ runner.temp }}/extracted frozen candidate/BatLLM-frozen-candidate")
           if [[ "$RUNNER_OS" == "Linux" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == pull_request && "${GITHUB_HEAD_REF:-}" == acceptance/frozen-archive-linux-clean-gui-* ]]; then
+              command+=(--export-fixture-session "$RUNNER_TEMP/frozen-clean-fixture.json")
+            fi
             xvfb-run -a "${command[@]}"
           elif [[ "$RUNNER_OS" == "Windows" ]]; then
             KIVY_GL_BACKEND=angle_sdl2 "${command[@]}"
           else
             "${command[@]}"
           fi
+
+      - name: Exercise missing-runtime recovery and offline saved-session replay in an isolated Linux display rootfs
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'acceptance/frozen-archive-linux-clean-gui-')
+        shell: bash
+        run: |
+          bash tools/check_frozen_clean_linux_gui.sh "$RUNNER_TEMP/extracted frozen candidate/BatLLM-frozen-candidate" "$RUNNER_TEMP/frozen-clean-fixture.json"
 
       - name: Verify candidate files without launching a native GUI
         shell: bash

@@ -1,4 +1,5 @@
 """Drive the frozen windows on a native display using only a local HTTP fixture."""
+import argparse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import os
@@ -16,7 +17,18 @@ def executable(directory, name):
     return directory / name / (name + ".exe" if sys.platform == "win32" else name)
 
 
-def main(directory):
+def export_fixture_session(source, destination):
+    """Export only the verified synthetic session, refusing an existing destination."""
+    if source.is_symlink() or not source.is_file():
+        raise RuntimeError("Verified fixture session is missing or redirected.")
+    data = source.read_bytes()
+    if not data:
+        raise RuntimeError("Verified fixture session is empty.")
+    with destination.open("xb") as output:
+        output.write(data)
+
+
+def main(directory, *, fixture_session=None):
     with tempfile.TemporaryDirectory() as area, ThreadingHTTPServer(("127.0.0.1", 0), MockHandler) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -47,10 +59,16 @@ def main(directory):
                                     capture_output=True, text=True, check=True, timeout=45)
             if "inspect-installation" not in helper.stdout:
                 raise RuntimeError("Frozen helper did not load its command parser.")
+            if fixture_session is not None:
+                export_fixture_session(Path(area) / "saved-session.json", fixture_session)
         finally:
             server.shutdown()
             worker.join()
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--export-fixture-session", type=Path)
+    args = parser.parse_args()
+    main(args.directory, fixture_session=args.export_fixture_session)
