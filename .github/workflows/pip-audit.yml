@@ -23,6 +23,32 @@ jobs:
           python-version: "3.12"
           cache: "pip"
       - name: Audit requirements
-        uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266
-        with:
-          inputs: requirements.txt
+        shell: bash
+        run: |
+          python -m pip install pip-audit==2.10.1
+          report=$(mktemp)
+          result=0
+          pip-audit --strict -r requirements.txt -f json -o "$report" || result=$?
+          jq -r '.dependencies[] | . as $pkg | .vulns[] |
+            [$pkg.name, $pkg.version, .id, (.fix_versions | join(","))] | @tsv' "$report"
+          if (( result == 0 )); then exit 0; fi
+
+          # Temporary exception for unused Pillow ImageMath operations only.
+          # https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9
+          test "$result" = 1
+          jq -es 'length == 1 and (.[0] | all(.dependencies[]; (.vulns | type) == "array") and
+            ([.dependencies[] | . as $pkg | .vulns[] | [$pkg.name, $pkg.version, .id]]
+             == [["pillow", "13.0.0", "CVE-2026-137940"]]))' "$report" >/dev/null
+          today=$(TZ=America/Montevideo date +%Y%m%d)
+          if (( today < 20261230 || today > 20270107 )); then
+            echo "::error::Pillow exception expired. Upgrade Pillow and rerun the full audit."
+            exit 1
+          fi
+          # Only git grep status 1 means there were no matches.
+          search=0
+          git grep -qiE 'imagemath|_imagingmath' -- '*.py' '*.pyi' '*.pyw' '*.pyx' '*.ipynb' '*.kv' || search=$?
+          if (( search != 1 )); then
+            echo "::error::ImageMath usage or scan failure invalidates the Pillow exception."
+            exit 1
+          fi
+          echo "::warning::CVE-2026-137940 remains open in Pillow 13.0.0. Exception through 7 Jan 2027 (Montevideo)."
