@@ -21,9 +21,9 @@ These are verification predicates, not cumulative maturity levels. Availability 
 
 ## Canonical paper
 
-The authoritative manuscript and its writing history are maintained in `krahd/academic-writing`:
+The authoritative manuscript and its writing history are maintained in `krahd/research/academic-writing`:
 
-`https://github.com/krahd/academic-writing/tree/main/my_papers_2026/2026%20-%20Urucon%20-%20BatLLM`
+`https://github.com/krahd/research/tree/main/academic-writing/my_papers_2026/2026%20-%20Urucon%20-%20BatLLM`
 
 Canonical migration commit: `787295f8259c2a9cefd592d9980b291cc9330393`.
 
